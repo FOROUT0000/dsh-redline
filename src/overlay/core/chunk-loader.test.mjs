@@ -341,3 +341,70 @@ test("built overlay bundle: re-executing lib/overlay.js while already mounted pr
   assert.equal(fakeRuntime.hasModule("ui/draw-studio.js"), true);
 });
 
+test("chunk-loader: client mode loadMany/prefetch batches unloaded chunks into one IPC and deduplicates concurrent load()", async () => {
+  const runtime = createFakeRuntime();
+  const sent = [];
+  let releaseBatch;
+  const batchGate = new Promise((resolve) => {
+    releaseBatch = resolve;
+  });
+
+  const bridge = {
+    mode: "client",
+    async send(type, payload) {
+      sent.push({ type, payload });
+      assert.equal(type, "chunk.load");
+      assert.deepEqual(payload, { names: ["audit", "reference", "style"] });
+      await batchGate;
+      runtime.register("audit", { "ui/audit-drawer.js": { kind: "audit" } });
+      runtime.register("reference", { "ui/reference-overlay.js": { kind: "reference" } });
+      runtime.register("style", { "ui/style-inspector.js": { kind: "style" } });
+      return { ok: true, names: payload.names };
+    },
+  };
+
+  const loader = createChunkLoader({ env: { window: {} }, runtime, bridge });
+
+  const prefetchTask = loader.prefetch(["audit", "reference", "style"]);
+  // Simulate user clicking A11y while idle batch prefetch is in-flight
+  const auditClickTask = loader.loadModule("audit", "ui/audit-drawer.js");
+  const refClickTask = loader.loadModule("reference", "ui/reference-overlay.js");
+
+  releaseBatch();
+  const [prefetchRes, auditMod, refMod] = await Promise.all([prefetchTask, auditClickTask, refClickTask]);
+
+  assert.equal(sent.length, 1, "must coalesce prefetch + concurrent user clicks into a single batch IPC");
+  assert.deepEqual(prefetchRes, { audit: true, reference: true, style: true });
+  assert.equal(auditMod.kind, "audit");
+  assert.equal(refMod.kind, "reference");
+  assert.equal(loader.isLoaded("style"), true);
+});
+
+test("chunk-loader: client mode loadMany falls back to individual { name } requests when host rejects batch { names }", async () => {
+  const runtime = createFakeRuntime();
+  const sent = [];
+  const bridge = {
+    mode: "client",
+    async send(type, payload) {
+      sent.push({ type, payload });
+      if (Array.isArray(payload.names)) {
+        return { ok: false, error: 'unsupported chunk ""' };
+      }
+      runtime.register(payload.name, { [`mod/${payload.name}`]: { ok: true } });
+      return { ok: true, name: payload.name };
+    },
+  };
+
+  const loader = createChunkLoader({ env: { window: {} }, runtime, bridge });
+  const res = await loader.loadMany(["audit", "reference"]);
+
+  assert.deepEqual(res, { audit: true, reference: true });
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent[0].payload, { names: ["audit", "reference"] });
+  assert.deepEqual(
+    sent.slice(1).map((x) => x.payload.name).sort(),
+    ["audit", "reference"]
+  );
+});
+
+

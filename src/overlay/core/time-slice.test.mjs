@@ -231,3 +231,56 @@ test("runTimeSliced interleaves scheduler.yield() with requestAnimationFrame eve
   assert.ok(result.maxSliceMs <= 4.25, `expected every slice <= 4.25ms, got ${result.maxSliceMs}ms`);
 });
 
+test("detectYieldStrategy and runTimeSliced with priority='user-visible' skip requestIdleCallback stalls in favor of MessageChannel", async () => {
+  let virtualClock = 0;
+  let idleCalls = 0;
+  let mcCalls = 0;
+
+  class FakeMessageChannel {
+    constructor() {
+      mcCalls += 1;
+      this.port1 = { onmessage: null };
+      this.port2 = {
+        postMessage: () => {
+          queueMicrotask(() => {
+            virtualClock += 0.25;
+            if (typeof this.port1.onmessage === "function") this.port1.onmessage();
+          });
+        },
+      };
+    }
+  }
+
+  const mockEnv = {
+    performance: { now: () => virtualClock },
+    requestIdleCallback: () => {
+      idleCalls += 1;
+      throw new Error("user-visible priority must not stall on requestIdleCallback");
+    },
+    MessageChannel: FakeMessageChannel,
+  };
+
+  assert.equal(detectYieldStrategy(mockEnv), "requestIdleCallback");
+  assert.equal(detectYieldStrategy(mockEnv, { priority: "user-visible" }), "messageChannel");
+
+  const items = Array.from({ length: 300 }, (_, i) => i);
+  const result = await runTimeSliced({
+    items,
+    priority: "user-visible",
+    budgetMs: 8,
+    frameBudgetMs: 0,
+    checkInterval: 10,
+    env: mockEnv,
+    processItem: () => {
+      virtualClock += 0.125; // 37.5ms total -> ~4-5 slices via MessageChannel
+    },
+  });
+
+  assert.equal(result.completed, true);
+  assert.equal(result.strategy, "messageChannel");
+  assert.equal(idleCalls, 0);
+  assert.ok(mcCalls >= 3, `expected MessageChannel yields >= 3, got ${mcCalls}`);
+  assert.ok(result.maxSliceMs <= 9.25, `expected max slice <= 9.25ms, got ${result.maxSliceMs}ms`);
+});
+
+

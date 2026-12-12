@@ -450,6 +450,8 @@ export function createDock(root, { store, t, actions }) {
             class: "rl-env-link-btn",
             type: "button",
             text: t("simOpenAudit", "A11y Audit"),
+            onPointerenter: () => actions.prefetchChunk?.("audit"),
+            onFocus: () => actions.prefetchChunk?.("audit"),
             onClick: () => {
               store.setState({ viewportMenuOpen: false });
               actions.toggleMode("audit");
@@ -568,13 +570,15 @@ export function createDock(root, { store, t, actions }) {
     );
 
     const grid = el("div", { class: "rl-more-grid" });
-    const makeTile = ({ icon, label, sub, active, passive, badge, onClick, keepOpen = false }) =>
+    const makeTile = ({ icon, label, sub, active, passive, badge, prefetch, onClick, keepOpen = false }) =>
       el(
         "button",
         {
           class: `rl-more-tile${active ? " is-active" : passive ? " is-passive" : ""}`,
           type: "button",
           "aria-pressed": String(Boolean(active || passive)),
+          onPointerenter: prefetch ? () => actions.prefetchChunk?.(prefetch) : undefined,
+          onFocus: prefetch ? () => actions.prefetchChunk?.(prefetch) : undefined,
           onClick: () => {
             if (!keepOpen) store.setState({ moreMenuOpen: false });
             onClick();
@@ -614,6 +618,7 @@ export function createDock(root, { store, t, actions }) {
         label: t("modeAudit", "A11y Audit"),
         sub: formatHotkey(hk.audit),
         active: state.mode === "audit",
+        prefetch: "audit",
         onClick: () => actions.toggleMode("audit"),
       })
     );
@@ -624,6 +629,7 @@ export function createDock(root, { store, t, actions }) {
         sub: formatHotkey(hk.reference || "o"),
         active: Boolean(state.referenceOpen || state.mode === "reference-snap"),
         passive: Boolean(!state.referenceOpen && state.referenceActive),
+        prefetch: "reference",
         onClick: () => actions.toggleReferenceOverlay(),
       })
     );
@@ -634,6 +640,7 @@ export function createDock(root, { store, t, actions }) {
           label: t("diffShort", "Diff"),
           active: Boolean(state.activeDiffId),
           badge: String(baselineCount),
+          prefetch: "diff",
           onClick: () => actions.toggleVisualDiff(),
         })
       );
@@ -774,6 +781,7 @@ export function createDock(root, { store, t, actions }) {
           kbd: layout.showKbd ? formatHotkey(hk.adjust) : "",
           active: mode === "adjust",
           title: `${t("modeAdjust", "Style Workbench")} (${formatHotkey(hk.adjust)})`,
+          prefetch: "style",
           onClick: () => actions.toggleMode("adjust"),
         }),
         toolBtn({
@@ -783,6 +791,7 @@ export function createDock(root, { store, t, actions }) {
           kbd: layout.showKbd ? formatHotkey(hk.draw) : "",
           active: mode === "draw",
           title: `${t("modeDraw", "Draw Studio")} (${formatHotkey(hk.draw)})`,
+          prefetch: "draw",
           onClick: () => actions.toggleMode("draw"),
         }),
         el(
@@ -797,6 +806,8 @@ export function createDock(root, { store, t, actions }) {
               ? t("reproStopAttach", "Stop & Attach")
               : t("toolReproTitle", "Record Bug Micro-Repro (3–8s + Trace)"),
             "aria-pressed": String(Boolean(state.reproRecording || mode === "repro-pick")),
+            onPointerenter: () => actions.prefetchChunk?.("repro"),
+            onFocus: () => actions.prefetchChunk?.("repro"),
             onClick: () => {
               if (state.reproRecording) {
                 actions.stopReproRecording();
@@ -876,6 +887,7 @@ export function createDock(root, { store, t, actions }) {
         iconOnly: true,
         active: mode === "audit",
         title: `${t("toolAudit", "Page A11y & Overflow Audit")} (${formatHotkey(hk.audit)})`,
+        prefetch: "audit",
         onClick: () => actions.toggleMode("audit"),
       });
       const refBtn = toolBtn({
@@ -884,6 +896,7 @@ export function createDock(root, { store, t, actions }) {
         active: Boolean(state.referenceOpen || mode === "reference-snap"),
         passive: Boolean(!state.referenceOpen && state.referenceActive),
         title: `${t("toolReference", "Figma / Reference Overlay (Onion-Skin)")} (${formatHotkey(hk.reference || "o")})`,
+        prefetch: "reference",
         onClick: () => actions.toggleReferenceOverlay(),
       });
       if (state.referenceActive) {
@@ -899,6 +912,8 @@ export function createDock(root, { store, t, actions }) {
                 title: t("toolVisualDiff", "Before / After Visual Diff ({n} baseline)", { n: baselineCount }),
                 "aria-label": t("toolVisualDiff", "Before / After Visual Diff ({n} baseline)", { n: baselineCount }),
                 "aria-pressed": String(Boolean(activeDiffId)),
+                onPointerenter: () => actions.prefetchChunk?.("diff"),
+                onFocus: () => actions.prefetchChunk?.("diff"),
                 onClick: () => actions.toggleVisualDiff(),
               },
               [svgIcon("compare", 15), el("span", { class: "rl-count is-diff", text: String(baselineCount) })]
@@ -1134,7 +1149,7 @@ export function createDock(root, { store, t, actions }) {
     renderMoreMenu(state, layout);
   }
 
-  function toolBtn({ icon, label, kbd, iconOnly, active, passive, title, onClick }) {
+  function toolBtn({ icon, label, kbd, iconOnly, active, passive, title, prefetch, onClick }) {
     const classes = ["rl-tool-btn"];
     if (iconOnly) classes.push("is-icon");
     if (active) classes.push("is-active");
@@ -1148,6 +1163,8 @@ export function createDock(root, { store, t, actions }) {
         title: title || label || "",
         "aria-label": title || label || icon,
         "aria-pressed": String(Boolean(active || passive)),
+        onPointerenter: prefetch ? () => actions.prefetchChunk?.(prefetch) : undefined,
+        onFocus: prefetch ? () => actions.prefetchChunk?.(prefetch) : undefined,
         onClick,
       },
       [

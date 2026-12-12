@@ -146,19 +146,30 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   let reproCancelledWhileLoading = false;
   let reproDurationPref = DEFAULT_REPRO_MS;
 
-  async function ensureReproRecorder() {
+  function mountReproRecorder(mod) {
+    if (!mod || destroyed) return null;
+    if (!reproRecorderInst) {
+      reproRecorderInst = mod.createReproRecorder();
+      reproRecorderInst.setDuration(reproDurationPref);
+    }
+    return reproRecorderInst;
+  }
+
+  function ensureReproRecorderSync() {
     if (reproRecorderInst) return reproRecorderInst;
+    if (chunkLoader.hasModule("core/repro-recorder.js")) {
+      return mountReproRecorder(chunkLoader.requireModule("core/repro-recorder.js"));
+    }
+    return null;
+  }
+
+  async function ensureReproRecorder() {
+    const ready = ensureReproRecorderSync();
+    if (ready) return ready;
     if (reproRecorderPromise) return reproRecorderPromise;
     reproRecorderPromise = chunkLoader
       .loadModule("repro", "core/repro-recorder.js")
-      .then((mod) => {
-        if (!mod || destroyed) return null;
-        if (!reproRecorderInst) {
-          reproRecorderInst = mod.createReproRecorder();
-          reproRecorderInst.setDuration(reproDurationPref);
-        }
-        return reproRecorderInst;
-      })
+      .then((mod) => mountReproRecorder(mod))
       .finally(() => {
         reproRecorderPromise = null;
       });
@@ -648,52 +659,63 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   let styleInspectorPromise = null;
   let styleInspectorPendingTarget = null;
 
+  function mountStyleInspector(mod) {
+    if (!mod || destroyed) return null;
+    if (!styleInspectorInst) {
+      styleInspectorInst = mod.createStyleInspector(root, {
+        t,
+        onToast: (msg) => toasts.show(msg),
+        getEnvSim: () => store.getState().envSim,
+        onUpdateEnvSim: (patch) => applyEnvSim(patch),
+        onLayoutOverlay: (target, enabled) => {
+          if (enabled && target) {
+            return reticle.showLayoutOverlay(target);
+          }
+          reticle.clearLayoutOverlay();
+          return false;
+        },
+        onConfirm: async (payload) => {
+          store.setState({ mode: "idle" });
+          reticle.clearLayoutOverlay();
+          reticle.hide();
+          let baselineShot = null;
+          if (pendingStyleBaselineTarget === payload.target && pendingStyleBaselinePromise) {
+            baselineShot = await Promise.race([
+              pendingStyleBaselinePromise,
+              new Promise((resolve) => setTimeout(() => resolve(null), 350)),
+            ]);
+          }
+          pendingStyleBaselinePromise = null;
+          pendingStyleBaselineTarget = null;
+          await addPinFromDraft({ ...payload, baselineShot });
+        },
+        onCancel: () => {
+          pendingClickErrors = null;
+          pendingStyleBaselinePromise = null;
+          pendingStyleBaselineTarget = null;
+          reticle.clearLayoutOverlay();
+          reticle.hide();
+        },
+      });
+    }
+    return styleInspectorInst;
+  }
+
+  function ensureStyleInspectorSync() {
+    if (styleInspectorInst) return styleInspectorInst;
+    if (chunkLoader.hasModule("ui/style-inspector.js")) {
+      return mountStyleInspector(chunkLoader.requireModule("ui/style-inspector.js"));
+    }
+    return null;
+  }
+
   function ensureStyleInspector() {
-    if (styleInspectorInst) return Promise.resolve(styleInspectorInst);
+    const ready = ensureStyleInspectorSync();
+    if (ready) return Promise.resolve(ready);
     if (styleInspectorPromise) return styleInspectorPromise;
     styleInspectorPromise = chunkLoader
       .loadModule("style", "ui/style-inspector.js")
-      .then((mod) => {
-        if (!mod || destroyed) return null;
-        if (!styleInspectorInst) {
-          styleInspectorInst = mod.createStyleInspector(root, {
-            t,
-            onToast: (msg) => toasts.show(msg),
-            getEnvSim: () => store.getState().envSim,
-            onUpdateEnvSim: (patch) => applyEnvSim(patch),
-            onLayoutOverlay: (target, enabled) => {
-              if (enabled && target) {
-                return reticle.showLayoutOverlay(target);
-              }
-              reticle.clearLayoutOverlay();
-              return false;
-            },
-            onConfirm: async (payload) => {
-              store.setState({ mode: "idle" });
-              reticle.clearLayoutOverlay();
-              reticle.hide();
-              let baselineShot = null;
-              if (pendingStyleBaselineTarget === payload.target && pendingStyleBaselinePromise) {
-                baselineShot = await Promise.race([
-                  pendingStyleBaselinePromise,
-                  new Promise((resolve) => setTimeout(() => resolve(null), 350)),
-                ]);
-              }
-              pendingStyleBaselinePromise = null;
-              pendingStyleBaselineTarget = null;
-              await addPinFromDraft({ ...payload, baselineShot });
-            },
-            onCancel: () => {
-              pendingClickErrors = null;
-              pendingStyleBaselinePromise = null;
-              pendingStyleBaselineTarget = null;
-              reticle.clearLayoutOverlay();
-              reticle.hide();
-            },
-          });
-        }
-        return styleInspectorInst;
-      })
+      .then((mod) => mountStyleInspector(mod))
       .finally(() => {
         styleInspectorPromise = null;
       });
@@ -706,8 +728,9 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     },
     open(target) {
       if (!target) return;
-      if (styleInspectorInst) {
-        styleInspectorInst.open(target);
+      const ready = ensureStyleInspectorSync();
+      if (ready) {
+        ready.open(target);
         return;
       }
       styleInspectorPendingTarget = target;
@@ -806,6 +829,13 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       visualDiff.close();
       const cur = store.getState().mode;
       const mode = cur === nextMode ? "idle" : nextMode;
+      // Fast-path: if the feature chunk is already warm, instantiate before setState
+      // so the drawer/studio mounts and renders synchronously on the same click frame.
+      if (mode === "audit") {
+        ensureAuditDrawerSync();
+      } else if (mode === "draw") {
+        ensureDrawStudioSync();
+      }
       store.setState({
         mode,
         selectedPinId: null,
@@ -1302,6 +1332,11 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     previewAuditFix,
     commitAuditFix,
     mountReproCard,
+    prefetchChunk: (name) => {
+      if (typeof name === "string" && name) {
+        void chunkLoader.prefetch(name);
+      }
+    },
     toast: (msg, opts) => toasts.show(msg, opts),
   };
 
@@ -1313,18 +1348,29 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   // Lazy A11y Audit Drawer ("audit" chunk)
   let auditDrawerInst = null;
   let auditDrawerPromise = null;
+  function mountAuditDrawer(mod) {
+    if (!mod || destroyed) return null;
+    if (!auditDrawerInst) {
+      auditDrawerInst = mod.createAuditDrawer(root, { store, t, actions });
+    }
+    return auditDrawerInst;
+  }
+
+  function ensureAuditDrawerSync() {
+    if (auditDrawerInst) return auditDrawerInst;
+    if (chunkLoader.hasModule("ui/audit-drawer.js")) {
+      return mountAuditDrawer(chunkLoader.requireModule("ui/audit-drawer.js"));
+    }
+    return null;
+  }
+
   function ensureAuditDrawer() {
-    if (auditDrawerInst) return Promise.resolve(auditDrawerInst);
+    const ready = ensureAuditDrawerSync();
+    if (ready) return Promise.resolve(ready);
     if (auditDrawerPromise) return auditDrawerPromise;
     auditDrawerPromise = chunkLoader
       .loadModule("audit", "ui/audit-drawer.js")
-      .then((mod) => {
-        if (!mod || destroyed) return null;
-        if (!auditDrawerInst) {
-          auditDrawerInst = mod.createAuditDrawer(root, { store, t, actions });
-        }
-        return auditDrawerInst;
-      })
+      .then((mod) => mountAuditDrawer(mod))
       .finally(() => {
         auditDrawerPromise = null;
       });
@@ -1395,18 +1441,29 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   let visualDiffInst = null;
   let visualDiffPromise = null;
   let pendingDiffOpen = null;
+  function mountVisualDiff(mod) {
+    if (!mod || destroyed) return null;
+    if (!visualDiffInst) {
+      visualDiffInst = mod.createVisualDiff(root, { store, t, actions, apiBase: cfg.apiBase || "" });
+    }
+    return visualDiffInst;
+  }
+
+  function ensureVisualDiffSync() {
+    if (visualDiffInst) return visualDiffInst;
+    if (chunkLoader.hasModule("ui/visual-diff.js")) {
+      return mountVisualDiff(chunkLoader.requireModule("ui/visual-diff.js"));
+    }
+    return null;
+  }
+
   function ensureVisualDiff() {
-    if (visualDiffInst) return Promise.resolve(visualDiffInst);
+    const ready = ensureVisualDiffSync();
+    if (ready) return Promise.resolve(ready);
     if (visualDiffPromise) return visualDiffPromise;
     visualDiffPromise = chunkLoader
       .loadModule("diff", "ui/visual-diff.js")
-      .then((mod) => {
-        if (!mod || destroyed) return null;
-        if (!visualDiffInst) {
-          visualDiffInst = mod.createVisualDiff(root, { store, t, actions, apiBase: cfg.apiBase || "" });
-        }
-        return visualDiffInst;
-      })
+      .then((mod) => mountVisualDiff(mod))
       .finally(() => {
         visualDiffPromise = null;
       });
@@ -1415,7 +1472,8 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
 
   const visualDiff = {
     open(baseline, options) {
-      if (visualDiffInst) return visualDiffInst.open(baseline, options);
+      const ready = ensureVisualDiffSync();
+      if (ready) return ready.open(baseline, options);
       pendingDiffOpen = { baseline, options };
       void ensureVisualDiff().then((inst) => {
         const req = pendingDiffOpen;
@@ -1452,24 +1510,35 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   let referenceOverlayPromise = null;
   const referenceProbeStore = createReferenceStore();
 
+  function mountReferenceOverlay(mod) {
+    if (!mod || destroyed) return null;
+    if (!referenceOverlayInst) {
+      referenceOverlayInst = mod.createReferenceOverlay(root, {
+        store,
+        t,
+        actions,
+        toasts,
+        pageUrl: () => cfg.pageUrl || window.location.href,
+      });
+    }
+    return referenceOverlayInst;
+  }
+
+  function ensureReferenceOverlaySync() {
+    if (referenceOverlayInst) return referenceOverlayInst;
+    if (chunkLoader.hasModule("ui/reference-overlay.js")) {
+      return mountReferenceOverlay(chunkLoader.requireModule("ui/reference-overlay.js"));
+    }
+    return null;
+  }
+
   function ensureReferenceOverlay() {
-    if (referenceOverlayInst) return Promise.resolve(referenceOverlayInst);
+    const ready = ensureReferenceOverlaySync();
+    if (ready) return Promise.resolve(ready);
     if (referenceOverlayPromise) return referenceOverlayPromise;
     referenceOverlayPromise = chunkLoader
       .loadModule("reference", "ui/reference-overlay.js")
-      .then((mod) => {
-        if (!mod || destroyed) return null;
-        if (!referenceOverlayInst) {
-          referenceOverlayInst = mod.createReferenceOverlay(root, {
-            store,
-            t,
-            actions,
-            toasts,
-            pageUrl: () => cfg.pageUrl || window.location.href,
-          });
-        }
-        return referenceOverlayInst;
-      })
+      .then((mod) => mountReferenceOverlay(mod))
       .finally(() => {
         referenceOverlayPromise = null;
       });
@@ -1487,8 +1556,9 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       }
     },
     open() {
-      if (referenceOverlayInst) {
-        referenceOverlayInst.open();
+      const ready = ensureReferenceOverlaySync();
+      if (ready) {
+        ready.open();
         return;
       }
       store.setState({ referenceOpen: true });
@@ -1506,11 +1576,12 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       if (referenceOverlayInst) referenceOverlayInst.close();
     },
     toggle() {
-      const next = !store.getState().referenceOpen;
-      if (referenceOverlayInst) {
-        referenceOverlayInst.toggle();
+      const ready = ensureReferenceOverlaySync();
+      if (ready) {
+        ready.toggle();
         return;
       }
+      const next = !store.getState().referenceOpen;
       store.setState({ referenceOpen: next });
       if (next) {
         void ensureReferenceOverlay().then((inst) => {
@@ -1610,47 +1681,58 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   // Lazy Draw Studio ("draw" chunk)
   let drawStudioInst = null;
   let drawStudioPromise = null;
+  function mountDrawStudio(mod) {
+    if (!mod || destroyed) return null;
+    if (!drawStudioInst) {
+      drawStudioInst = mod.createDrawStudio(root, {
+        store,
+        t,
+        actions,
+        apiBase: cfg.apiBase || "",
+        onSend: async (sketch) => {
+          try {
+            const itemsCopy = Array.isArray(sketch.items) ? sketch.items.slice() : [];
+            const stepNotesCopy = Array.isArray(sketch.stepNotes) ? sketch.stepNotes.slice() : [];
+            const redactionCount = Number.isFinite(sketch.redactionCount) ? sketch.redactionCount : 0;
+            drawStudioInst.getDocument().clear();
+            actions.exitMode();
+            toasts.show(t("sketchSent", "Sketch sent to agent"));
+            await submitSketchAsAnnotation(sketch);
+            void bridge
+              .send("drawings.save", {
+                pageUrl: cfg.pageUrl || window.location.href,
+                viewport: captureViewport(),
+                items: itemsCopy,
+                stepNotes: stepNotesCopy,
+                redactionCount,
+                image: sketch.fallbackDataUrl || sketch.dataUrl,
+              })
+              .catch(() => {});
+          } catch (error) {
+            toasts.show(`${t("saveFailed", "Failed to save: ")}${String(error?.message ?? error).slice(0, 80)}`);
+          }
+        },
+        onClose: () => actions.exitMode(),
+      });
+    }
+    return drawStudioInst;
+  }
+
+  function ensureDrawStudioSync() {
+    if (drawStudioInst) return drawStudioInst;
+    if (chunkLoader.hasModule("ui/draw-studio.js")) {
+      return mountDrawStudio(chunkLoader.requireModule("ui/draw-studio.js"));
+    }
+    return null;
+  }
+
   function ensureDrawStudio() {
-    if (drawStudioInst) return Promise.resolve(drawStudioInst);
+    const ready = ensureDrawStudioSync();
+    if (ready) return Promise.resolve(ready);
     if (drawStudioPromise) return drawStudioPromise;
     drawStudioPromise = chunkLoader
       .loadModule("draw", "ui/draw-studio.js")
-      .then((mod) => {
-        if (!mod || destroyed) return null;
-        if (!drawStudioInst) {
-          drawStudioInst = mod.createDrawStudio(root, {
-            store,
-            t,
-            actions,
-            apiBase: cfg.apiBase || "",
-            onSend: async (sketch) => {
-              try {
-                const itemsCopy = Array.isArray(sketch.items) ? sketch.items.slice() : [];
-                const stepNotesCopy = Array.isArray(sketch.stepNotes) ? sketch.stepNotes.slice() : [];
-                const redactionCount = Number.isFinite(sketch.redactionCount) ? sketch.redactionCount : 0;
-                drawStudioInst.getDocument().clear();
-                actions.exitMode();
-                toasts.show(t("sketchSent", "Sketch sent to agent"));
-                await submitSketchAsAnnotation(sketch);
-                void bridge
-                  .send("drawings.save", {
-                    pageUrl: cfg.pageUrl || window.location.href,
-                    viewport: captureViewport(),
-                    items: itemsCopy,
-                    stepNotes: stepNotesCopy,
-                    redactionCount,
-                    image: sketch.fallbackDataUrl || sketch.dataUrl,
-                  })
-                  .catch(() => {});
-              } catch (error) {
-                toasts.show(`${t("saveFailed", "Failed to save: ")}${String(error?.message ?? error).slice(0, 80)}`);
-              }
-            },
-            onClose: () => actions.exitMode(),
-          });
-        }
-        return drawStudioInst;
-      })
+      .then((mod) => mountDrawStudio(mod))
       .finally(() => {
         drawStudioPromise = null;
       });
@@ -1721,25 +1803,36 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   let tourPromise = null;
   let tourPendingOp = null;
 
+  function mountTour(mod) {
+    if (!mod || destroyed) return null;
+    if (!tourInst) {
+      tourInst = mod.createTour(root, {
+        t,
+        actions,
+        onFinish: () => {
+          store.setState({ tourOpen: false });
+          persistSettings({ tourSeen: true });
+        },
+      });
+    }
+    return tourInst;
+  }
+
+  function ensureTourSync() {
+    if (tourInst) return tourInst;
+    if (chunkLoader.hasModule("ui/tour.js")) {
+      return mountTour(chunkLoader.requireModule("ui/tour.js"));
+    }
+    return null;
+  }
+
   function ensureTour() {
-    if (tourInst) return Promise.resolve(tourInst);
+    const ready = ensureTourSync();
+    if (ready) return Promise.resolve(ready);
     if (tourPromise) return tourPromise;
     tourPromise = chunkLoader
       .loadModule("tour", "ui/tour.js")
-      .then((mod) => {
-        if (!mod || destroyed) return null;
-        if (!tourInst) {
-          tourInst = mod.createTour(root, {
-            t,
-            actions,
-            onFinish: () => {
-              store.setState({ tourOpen: false });
-              persistSettings({ tourSeen: true });
-            },
-          });
-        }
-        return tourInst;
-      })
+      .then((mod) => mountTour(mod))
       .finally(() => {
         tourPromise = null;
       });
@@ -1748,8 +1841,9 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
 
   const tour = {
     open(startIdx = 0) {
-      if (tourInst) {
-        tourInst.open(startIdx);
+      const ready = ensureTourSync();
+      if (ready) {
+        ready.open(startIdx);
         return;
       }
       tourPendingOp = { type: "open", idx: startIdx };
@@ -1775,8 +1869,9 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       }
     },
     seek(idx, frame) {
-      if (tourInst) {
-        tourInst.seek(idx, frame);
+      const ready = ensureTourSync();
+      if (ready) {
+        ready.seek(idx, frame);
         return;
       }
       tourPendingOp = { type: "seek", idx, frame };
@@ -2172,6 +2267,43 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     }
   }
 
+  const IDLE_WARM_CHUNKS = ["audit", "reference", "style", "repro", "draw", "diff"];
+  let idleWarmTimer = null;
+  let idleWarmHandle = null;
+
+  function cancelIdleChunkWarm() {
+    if (idleWarmTimer !== null) {
+      clearTimeout(idleWarmTimer);
+      idleWarmTimer = null;
+    }
+    if (idleWarmHandle !== null && typeof cancelIdleCallback === "function") {
+      try {
+        cancelIdleCallback(idleWarmHandle);
+      } catch {
+        // Ignore cancel errors
+      }
+      idleWarmHandle = null;
+    }
+  }
+
+  function scheduleIdleChunkWarm() {
+    cancelIdleChunkWarm();
+    idleWarmTimer = setTimeout(() => {
+      idleWarmTimer = null;
+      if (destroyed) return;
+      const runWarm = () => {
+        idleWarmHandle = null;
+        if (destroyed) return;
+        void chunkLoader.prefetch(IDLE_WARM_CHUNKS, { batchSize: 2, batchDelayMs: 40 });
+      };
+      if (typeof requestIdleCallback === "function") {
+        idleWarmHandle = requestIdleCallback(runWarm, { timeout: 900 });
+      } else {
+        runWarm();
+      }
+    }, 180);
+  }
+
   void hydrateBaselinesOnBoot();
   void referenceOverlay.hydrate();
 
@@ -2181,6 +2313,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       ensureDeliveredPoll();
     }
   });
+  scheduleIdleChunkWarm();
   const api = {
     store,
     actions,
@@ -2201,6 +2334,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     },
     destroy() {
       destroyed = true;
+      cancelIdleChunkWarm();
       if (reflowScanRaf) {
         cancelAnimationFrame(reflowScanRaf);
         reflowScanRaf = 0;

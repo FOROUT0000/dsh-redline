@@ -188,7 +188,21 @@ export function buildFocusStyleIndex(doc) {
       continue;
     }
     walkStyleRules(rules, (rule) => {
-      const res = analyzeCssRuleFocusEffect(rule.selectorText, rule.style);
+      const sel = rule.selectorText;
+      const st = rule.style;
+      if (
+        !/:focus/i.test(sel) &&
+        !st.outline &&
+        !st.outlineStyle &&
+        !st.outlineWidth &&
+        (typeof st.getPropertyValue !== "function" ||
+          (!st.getPropertyValue("outline") &&
+            !st.getPropertyValue("outline-style") &&
+            !st.getPropertyValue("outline-width")))
+      ) {
+        return;
+      }
+      const res = analyzeCssRuleFocusEffect(sel, st);
       for (const s of res.visibleFocus) visibleFocusSet.add(s);
       for (const s of res.suppressedFocus) suppressedFocusSet.add(s);
       for (const s of res.suppressedBase) suppressedBaseSet.add(s);
@@ -239,15 +253,18 @@ export function auditFocusVisibleElement(el, focusIndex, cs) {
   const inlineSuppresses = inlineOutline === "none" || inlineOutline === "0" || inlineOutline === "0px";
   const idx = focusIndex || { visibleFocusSelectors: [], suppressedFocusSelectors: [], suppressedBaseSelectors: [] };
 
-  const hasVisibleFocusRule = matchesAnySelector(el, idx.visibleFocusSelectors);
-  if (hasVisibleFocusRule && !inlineSuppresses) return null;
+  if (!inlineSuppresses) {
+    if (!idx.suppressedFocusSelectors?.length && !idx.suppressedBaseSelectors?.length) return null;
 
-  const suppressedByFocusRule = matchesAnySelector(el, idx.suppressedFocusSelectors);
-  const suppressedByBaseRule =
-    matchesAnySelector(el, idx.suppressedBaseSelectors) &&
-    (!cs || cs.outlineStyle === "none" || cs.outlineWidth === "0px");
+    const suppressedByFocusRule = matchesAnySelector(el, idx.suppressedFocusSelectors);
+    const suppressedByBaseRule =
+      !suppressedByFocusRule &&
+      (!cs || cs.outlineStyle === "none" || cs.outlineWidth === "0px") &&
+      matchesAnySelector(el, idx.suppressedBaseSelectors);
 
-  if (!inlineSuppresses && !suppressedByFocusRule && !suppressedByBaseRule) return null;
+    if (!suppressedByFocusRule && !suppressedByBaseRule) return null;
+    if (matchesAnySelector(el, idx.visibleFocusSelectors)) return null;
+  }
 
   return {
     check: "focusVisible",

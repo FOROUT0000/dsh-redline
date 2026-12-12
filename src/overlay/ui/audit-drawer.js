@@ -15,7 +15,12 @@ import {
   pruneCascadeOverflowFindings,
   mergeBatchAuditFindings,
 } from "../core/audit-engine.js";
-import { DEFAULT_SLICE_BUDGET_MS, runTimeSliced, yieldToFrame } from "../core/time-slice.js";
+import {
+  INTERACTIVE_SLICE_BUDGET_MS,
+  INTERACTIVE_FRAME_BUDGET_MS,
+  runTimeSliced,
+  yieldToFrame,
+} from "../core/time-slice.js";
 
 const CHECK_TITLE_KEYS = {
   contrast: ["auditCheckContrast", "Low text contrast"],
@@ -212,9 +217,11 @@ export function createAuditDrawer(root, { store, t, actions }) {
     const result = await runTimeSliced({
       items: rawNodes,
       total: rawNodes.length,
-      budgetMs: DEFAULT_SLICE_BUDGET_MS,
-      minItemsPerSlice: 1,
-      checkInterval: 4,
+      priority: "user-visible",
+      budgetMs: INTERACTIVE_SLICE_BUDGET_MS,
+      frameBudgetMs: INTERACTIVE_FRAME_BUDGET_MS,
+      minItemsPerSlice: 8,
+      checkInterval: 16,
       signal,
       shouldContinue: () => token === cancelToken,
       processItem: (node) => {
@@ -351,11 +358,9 @@ export function createAuditDrawer(root, { store, t, actions }) {
       auditFindings: [],
     });
 
-    // Yield one frame before indexing styles & scanning so the drawer & Cancel button paint immediately
-    await yieldToFrame({ signal });
+    const focusIndex = buildFocusStyleIndex(document);
     if (token !== cancelToken) return;
 
-    const focusIndex = buildFocusStyleIndex(document);
     const collected = await scanPassAsync({
       token,
       signal,

@@ -205,6 +205,35 @@ export function createChunkLoader(options = {}) {
     }
   }
 
+  function notifyLocaleChunkIfLoaded(name) {
+    if (!name.startsWith("locale-") || !onLocaleLoaded) return;
+    const lang = name.slice("locale-".length);
+    const rt = getRuntime();
+    const dict = rt?.locales?.[lang] || initialRuntime?.locales?.[lang];
+    if (dict) onLocaleLoaded(lang, dict);
+  }
+
+  async function loadViaClientBridgeBatch(names) {
+    if (!bridge || typeof bridge.send !== "function" || !names.length) return false;
+    try {
+      const res = await bridge.send("chunk.load", { names });
+      if (res && res.ok !== false) {
+        for (const name of names) {
+          if (name !== "html2canvas" && !hasRegistry()) {
+            loadedLocal.add(name);
+          }
+          if (isLoaded(name)) {
+            notifyLocaleChunkIfLoaded(name);
+          }
+        }
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
   async function load(name) {
     if (!isAllowedChunkName(name)) return false;
     if (isLoaded(name)) return true;
@@ -228,11 +257,8 @@ export function createChunkLoader(options = {}) {
         ok = await loadViaScriptTag(name);
       }
 
-      if (ok && name.startsWith("locale-") && onLocaleLoaded) {
-        const lang = name.slice("locale-".length);
-        const rt = getRuntime();
-        const dict = rt?.locales?.[lang] || initialRuntime?.locales?.[lang];
-        if (dict) onLocaleLoaded(lang, dict);
+      if (ok) {
+        notifyLocaleChunkIfLoaded(name);
       }
       return ok;
     })();
@@ -243,6 +269,119 @@ export function createChunkLoader(options = {}) {
     } finally {
       inFlight.delete(name);
     }
+  }
+
+  /**
+   * Loads multiple chunks together.
+   * In Electron client mode, bundles unloaded chunks into ONE single `chunk.load` `{ names }`
+   * bridge IPC round-trip (falling back to individual loads for older hosts).
+   * In Direct mode, loads chunks in parallel (or staggered batches when `batchSize` is set).
+   */
+  async function loadMany(names, loadOptions = {}) {
+    const rawList = Array.isArray(names) ? names : typeof names === "string" ? [names] : [];
+    const unique = [];
+    for (const name of rawList) {
+      if (isAllowedChunkName(name) && !unique.includes(name)) {
+        unique.push(name);
+      }
+    }
+    if (!unique.length) return {};
+
+    const results = {};
+    const toFetch = [];
+    const awaitingExisting = [];
+
+    for (const name of unique) {
+      if (isLoaded(name)) {
+        results[name] = true;
+      } else if (inFlight.has(name)) {
+        awaitingExisting.push(
+          inFlight.get(name).then((ok) => {
+            results[name] = Boolean(ok);
+          })
+        );
+      } else {
+        toFetch.push(name);
+      }
+    }
+
+    const preferClientBridge = Boolean(
+      bridge && bridge.mode === "client" && typeof bridge.send === "function"
+    );
+
+    if (preferClientBridge && toFetch.length >= 2) {
+      const batchPromise = (async () => {
+        await loadViaClientBridgeBatch(toFetch);
+        // Graceful fallback for older hosts that only support single `{ name }` payloads
+        const missing = toFetch.filter((name) => !isLoaded(name));
+        if (missing.length > 0) {
+          await Promise.all(
+            missing.map(async (name) => {
+              let ok = await loadViaClientBridge(name);
+              if (!ok && env?.document) {
+                ok = await loadViaScriptTag(name);
+              }
+              if (ok) notifyLocaleChunkIfLoaded(name);
+            })
+          );
+        }
+        return true;
+      })();
+
+      const perChunkTasks = [];
+      for (const name of toFetch) {
+        const chunkTask = batchPromise
+          .then(() => isLoaded(name))
+          .catch(() => isLoaded(name))
+          .finally(() => {
+            if (inFlight.get(name) === chunkTask) {
+              inFlight.delete(name);
+            }
+          });
+        inFlight.set(name, chunkTask);
+        perChunkTasks.push(
+          chunkTask.then((ok) => {
+            results[name] = Boolean(ok);
+          })
+        );
+      }
+      await Promise.all([...awaitingExisting, ...perChunkTasks]);
+      return results;
+    }
+
+    const batchSize =
+      Number.isFinite(loadOptions.batchSize) && loadOptions.batchSize > 0
+        ? Math.floor(loadOptions.batchSize)
+        : toFetch.length || 1;
+    const batchDelayMs =
+      Number.isFinite(loadOptions.batchDelayMs) && loadOptions.batchDelayMs > 0
+        ? Math.floor(loadOptions.batchDelayMs)
+        : 0;
+
+    for (let i = 0; i < toFetch.length; i += batchSize) {
+      if (i > 0 && batchDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, batchDelayMs));
+      }
+      const slice = toFetch.slice(i, i + batchSize);
+      await Promise.all(
+        slice.map(async (name) => {
+          results[name] = await load(name);
+        })
+      );
+    }
+
+    if (awaitingExisting.length > 0) {
+      await Promise.all(awaitingExisting);
+    }
+    return results;
+  }
+
+  /**
+   * Fire-and-forget speculative pre-warm for one or more chunks.
+   * Deduplicated against active loads and never throws.
+   */
+  function prefetch(names, prefetchOptions = {}) {
+    return loadMany(names, prefetchOptions).catch(() => ({}));
   }
 
   async function loadModule(chunkName, moduleId) {
@@ -265,6 +404,8 @@ export function createChunkLoader(options = {}) {
     hasModule,
     requireModule,
     load,
+    loadMany,
+    prefetch,
     loadModule,
     loadLocale,
     getLoadedChunks() {

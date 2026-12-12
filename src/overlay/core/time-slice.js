@@ -4,6 +4,8 @@
 
 export const DEFAULT_SLICE_BUDGET_MS = 4;
 export const DEFAULT_FRAME_BUDGET_MS = 8;
+export const INTERACTIVE_SLICE_BUDGET_MS = 8;
+export const INTERACTIVE_FRAME_BUDGET_MS = 14;
 export const DEFAULT_IDLE_TIMEOUT_MS = 50;
 
 function getNow(env) {
@@ -15,12 +17,15 @@ function getNow(env) {
 
 /**
  * Detects the best available cooperative main-thread yield mechanism.
+ * When `options.priority === "user-visible"`, skips `requestIdleCallback` so
+ * active animations or compositor frames never stall user-initiated UI scans.
  */
-export function detectYieldStrategy(env = globalThis) {
+export function detectYieldStrategy(env = globalThis, options = {}) {
+  const priority = options?.priority === "user-visible" ? "user-visible" : "background";
   if (env && env.scheduler && typeof env.scheduler.yield === "function") {
     return "scheduler.yield";
   }
-  if (env && typeof env.requestIdleCallback === "function") {
+  if (priority !== "user-visible" && env && typeof env.requestIdleCallback === "function") {
     return "requestIdleCallback";
   }
   if (env && typeof env.MessageChannel === "function") {
@@ -86,7 +91,7 @@ export function yieldToMain(options = {}) {
     return Promise.resolve(null);
   }
 
-  const strategy = options.strategy || detectYieldStrategy(env);
+  const strategy = options.strategy || detectYieldStrategy(env, { priority: options.priority });
 
   if (strategy === "scheduler.yield" && env?.scheduler && typeof env.scheduler.yield === "function") {
     return Promise.resolve()
@@ -252,6 +257,7 @@ export async function runTimeSliced(options = {}) {
     checkInterval = 4,
     signal = null,
     shouldContinue = null,
+    priority = "background",
     env = globalThis,
   } = options;
 
@@ -263,7 +269,7 @@ export async function runTimeSliced(options = {}) {
   const safeMinItems = Math.max(1, Math.floor(minItemsPerSlice) || 1);
   const safeCheckEvery = Math.max(1, Math.floor(checkInterval) || 1);
   const now = options.now || getNow(env);
-  const strategy = options.strategy || detectYieldStrategy(env);
+  const strategy = options.strategy || detectYieldStrategy(env, { priority });
   const canYieldFrame =
     safeFrameBudget > 0 &&
     typeof env?.requestAnimationFrame === "function" &&
