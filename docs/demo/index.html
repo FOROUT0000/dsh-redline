@@ -1456,7 +1456,7 @@
         }
         if (type !== "state.get") {
           const compact = JSON.parse(JSON.stringify(payload || {}, (k, v) => {
-            if ((k === "screenshot" || k === "image" || k === "thumbUrl" || k === "dataUrl") && typeof v === "string" && v.length > 90) {
+            if ((k === "screenshot" || k === "shot" || k === "afterShot" || k === "pastedShot" || k === "image" || k === "thumbUrl" || k === "dataUrl") && typeof v === "string" && v.length > 90) {
               return v.slice(0, 64) + "… (" + v.length + " chars)";
             }
             return v;

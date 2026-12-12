@@ -334,7 +334,6 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
           pageY: p.pageY,
           rect: p.rect || null,
           shot: shotData,
-          screenshot: shotData,
           afterShot: p.afterShot || null,
           pastedShot: pastedData,
           repro: p.repro ? serializeReproIfLoaded(p.repro) : null,
