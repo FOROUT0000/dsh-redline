@@ -19,7 +19,7 @@ Descrever um problema de UI em palavras perde o ponteiro. "O botão da seção d
 ## Como usar
 
 <a href="docs/assets/promo.mp4">
-  <img src="docs/assets/demo.gif" alt="dsh-redline — Demonstração em HD" width="900" />
+  <img src="docs/assets/demo.gif" alt="dsh-redline — Demonstração do Produto" width="840" />
 </a>
 
 <sub>[Assistir ao vídeo promocional em 1080p 60fps Full HD (MP4)](docs/assets/promo.mp4) · [Demo interativa ao vivo (`docs/demo/promo.html`)](docs/demo/promo.html)</sub>

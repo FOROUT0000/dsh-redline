@@ -19,7 +19,7 @@
 ## Экскурсия по продукту
 
 <a href="docs/assets/promo.mp4">
-  <img src="docs/assets/demo.gif" alt="dsh-redline — HD демо-превью" width="900" />
+  <img src="docs/assets/demo.gif" alt="dsh-redline — Демо-превью продукта" width="840" />
 </a>
 
 <sub>[Смотреть полное промо-видео 1080p 60fps Full HD (MP4)](docs/assets/promo.mp4) · [Интерактивное живое демо (`docs/demo/promo.html`)](docs/demo/promo.html)</sub>

@@ -17,7 +17,7 @@ English · [Português (Brasil)](README.pt-BR.md) · [简体中文](README.zh-CN
 <br />
 
 <a href="docs/assets/promo.mp4">
-  <img src="docs/assets/demo.gif" alt="dsh-redline — 24s HD Product Launch Showcase" width="900" />
+  <img src="docs/assets/demo.gif" alt="dsh-redline — 24s Product Launch Showcase" width="840" />
 </a>
 
 [Watch Full 1080p 60fps HD Video (MP4)](docs/assets/promo.mp4) · [Interactive Live Demo (`docs/demo/promo.html`)](docs/demo/promo.html)

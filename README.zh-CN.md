@@ -19,7 +19,7 @@ dsh plugin --profile web add dsh-redline
 ## 使用方式
 
 <a href="docs/assets/promo.mp4">
-  <img src="docs/assets/demo.gif" alt="dsh-redline — 高清动态演示预览" width="900" />
+  <img src="docs/assets/demo.gif" alt="dsh-redline — 动态演示预览" width="840" />
 </a>
 
 <sub>[观看完整 1080p 60fps 全高清宣传视频 (MP4)](docs/assets/promo.mp4) · [在线交互式演示 (`docs/demo/promo.html`)](docs/demo/promo.html)</sub>
