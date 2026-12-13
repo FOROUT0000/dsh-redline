@@ -20,9 +20,7 @@ English · [Português (Brasil)](README.pt-BR.md) · [简体中文](README.zh-CN
   <img src="docs/assets/demo.gif" alt="dsh-redline — Live Product Showcase" width="840" />
 </a>
 
-**Recorded live from the real `dsh-redline` Shadow DOM overlay**
-
-[Watch Full 720p HD Promo Video (MP4)](docs/assets/promo.mp4) · [Interactive Live Reel (`docs/demo/promo.html`)](docs/demo/promo.html)
+[Watch Full 720p HD Video (MP4)](docs/assets/promo.mp4) · [Interactive Live Demo (`docs/demo/promo.html`)](docs/demo/promo.html)
 
 </div>
 
@@ -37,25 +35,6 @@ dsh plugin --profile web add dsh-redline
 ## Why Redline Atelier
 
 Describing a UI issue in prose loses the exact pointer. *"The CTA button looks tight and throws an error on double-click"* forces your agent to guess which component, CSS rule, state, or request failed. Redline pins your review directly onto the live DOM node — bundling the CSS selector, React/Vue/Svelte source file & line, computed before/after CSS diffs, micro-repro trace, redacted screenshot, and Figma spec alignment into a single handoff payload your agent can apply on the first pass.
-
-## Product Showcase — Chapter by Chapter
-
-Every interaction in [`docs/assets/promo.mp4`](docs/assets/promo.mp4) and [`docs/assets/demo.gif`](docs/assets/demo.gif) runs directly against the live `dsh-redline` overlay — no static mockups, no faked panels:
-
-| Timecode | Chapter | Real Live Interaction Demonstrated | Shortcut |
-| --- | --- | --- | --- |
-| `00:00 – 00:03` | **01 · Intro** | Title reveal into the live Redline Atelier workspace | — |
-| `00:03 – 00:07` | **02 · Pin & Direct Source Map** | Hover `<PlanCard>` & `<UpgradeButton>` (`UpgradeButton.tsx:42`), drop a pin, type feedback, confirm | `C` |
-| `00:07 – 00:12` | **03 · Style Workbench & Box-Model Scrub** | Open Style Studio on `<PlanCard>`, drag-scrub padding live with `Δ` diff counter, force `:hover`, commit | `V` |
-| `00:12 – 00:16` | **04 · Optical Ruler & Multi-Element Group** | Inspect `<MetricTile>` (`MetricTile.svelte:28`), hold `Alt` to measure pixel gaps, group multiple targets | `R` · `G` |
-| `00:16 – 00:20` | **05 · Micro-Repro Bug Recorder** | Record live clicks + real HTTP `422` / `503` race condition + console error, attach Trace Card straight to a pin | `B` |
-| `00:20 – 00:24` | **06 · Live A11y & WCAG Audit** | Scan the live DOM, filter Contrast findings, click **Fix & Pin** to repair contrast live on the page | `A` |
-| `00:24 – 00:29` | **07 · Vector Draw Studio & Redact** | Draw a numbered step arrow `(1)`, bend its 3-point bezier handle, blur live API secrets with Mosaic Redact | `D` |
-| `00:29 – 00:34` | **08 · Figma Reference Wipe & WCAG Sim** | Split-wipe a Figma spec curtain live over DOM, then switch page Dark Mode & `150%` WCAG Reflow diagnostics | `O` · `S` |
-| `00:34 – 00:37` | **09 · Magnetic 6-Slot Dock & Handoff** | Drag the dock smoothly into the frosted `Top Center` magnetic slot, open Pin Ledger & live Agent Handoff Markdown | `L` |
-| `00:37 – 00:40` | **10 · Install** | Obsidian Studio closing card with one-command DeepSeek Harness install | — |
-
-> You can also replay the interactive live motion reel locally anytime by running `npm run dev` and opening `http://localhost:3000/promo.html` (with play/pause, timeline scrubber, and instant 10-chapter jump buttons).
 
 ## What the Agent Receives
 
@@ -180,8 +159,8 @@ lib/
 ├── overlay.js            # Generated core IIFE bundle (built via build-overlay.mjs)
 └── chunks/               # On-demand feature & locale chunks (style, draw, audit, repro, reference, diff)
 docs/
-├── assets/               # Real-UI 30 FPS promo.mp4 (1280×720) & demo.gif
-└── demo/                 # Standalone playground (/), live 30 FPS Hyperframes reel (/promo.html)
+├── assets/               # Product showcase video (promo.mp4) & demo GIF (demo.gif)
+└── demo/                 # Standalone playground (/), interactive showcase (/promo.html)
                           # & settings preview (/settings.html)
 ```
 
