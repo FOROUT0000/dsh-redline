@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-13
+
+### Added
+
+- **The style inspector becomes a workbench.** It reads the page's design tokens and offers `var(--token)` replacements for colors, spacing, radii, shadows and font sizes; a contrast card shows WCAG AA and AAA badges for the selected text and applies an accessible fix; and a Flex/Grid studio displays the real column, row and gap geometry with px labels. ([`2edee0f`](https://github.com/klaus-2/dsh-redline/commit/2edee0f))
+
+- **The accessibility audit checks focus, headings and image layout and can scan two viewports at once.** The scanner now flags positive `tabindex` order, buttons with no visible `:focus-visible` styling, skipped or duplicated headings, and images missing width and height; a `390 + 1440` scan groups findings by mobile, desktop or both, and live progress plus a responsive cancel button keep the drawer usable while a large page is analyzed. ([`00e336e`](https://github.com/klaus-2/dsh-redline/commit/00e336e), [`8be5dfa`](https://github.com/klaus-2/dsh-redline/commit/8be5dfa))
+
+- **Drawing snaps to the page and supports redaction and step notes.** Points magnetically snap to the centers, corners and edges of visible DOM elements, with Alt to bypass and a toolbar toggle to disable; a redaction tool blurs, mosaics or blacks out any element or box before the screenshot is captured; and numbered step arrows link to an editable notes list that reaches the agent as a numbered sequence with a redaction count. ([`e8e001e`](https://github.com/klaus-2/dsh-redline/commit/e8e001e), [`945e6b7`](https://github.com/klaus-2/dsh-redline/commit/945e6b7))
+
+- **Screenshots are captured by the browser itself when possible.** The overlay asks the harness to capture the webview or use CDP, falls back to the screen capture stream and only then to html2canvas, so element crops and drawings come from the actual rendered page instead of an approximation. ([`9817424`](https://github.com/klaus-2/dsh-redline/commit/9817424), [`da121bd`](https://github.com/klaus-2/dsh-redline/commit/da121bd))
+
+- **Agent handoff quality is configurable.** Three new switches in the Redline settings panel control smart context budgeting, automatic capture of console and network errors from the 10 seconds before a click, and grouping of pins by component; together they keep smaller contexts, attach the evidence behind a defect and cluster component-level feedback by default. ([`c288551`](https://github.com/klaus-2/dsh-redline/commit/c288551))
+
+- **The demo tour ships as a 1080p60 film.** The showcase video and compressed GIF cover the full annotation-to-agent handoff at 1920×1080 and 60 fps, with a direct download available from the demo page. ([`231ee41`](https://github.com/klaus-2/dsh-redline/commit/231ee41), [`25ead13`](https://github.com/klaus-2/dsh-redline/commit/25ead13), [`c63c8e4`](https://github.com/klaus-2/dsh-redline/commit/c63c8e4))
+
+### Changed
+
+- **The overlay starts with a much smaller script and loads features on demand.** Heavy tools and non-English locales are split into chunks, the main bundle is about a third smaller, audit, draw and other modes load on first use, and idle pre-warming plus hover prefetch make those first opens faster. ([`a79c389`](https://github.com/klaus-2/dsh-redline/commit/a79c389), [`bd5f45f`](https://github.com/klaus-2/dsh-redline/commit/bd5f45f))
+
+- **Large drawing sessions and busy pages stay smooth.** The Draw Studio renders committed marks on a cached offscreen layer and repaints only the dirty active layer, pointer input uses coalesced events, and pins, reticles and audit scans now cache geometry, batch DOM reads before writes and yield to the browser in time slices, so scrolling and dragging keep the overlay responsive. ([`ab98fb2`](https://github.com/klaus-2/dsh-redline/commit/ab98fb2), [`009c14a`](https://github.com/klaus-2/dsh-redline/commit/009c14a), [`8be5dfa`](https://github.com/klaus-2/dsh-redline/commit/8be5dfa))
+
+- **Annotations travel to the session you are looking at.** Pins created before a chat session exists are adopted by the first session that opens the pending card, submissions include the currently viewed session, and changed pin status or comment text updates the card instead of waiting for the count to change. ([`98c1d12`](https://github.com/klaus-2/dsh-redline/commit/98c1d12))
+
+- **Served plugin assets return 304 when unchanged.** Overlay, bridge, chunk and vendor files carry strong ETags and honor `If-None-Match`, so repeated requests are cheap, and the standalone dev server refreshes changed files without a restart. ([`2855d0f`](https://github.com/klaus-2/dsh-redline/commit/2855d0f))
+
+### Fixed
+
+- **Comment and adjustment reviews send focused images.** Comment, adjust and group submissions now attach the tight per-target crop instead of a full viewport screenshot, while draw mode still sends the full sketch; after-shot and pasted reference crops also attach correctly. ([`86014ff`](https://github.com/klaus-2/dsh-redline/commit/86014ff), [`f8700fd`](https://github.com/klaus-2/dsh-redline/commit/f8700fd))
+
+- **Captures no longer hang the pending card.** Capture calls are bounded with timeouts and fall back to the next available engine, pin metadata syncs before the screenshot finishes so the card appears immediately, and a failed feature load returns the overlay to idle instead of trapping a dead mode. ([`da121bd`](https://github.com/klaus-2/dsh-redline/commit/da121bd), [`de3a790`](https://github.com/klaus-2/dsh-redline/commit/de3a790))
+
+- **Re-injected pages no longer duplicate the overlay or break lazy tools.** A boot guard prevents a second dock and pin layer, the chunk loader re-resolves the current runtime so sequential re-injections keep working, and a failed chunk inside a batch no longer blocks the rest of the batch. ([`de3a790`](https://github.com/klaus-2/dsh-redline/commit/de3a790), [`98c1d12`](https://github.com/klaus-2/dsh-redline/commit/98c1d12))
+
 ## [1.14.0] - 2026-12-11
 
 ### Added
