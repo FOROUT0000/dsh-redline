@@ -3,968 +3,814 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>dsh-redline — Hyperframes Product Tour &amp; Promo</title>
-<meta name="description" content="Remotion/Hyperframes-powered interactive product tour and 720p promo for dsh-redline (Redline Atelier).">
+<title>dsh-redline — Redline Atelier Product Showcase</title>
+<link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;600;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
   :root {
-    --paper: #f6f4ef;
-    --paper-card: #ffffff;
-    --paper-sub: #edeae2;
-    --obsidian: #13151b;
-    --obsidian-surface: #1b1e26;
-    --obsidian-recessed: #0e1015;
-    --ink: #e11d2e;
-    --ink-dark: #c81424;
-    --amber: #f59e0b;
-    --emerald: #22c55e;
-    --sky: #38bdf8;
-    --line-light: rgba(20, 22, 27, 0.11);
-    --line-dark: rgba(255, 255, 255, 0.11);
-    --text-dark: #14161b;
-    --text-dim: #535865;
-    --text-light: #f3f2ee;
-    --text-light-dim: #9ba1ae;
+    --stage-w: 1280px;
+    --stage-h: 720px;
+    --obsidian: #0b0d12;
+    --obsidian-card: #13161f;
+    --vermilion: #e11d2e;
+    --vermilion-bright: #ff4757;
+    --vermilion-glow: rgba(225, 29, 46, 0.38);
+    --ink: #f4f6fb;
+    --ink-soft: #9aa2b6;
+    --line: rgba(255, 255, 255, 0.12);
+    --font-display: "Bricolage Grotesque", system-ui, sans-serif;
+    --font-sans: "DM Sans", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, monospace;
   }
 
   * { box-sizing: border-box; margin: 0; }
   html, body {
     width: 100%;
-    height: 100%;
-    overflow: hidden;
-    background: #0d0f14;
-    color: var(--text-light);
-    font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+    min-height: 100%;
+    background: #08090d;
+    color: var(--ink);
+    font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
 
+  body.is-capture,
+  body.is-embed {
+    overflow: hidden;
+    background: var(--obsidian);
+  }
+
   .player-shell {
-    width: 100%;
-    height: 100%;
+    min-height: 100vh;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
+    padding: 20px 24px 28px;
     gap: 14px;
-    padding: 16px;
+    background:
+      radial-gradient(960px 440px at 50% 0%, rgba(225, 29, 46, 0.12), transparent 68%),
+      #08090d;
   }
 
-  body.is-capture .player-shell {
-    padding: 0;
-    gap: 0;
-    background: var(--paper);
-  }
-  body.is-capture .transport {
-    display: none !important;
-  }
+  body.is-capture .player-shell,
   body.is-embed .player-shell {
     padding: 0;
     gap: 0;
-    background: #111319;
+    min-height: 100vh;
+    background: var(--obsidian);
   }
 
-  .stage-viewport {
-    position: relative;
-    width: 100%;
-    flex: 1;
-    min-height: 0;
+  .top-chrome {
+    width: min(1280px, 100%);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  body.is-capture .top-chrome,
+  body.is-embed .top-chrome,
+  body.is-capture .transport-dock {
+    display: none;
+  }
+
+  .top-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 16px;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .top-brand-mark {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: var(--vermilion);
     display: grid;
     place-items: center;
-    overflow: hidden;
+    box-shadow: 0 4px 14px var(--vermilion-glow);
+  }
+  .top-brand-sub {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ink-soft);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .top-links {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .top-btn {
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+  .top-btn:hover {
+    border-color: rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.09);
   }
 
-  .stage-scaler {
-    position: absolute;
-    left: 50%;
-    top: 50%;
+  /* Responsive 16:9 viewport scaling wrapper around exact 1280x720 composition */
+  .stage-viewport {
+    position: relative;
+    width: min(1280px, 100%);
+    aspect-ratio: 16 / 9;
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--obsidian);
+    box-shadow: 0 28px 90px -24px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.12);
+  }
+  body.is-capture .stage-viewport {
     width: 1280px;
     height: 720px;
-    transform-origin: center center;
-    transform: translate(-50%, -50%);
-    border-radius: 16px;
-    overflow: hidden;
-    box-shadow: 0 28px 80px -16px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.1);
+    border-radius: 0;
+    box-shadow: none;
   }
-
-  body.is-capture .stage-scaler,
-  body.is-embed .stage-scaler {
+  body.is-embed .stage-viewport {
+    width: 100vw;
+    height: 100vh;
+    aspect-ratio: auto;
     border-radius: 0;
     box-shadow: none;
   }
 
-  /* ============================================================
-     1280x720 HYPERFRAMES COMPOSITION STAGE
-     ============================================================ */
-  .hf-stage {
-    position: relative;
+  .stage-scaler {
+    position: absolute;
+    top: 0;
+    left: 0;
     width: 1280px;
     height: 720px;
+    transform-origin: 0 0;
     overflow: hidden;
-    background: var(--paper);
-    background-image: radial-gradient(rgba(20, 22, 27, 0.065) 1.1px, transparent 0);
-    background-size: 24px 24px;
-    color: var(--text-dark);
-    user-select: none;
+    background: var(--obsidian);
   }
 
-  .hf-scene {
+  /* Commercial Camera Rig */
+  .hf-camera-rig {
     position: absolute;
     inset: 0;
-    opacity: 0;
-    pointer-events: none;
-    will-change: opacity, transform;
+    width: 1280px;
+    height: 720px;
+    transform-origin: 50% 50%;
+    will-change: transform;
   }
 
-  .hf-reg-mark {
+  #live-app {
     position: absolute;
-    font-family: "JetBrains Mono", monospace;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    color: rgba(20, 22, 27, 0.36);
-    text-transform: uppercase;
-    z-index: 35;
+    inset: 0;
+    width: 1280px;
+    height: 720px;
+    border: 0;
+    display: block;
+    background: #f6f4ef;
+    pointer-events: none;
   }
-  .hf-reg-tl { top: 22px; left: 28px; display: flex; align-items: center; gap: 10px; }
-  .hf-reg-tr { top: 22px; right: 28px; font-variant-numeric: tabular-nums; }
-  .hf-reg-brand {
+
+  /* Subtle broadcast vignette */
+  .hf-vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(125% 110% at 50% 50%, transparent 66%, rgba(7, 9, 14, 0.28) 100%);
+    z-index: 10;
+  }
+
+  /* Dynamic Radial Focus Spotlight */
+  .hf-spotlight {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 14;
+    opacity: 0;
+    will-change: opacity;
+  }
+
+  /* Broadcast Editorial Lower-Third */
+  .hf-chapter-hud {
+    position: absolute;
+    left: 16px;
+    top: 10px;
+    z-index: 20;
+    max-width: 486px;
+    padding: 9px 15px 10px 14px;
+    border-radius: 10px;
+    background: rgba(11, 13, 19, 0.92);
+    backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    border-left: 3px solid var(--vermilion);
+    box-shadow: 0 18px 42px -12px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    pointer-events: none;
+    opacity: 0;
+    transform: translate3d(0, -10px, 0);
+    will-change: transform, opacity;
+  }
+  .hf-chapter-hud.is-bottom-left {
+    top: auto;
+    bottom: 20px;
+    left: 20px;
+  }
+  .hf-chapter-hud.is-draw-corner {
+    top: auto;
+    bottom: 84px;
+    left: auto;
+    right: 22px;
+    max-width: 432px;
+  }
+  .hf-ch-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-bottom: 4px;
+  }
+  .hf-ch-num {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #ffffff;
+    background: var(--vermilion);
+    padding: 1.5px 6px;
+    border-radius: 4px;
+    letter-spacing: 0.05em;
+  }
+  .hf-ch-kicker {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #fca5a5;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .hf-ch-title {
+    font-family: var(--font-display);
+    font-size: 16.5px;
+    font-weight: 700;
+    line-height: 1.24;
+    letter-spacing: -0.015em;
+    color: #ffffff;
+  }
+  .hf-ch-progress-track {
+    margin-top: 8px;
+    height: 2px;
+    width: 100%;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+  }
+  .hf-ch-progress-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--vermilion), var(--vermilion-bright));
+    transform-origin: 0 50%;
+  }
+
+  /* Floating Climax Proof Callout Badge */
+  .hf-proof-callout {
+    position: absolute;
+    z-index: 24;
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    color: var(--text-dark);
-    font-family: "Bricolage Grotesque", sans-serif;
-    font-size: 14px;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-    text-transform: none;
+    gap: 10px;
+    padding: 9px 14px;
+    border-radius: 10px;
+    background: rgba(11, 13, 19, 0.94);
+    backdrop-filter: blur(14px);
+    border: 1px solid rgba(225, 29, 46, 0.55);
+    box-shadow: 0 18px 40px -10px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+    pointer-events: none;
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.92);
+    will-change: transform, opacity;
   }
-  .hf-brand-sq {
-    width: 22px;
-    height: 22px;
-    border-radius: 6px;
-    background: linear-gradient(135deg, var(--ink), var(--ink-dark));
-    color: #fff;
-    display: grid;
-    place-items: center;
-    box-shadow: 0 4px 10px rgba(225, 29, 46, 0.32);
+  .hf-proof-callout.pos-top-right {
+    top: 70px;
+    right: 22px;
+  }
+  .hf-proof-callout.pos-bottom-left {
+    bottom: 86px;
+    left: 22px;
+  }
+  .hf-proof-callout.pos-top-left-clear {
+    top: 72px;
+    left: 22px;
+  }
+  .hf-proof-callout.pos-bottom-right {
+    bottom: 24px;
+    right: 22px;
+  }
+  .hf-proof-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--vermilion-bright);
+    box-shadow: 0 0 0 4px rgba(225, 29, 46, 0.28);
+    flex-shrink: 0;
+  }
+  .hf-proof-body {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .hf-proof-tag {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #fca5a5;
+  }
+  .hf-proof-text {
+    font-family: var(--font-sans);
+    font-size: 13.5px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: #ffffff;
+    white-space: nowrap;
   }
 
-  /* Global persistent bottom progress hair */
-  .hf-progress-rail {
+  /* Studio Keycap Pop HUD */
+  .hf-keycap {
+    position: absolute;
+    right: 24px;
+    bottom: 22px;
+    z-index: 28;
+    min-width: 48px;
+    height: 44px;
+    padding: 0 14px;
+    border-radius: 10px;
+    background: rgba(11, 13, 19, 0.95);
+    border: 1.5px solid rgba(225, 29, 46, 0.78);
+    box-shadow: 0 14px 32px -6px rgba(0, 0, 0, 0.68), inset 0 -3px 0 rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    font-family: var(--font-mono);
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.86);
+    will-change: transform, opacity;
+  }
+
+  /* Full-Commercial Bottom Progress Hairline */
+  .hf-global-progress {
     position: absolute;
     left: 0;
     right: 0;
     bottom: 0;
     height: 3px;
-    background: rgba(20, 22, 27, 0.08);
-    z-index: 60;
+    z-index: 29;
+    background: rgba(11, 13, 19, 0.35);
+    pointer-events: none;
+    opacity: 0;
   }
-  .hf-progress-fill {
+  .hf-global-progress-fill {
     height: 100%;
     width: 0%;
-    background: linear-gradient(90deg, var(--ink), #ff7a66);
-    transform-origin: left center;
+    background: linear-gradient(90deg, #b91c1c, var(--vermilion), var(--vermilion-bright));
+    box-shadow: 0 0 12px rgba(255, 71, 87, 0.75);
   }
 
-  /* ============================================================
-     SHARED REDLINE ATELIER MINI-COMPONENTS INSIDE STAGE
-     ============================================================ */
-  .hf-browser {
-    background: #ffffff;
-    border: 1px solid rgba(20, 22, 27, 0.12);
-    border-radius: 16px;
-    box-shadow: 0 24px 60px -18px rgba(17, 20, 28, 0.22), 0 4px 16px -4px rgba(17, 20, 28, 0.08);
-    overflow: hidden;
-  }
-  .hf-browser-bar {
-    height: 36px;
-    padding: 0 14px;
-    background: #f5f3ee;
-    border-bottom: 1px solid rgba(20, 22, 27, 0.08);
-    display: flex;
-    align-items: center;
-    gap: 7px;
-  }
-  .hf-dot { width: 9px; height: 9px; border-radius: 50%; }
-  .hf-dot.r { background: #ef4444; }
-  .hf-dot.y { background: #f59e0b; }
-  .hf-dot.g { background: #22c55e; }
-  .hf-url {
-    margin-left: 10px;
-    height: 22px;
-    padding: 0 10px;
-    border-radius: 6px;
-    background: rgba(20, 22, 27, 0.06);
-    color: var(--text-dim);
-    font-family: "JetBrains Mono", monospace;
-    font-size: 11px;
-    display: inline-flex;
-    align-items: center;
-  }
-
-  .hf-plan-card {
-    background: #ffffff;
-    border: 1px solid rgba(20, 22, 27, 0.1);
-    border-radius: 14px;
-    padding: 22px;
-    box-shadow: 0 10px 28px -12px rgba(17, 20, 28, 0.1);
-  }
-  .hf-plan-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    padding-bottom: 14px;
-    border-bottom: 1px solid rgba(20, 22, 27, 0.08);
-  }
-  .hf-plan-h {
-    font-family: "Bricolage Grotesque", sans-serif;
-    font-size: 20px;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-    color: var(--text-dark);
-  }
-  .hf-plan-sub {
-    font-size: 13px;
-    color: var(--text-dim);
-    margin-top: 3px;
-  }
-  .hf-plan-price {
-    font-family: "JetBrains Mono", monospace;
-    font-size: 24px;
-    font-weight: 700;
-    color: var(--text-dark);
-    font-variant-numeric: tabular-nums;
-  }
-  .hf-plan-price small { font-size: 12px; font-weight: 400; color: #767d8b; }
-  .hf-plan-rows {
-    margin-top: 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .hf-plan-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 9px 12px;
-    border-radius: 9px;
-    background: #f6f4ef;
-    border: 1px solid rgba(20, 22, 27, 0.07);
-    font-size: 13px;
-    font-weight: 600;
-  }
-  .hf-plan-row span {
-    font-family: "JetBrains Mono", monospace;
-    font-size: 11.5px;
-    font-weight: 500;
-    color: var(--text-dim);
-  }
-  .hf-cta-btn {
-    margin-top: 16px;
-    height: 40px;
-    padding: 0 18px;
-    border-radius: 10px;
-    background: var(--ink-dark);
-    color: #fff;
-    font-size: 13.5px;
-    font-weight: 600;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border: 0;
-  }
-
-  /* Authentic Obsidian Studio Floating Dock */
-  .hf-dock {
+  /* Studio Pointer & Click Ripple Layer (inside camera rig for 1:1 DOM alignment) */
+  .hf-pointer-layer {
     position: absolute;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 8px;
-    border-radius: 16px;
-    background: rgba(16, 18, 23, 0.96);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 22px 52px -12px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    color: var(--text-light);
-    z-index: 42;
-    will-change: transform, opacity;
-  }
-  .hf-dock-grip {
-    width: 18px;
-    height: 30px;
-    display: grid;
-    place-items: center;
-    color: #6d7382;
-    font-size: 12px;
-    letter-spacing: -1px;
-  }
-  .hf-dock-track {
-    display: flex;
-    align-items: center;
-    gap: 3px;
-    padding: 3px;
-    border-radius: 11px;
-    background: #0d0f14;
-    border: 1px solid rgba(255, 255, 255, 0.07);
-  }
-  .hf-dock-btn {
-    height: 30px;
-    padding: 0 10px;
-    border-radius: 8px;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    font-weight: 600;
-    color: #9ba1ae;
-  }
-  .hf-dock-btn.is-active {
-    background: var(--ink);
-    color: #fff;
-    box-shadow: 0 4px 14px rgba(225, 29, 46, 0.42);
-  }
-  .hf-dock-kbd {
-    font-family: "JetBrains Mono", monospace;
-    font-size: 10px;
-    padding: 1px 4px;
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.12);
-    color: inherit;
-  }
-  .hf-dock-sep {
-    width: 1px;
-    height: 18px;
-    background: rgba(255, 255, 255, 0.12);
-    margin: 0 2px;
-  }
-  .hf-dock-ico {
-    width: 30px;
-    height: 30px;
-    border-radius: 8px;
-    display: grid;
-    place-items: center;
-    color: #9ba1ae;
-    font-size: 12px;
-  }
-  .hf-dock-ico.is-active {
-    background: var(--ink);
-    color: #fff;
-  }
-  .hf-dock-count {
-    height: 30px;
-    padding: 0 9px;
-    border-radius: 8px;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-family: "JetBrains Mono", monospace;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--ink);
-    background: rgba(225, 29, 46, 0.14);
+    inset: 0;
+    pointer-events: none;
+    z-index: 26;
   }
 
-  /* Animated Studio Cursor */
   .hf-cursor {
     position: absolute;
-    top: 0;
     left: 0;
-    width: 24px;
-    height: 24px;
-    z-index: 55;
-    pointer-events: none;
-    filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.35));
+    top: 0;
+    width: 30px;
+    height: 30px;
+    opacity: 0;
+    transform: translate3d(-100px, -100px, 0);
+    transform-origin: 2px 2px;
+    filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.45));
     will-change: transform, opacity;
   }
-  .hf-click-ring {
+
+  .hf-ripple {
     position: absolute;
-    width: 34px;
-    height: 34px;
-    margin-left: -17px;
-    margin-top: -17px;
+    left: 0;
+    top: 0;
+    width: 44px;
+    height: 44px;
+    margin-left: -22px;
+    margin-top: -22px;
     border-radius: 50%;
-    border: 2px solid var(--ink);
+    border: 2.5px solid var(--vermilion);
+    box-shadow: 0 0 0 4px rgba(225, 29, 46, 0.18);
     opacity: 0;
-    z-index: 54;
+    transform: translate3d(-100px, -100px, 0) scale(0.2);
+    will-change: transform, opacity;
+  }
+
+  /* Drafting Curtain Chapter Transition Layer */
+  .hf-curtain {
+    position: absolute;
+    inset: 0;
+    z-index: 32;
+    background:
+      radial-gradient(640px 360px at 50% 50%, rgba(225, 29, 46, 0.24), transparent 68%),
+      radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 0),
+      #0b0d12;
+    background-size: auto, 26px 26px, auto;
+    border-left: 3px solid var(--vermilion-bright);
+    border-right: 3px solid var(--vermilion);
+    box-shadow: 0 0 48px rgba(0, 0, 0, 0.8);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
     pointer-events: none;
+    transform: translate3d(-110%, 0, 0);
+    will-change: transform;
   }
-
-  /* Optical Reticle */
-  .hf-reticle {
-    position: absolute;
-    border: 2px solid var(--ink);
-    border-radius: 12px;
-    background: rgba(225, 29, 46, 0.08);
-    box-shadow: 0 0 0 4px rgba(225, 29, 46, 0.12);
-    pointer-events: none;
-    z-index: 30;
-  }
-  .hf-reticle-tag {
-    position: absolute;
-    top: -28px;
-    left: -2px;
-    padding: 3px 8px;
-    border-radius: 6px;
-    background: var(--obsidian);
-    color: #fff;
-    font-family: "JetBrains Mono", monospace;
-    font-size: 11px;
-    font-weight: 600;
-    white-space: nowrap;
-    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
-  }
-  .hf-reticle-tag em { color: #ff8b7d; font-style: normal; }
-
-  /* Pin Badge */
-  .hf-pin {
-    position: absolute;
-    width: 28px;
-    height: 28px;
-    border-radius: 50% 50% 50% 4px;
-    background: var(--ink);
-    color: #fff;
-    font-family: "JetBrains Mono", monospace;
-    font-size: 12px;
-    font-weight: 700;
-    display: grid;
-    place-items: center;
-    box-shadow: 0 8px 20px rgba(225, 29, 46, 0.45), 0 0 0 2px #fff;
-    z-index: 38;
-  }
-
-  /* Obsidian Studio Floating Card (Composer / Workbench / Audit / Handoff) */
-  .hf-panel {
-    background: rgba(19, 21, 27, 0.97);
-    color: var(--text-light);
-    border: 1px solid rgba(255, 255, 255, 0.13);
-    border-radius: 16px;
-    box-shadow: 0 28px 64px -14px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    overflow: hidden;
-  }
-  .hf-panel-head {
-    padding: 12px 15px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  .hf-curtain-inner {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 10px;
+    gap: 18px;
+    opacity: 0;
+    will-change: opacity, transform;
   }
-  .hf-panel-title {
-    font-family: "Bricolage Grotesque", sans-serif;
-    font-size: 14.5px;
+  .hf-curtain-num {
+    font-family: var(--font-mono);
+    font-size: 20px;
     font-weight: 700;
+    color: #ffffff;
+    background: var(--vermilion);
+    padding: 6px 12px;
+    border-radius: 8px;
+    letter-spacing: 0.06em;
+    box-shadow: 0 10px 28px -6px rgba(225, 29, 46, 0.65);
   }
-  .hf-panel-sub {
-    font-family: "JetBrains Mono", monospace;
-    font-size: 11px;
-    color: var(--text-light-dim);
+  .hf-curtain-word {
+    font-family: var(--font-display);
+    font-size: 52px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    color: #ffffff;
+    text-transform: uppercase;
   }
-  .hf-delta {
-    font-family: "JetBrains Mono", monospace;
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--ink);
-    background: rgba(225, 29, 46, 0.16);
-    padding: 2px 7px;
-    border-radius: 6px;
-    font-variant-numeric: tabular-nums;
+  .hf-curtain-bar {
+    width: 180px;
+    height: 3px;
+    border-radius: 3px;
+    background: linear-gradient(90deg, transparent, var(--vermilion-bright), transparent);
   }
 
-  /* ============================================================
-     SCENE 1: HERO & THESIS
-     ============================================================ */
-  .s1-wrap {
+  /* 2-Beat Commercial Launch Intro Card (Frames 0-89) */
+  .hf-intro-card {
+    position: absolute;
+    inset: 0;
+    z-index: 35;
+    background:
+      radial-gradient(860px 460px at 50% 44%, rgba(225, 29, 46, 0.22), transparent 66%),
+      radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 0),
+      #0b0d12;
+    background-size: auto, 28px 28px, auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+  .hf-intro-crosshair {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.22;
+  }
+  .hf-intro-crosshair::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 60px;
+    right: 60px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+  }
+  .hf-intro-crosshair::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 48px;
+    bottom: 48px;
+    width: 1px;
+    background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  }
+
+  /* Beat A: Problem Hook (Frames 0-34) */
+  .hf-intro-hook {
     position: absolute;
     inset: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 68px 64px 0;
+    justify-content: center;
+    padding: 56px;
+    text-align: center;
+    will-change: opacity, transform;
   }
-  .s1-kicker {
-    font-family: "JetBrains Mono", monospace;
-    font-size: 12.5px;
+  .hf-hook-line {
+    font-family: var(--font-display);
+    font-size: 58px;
+    font-weight: 800;
+    line-height: 1.08;
+    letter-spacing: -0.038em;
+    color: #ffffff;
+    max-width: 1120px;
+  }
+  .hf-hook-accent {
+    color: var(--vermilion-bright);
+    white-space: nowrap;
+  }
+  .hf-hook-sub {
+    margin-top: 20px;
+    font-family: var(--font-sans);
+    font-size: 21px;
+    font-weight: 500;
+    color: #a9b2c6;
+    letter-spacing: -0.01em;
+  }
+
+  /* Beat B: Brand & Value Reveal (Frames 32-89) */
+  .hf-intro-brand {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 56px;
+    text-align: center;
+    opacity: 0;
+    will-change: opacity, transform;
+  }
+  .hf-intro-emblem {
+    width: 66px;
+    height: 66px;
+    border-radius: 18px;
+    background: var(--vermilion);
+    color: #ffffff;
+    display: grid;
+    place-items: center;
+    box-shadow: 0 22px 52px -10px rgba(225, 29, 46, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    margin-bottom: 24px;
+  }
+  .hf-intro-eyebrow {
+    font-family: var(--font-mono);
+    font-size: 13px;
     font-weight: 600;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.16em;
     text-transform: uppercase;
-    color: var(--ink-dark);
+    color: #fca5a5;
+    margin-bottom: 14px;
   }
-  .s1-h1 {
-    margin-top: 14px;
-    font-family: "Bricolage Grotesque", sans-serif;
-    font-size: 62px;
+  .hf-intro-h1 {
+    font-family: var(--font-display);
+    font-size: 64px;
     font-weight: 800;
     line-height: 1.04;
     letter-spacing: -0.035em;
-    text-align: center;
-    color: var(--text-dark);
+    color: #ffffff;
+    max-width: 960px;
   }
-  .s1-h1 .accent {
-    color: var(--ink-dark);
-    position: relative;
-    display: inline-block;
+  .hf-intro-accent {
+    color: var(--vermilion-bright);
   }
-  .s1-underline {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: -4px;
-    height: 5px;
-    border-radius: 4px;
-    background: var(--ink);
-    transform-origin: left center;
+  .hf-intro-rule {
+    width: 240px;
+    height: 3px;
+    border-radius: 3px;
+    background: linear-gradient(90deg, transparent, var(--vermilion-bright), transparent);
+    margin: 24px 0 20px;
+    transform-origin: 50% 50%;
   }
-  .s1-sub {
-    margin-top: 16px;
-    font-size: 18px;
-    color: var(--text-dim);
-    text-align: center;
-    max-width: 680px;
-  }
-  .s1-stage-browser {
-    margin-top: 30px;
-    width: 920px;
-    height: 310px;
-  }
-
-  /* ============================================================
-     SCENE 2: POINT, PIN & CONTEXT HANDOFF
-     ============================================================ */
-  .s-caption {
-    position: absolute;
-    top: 54px;
-    left: 56px;
-    z-index: 25;
-  }
-  .s-caption-kicker {
-    font-family: "JetBrains Mono", monospace;
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    color: var(--ink-dark);
-  }
-  .s-caption-h {
-    margin-top: 4px;
-    font-family: "Bricolage Grotesque", sans-serif;
-    font-size: 30px;
-    font-weight: 700;
-    letter-spacing: -0.025em;
-    color: var(--text-dark);
-  }
-
-  .s2-browser {
-    position: absolute;
-    top: 132px;
-    left: 56px;
-    width: 660px;
-    height: 468px;
-  }
-  .s2-composer {
-    position: absolute;
-    top: 332px;
-    left: 336px;
-    width: 344px;
-    z-index: 40;
-  }
-  .s2-composer-box {
-    margin: 12px 14px;
-    padding: 10px 12px;
-    min-height: 56px;
-    border-radius: 10px;
-    background: #0e1015;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    font-size: 13px;
+  .hf-intro-sub {
+    font-size: 20px;
+    font-weight: 500;
+    color: #c2c8d8;
+    max-width: 720px;
     line-height: 1.45;
-    color: #f3f2ee;
   }
-  .s2-caret {
-    display: inline-block;
-    width: 2px;
-    height: 14px;
-    background: var(--ink);
-    vertical-align: middle;
-    margin-left: 2px;
-  }
-  .s2-composer-foot {
-    padding: 0 14px 12px;
+  .hf-intro-meta {
+    margin-top: 30px;
     display: flex;
-    justify-content: space-between;
     align-items: center;
+    gap: 24px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: #8f98ad;
+    letter-spacing: 0.04em;
   }
-  .s2-btn-primary {
-    height: 30px;
-    padding: 0 13px;
-    border-radius: 8px;
-    background: var(--ink);
-    color: #fff;
-    font-size: 12px;
-    font-weight: 700;
+  .hf-intro-meta strong {
+    color: #f4f6fb;
+    font-weight: 600;
+  }
+
+  /* High-Impact Closing Commercial CTA Outro (Frames 1115-1199) */
+  .hf-outro-card {
+    position: absolute;
+    inset: 0;
+    z-index: 35;
+    background:
+      radial-gradient(900px 500px at 50% 42%, rgba(225, 29, 46, 0.25), transparent 68%),
+      radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 0),
+      #0b0d12;
+    background-size: auto, 28px 28px, auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 56px;
+    text-align: center;
+    opacity: 0;
+    pointer-events: none;
+    will-change: opacity, transform;
+  }
+  .hf-outro-brand {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 14px;
+    margin-bottom: 18px;
   }
-  .s2-handoff {
+  .hf-outro-logo {
+    width: 54px;
+    height: 54px;
+    border-radius: 15px;
+    background: var(--vermilion);
+    display: grid;
+    place-items: center;
+    box-shadow: 0 20px 44px -10px rgba(225, 29, 46, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  }
+  .hf-outro-name {
+    font-family: var(--font-display);
+    font-size: 46px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    color: #ffffff;
+  }
+  .hf-outro-tagline {
+    font-family: var(--font-display);
+    font-size: 38px;
+    font-weight: 800;
+    color: #ffffff;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+    margin-bottom: 10px;
+  }
+  .hf-outro-tagline span {
+    color: var(--vermilion-bright);
+  }
+  .hf-outro-sub {
+    font-family: var(--font-sans);
+    font-size: 18px;
+    font-weight: 500;
+    color: #adb6ca;
+    margin-bottom: 28px;
+  }
+  .hf-outro-cmd {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 28px;
+    border-radius: 12px;
+    background: #131722;
+    border: 1.5px solid rgba(225, 29, 46, 0.65);
+    box-shadow: 0 22px 52px -12px rgba(0, 0, 0, 0.78), 0 0 36px -10px rgba(225, 29, 46, 0.35);
+    font-family: var(--font-mono);
+    font-size: 20px;
+    font-weight: 600;
+    color: #ffffff;
+    margin-bottom: 28px;
+  }
+  .hf-outro-prompt {
+    color: var(--vermilion-bright);
+  }
+  .hf-outro-caret {
+    display: inline-block;
+    width: 10px;
+    height: 22px;
+    border-radius: 2px;
+    background: var(--vermilion-bright);
+    margin-left: 2px;
+  }
+  .hf-outro-pillars {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #fca5a5;
+    margin-bottom: 18px;
+  }
+  .hf-outro-specs {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px 24px;
+    max-width: 920px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: #9ca5ba;
+  }
+  .hf-outro-specs span strong {
+    color: #f4f6fb;
+    font-weight: 600;
+  }
+
+  /* Loading shield while iframe & chunks boot */
+  .hf-boot-overlay {
     position: absolute;
-    top: 132px;
-    right: 56px;
-    width: 472px;
-    height: 468px;
+    inset: 0;
+    z-index: 50;
+    background: #0b0d12;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    transition: opacity 220ms ease;
   }
-  .s2-payload-body {
-    padding: 14px 16px;
+  .hf-boot-overlay.is-ready {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .hf-boot-label {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: #9aa2b6;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  /* Interactive Transport Dock below stage (hidden in ?capture=1) */
+  .transport-dock {
+    width: min(1280px, 100%);
+    padding: 12px 16px;
+    border-radius: 12px;
+    background: rgba(19, 22, 31, 0.94);
+    border: 1px solid var(--line);
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
-  .s2-kv {
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: #1b1e26;
-    border: 1px solid rgba(255, 255, 255, 0.07);
-  }
-  .s2-kv-k {
-    font-family: "JetBrains Mono", monospace;
-    font-size: 10.5px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: #8f96a6;
-  }
-  .s2-kv-v {
-    margin-top: 4px;
-    font-family: "JetBrains Mono", monospace;
-    font-size: 12.5px;
-    color: #f3f2ee;
-  }
-  .s2-crop-preview {
-    margin-top: 6px;
-    height: 62px;
-    border-radius: 8px;
-    background: #f6f4ef;
-    border: 1px solid rgba(225, 29, 46, 0.45);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    position: relative;
-  }
-
-  /* ============================================================
-     SCENE 3: STYLE WORKBENCH & DRAG-TO-SCRUB BOX MODEL
-     ============================================================ */
-  .s3-browser {
-    position: absolute;
-    top: 132px;
-    left: 56px;
-    width: 688px;
-    height: 468px;
-  }
-  .s3-workbench {
-    position: absolute;
-    top: 118px;
-    right: 56px;
-    width: 454px;
-  }
-  .s3-tabs {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 4px;
-    padding: 8px 14px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  }
-  .s3-tab {
-    height: 28px;
-    border-radius: 7px;
-    display: grid;
-    place-items: center;
-    font-size: 12px;
-    font-weight: 600;
-    color: #9ba1ae;
-  }
-  .s3-tab.is-active {
-    background: #232734;
-    color: #fff;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-  }
-  .s3-bm-wrap {
-    padding: 14px;
-  }
-  .s3-bm-margin {
-    border: 1.5px dashed rgba(245, 158, 11, 0.55);
-    background: rgba(245, 158, 11, 0.07);
-    border-radius: 12px;
-    padding: 10px 12px 12px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
+  body.is-embed .transport-dock {
+    position: fixed;
+    left: 16px;
+    right: 16px;
+    bottom: 14px;
+    width: auto;
+    z-index: 60;
+    background: rgba(13, 15, 21, 0.9);
+    backdrop-filter: blur(14px);
+    padding: 9px 12px;
     gap: 8px;
   }
-  .s3-bm-pad {
-    width: 244px;
-    border: 1.5px solid rgba(34, 197, 94, 0.55);
-    background: rgba(34, 197, 94, 0.09);
-    border-radius: 10px;
-    padding: 9px 10px 10px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 7px;
-  }
-  .s3-bm-head {
-    width: 100%;
-    display: flex;
-    justify-content: space-between;
-    font-family: "JetBrains Mono", monospace;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-  }
-  .s3-bm-mid {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .s3-bm-cell {
-    width: 52px;
-    height: 26px;
-    border-radius: 6px;
-    background: #0e1015;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    color: #f3f2ee;
-    font-family: "JetBrains Mono", monospace;
-    font-size: 12px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    display: grid;
-    place-items: center;
-  }
-  .s3-bm-cell.is-scrubbing {
-    border-color: var(--ink);
-    background: rgba(225, 29, 46, 0.24);
-    box-shadow: 0 0 0 3px rgba(225, 29, 46, 0.26);
-    color: #fff;
-  }
-  .s3-bm-core {
-    padding: 5px 10px;
-    border-radius: 6px;
-    background: #0e1015;
-    border: 1px solid rgba(56, 189, 248, 0.35);
-    color: var(--sky);
-    font-family: "JetBrains Mono", monospace;
-    font-size: 11.5px;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-  }
-  .s3-diff-strip {
-    margin: 0 14px 14px;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: #0e1015;
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    font-family: "JetBrains Mono", monospace;
-    font-size: 11.5px;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-  .s3-diff-old { color: #8f96a6; text-decoration: line-through; }
-  .s3-diff-new { color: #4ade80; font-weight: 600; }
 
-  /* ============================================================
-     SCENE 4: LIVE A11Y FIX & VECTOR DRAW STUDIO
-     ============================================================ */
-  .s4-browser {
-    position: absolute;
-    top: 132px;
-    left: 56px;
-    width: 700px;
-    height: 468px;
-  }
-  .s4-audit {
-    position: absolute;
-    top: 132px;
-    right: 56px;
-    width: 444px;
-  }
-  .s4-finding {
-    margin: 12px 14px;
-    padding: 13px;
-    border-radius: 12px;
-    background: #1b1e26;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    display: flex;
-    flex-direction: column;
-    gap: 9px;
-  }
-  .s4-finding.is-fixed {
-    border-color: rgba(34, 197, 94, 0.55);
-    background: rgba(34, 197, 94, 0.1);
-  }
-  .s4-fix-btn {
-    height: 30px;
-    padding: 0 12px;
-    border-radius: 8px;
-    background: var(--ink);
-    color: #fff;
-    font-size: 12px;
-    font-weight: 700;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .s4-fix-btn.is-done {
-    background: rgba(34, 197, 94, 0.22);
-    color: #86efac;
-    border: 1px solid rgba(34, 197, 94, 0.45);
-  }
-  .s4-draw-bar {
-    position: absolute;
-    top: 176px;
-    left: 204px;
-    padding: 6px 10px;
-    border-radius: 12px;
-    background: rgba(16, 18, 23, 0.96);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: #9ba1ae;
-    font-size: 11.5px;
-    font-weight: 600;
-    z-index: 44;
-  }
-  .s4-draw-pill {
-    padding: 4px 9px;
-    border-radius: 7px;
-  }
-  .s4-draw-pill.is-active {
-    background: var(--ink);
-    color: #fff;
-  }
-
-  /* ============================================================
-     SCENE 5: MAGNETIC DOCK + HANDOFF + CLOSING PROMO
-     ============================================================ */
-  .s5-ghost {
-    position: absolute;
-    top: 18px;
-    left: 290px;
-    width: 700px;
-    height: 46px;
-    border-radius: 16px;
-    border: 1.5px dashed rgba(225, 29, 46, 0.85);
-    background: linear-gradient(180deg, rgba(225, 29, 46, 0.14), rgba(19, 21, 27, 0.34));
-    backdrop-filter: blur(8px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 36;
-  }
-  .s5-ghost-lbl {
-    font-family: "JetBrains Mono", monospace;
-    font-size: 11px;
-    font-weight: 700;
-    color: #fff;
-    background: #13151b;
-    border: 1px solid rgba(225, 29, 46, 0.55);
-    border-radius: 6px;
-    padding: 2px 9px;
-  }
-  .s5-outro {
-    position: absolute;
-    inset: 0;
-    background:
-      radial-gradient(760px 420px at 50% 18%, rgba(225, 29, 46, 0.22), transparent 68%),
-      #101218;
-    color: #f3f2ee;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 18px;
-    text-align: center;
-    z-index: 50;
-  }
-  .s5-outro-brand {
-    display: inline-flex;
-    align-items: center;
-    gap: 14px;
-    font-family: "Bricolage Grotesque", sans-serif;
-    font-size: 56px;
-    font-weight: 800;
-    letter-spacing: -0.035em;
-  }
-  .s5-outro-mark {
-    width: 56px;
-    height: 56px;
-    border-radius: 16px;
-    background: linear-gradient(135deg, var(--ink), var(--ink-dark));
-    display: grid;
-    place-items: center;
-    box-shadow: 0 18px 44px rgba(225, 29, 46, 0.46);
-  }
-  .s5-outro-sub {
-    font-size: 21px;
-    color: #c5cbd8;
-    max-width: 680px;
-  }
-  .s5-install {
-    margin-top: 8px;
-    display: inline-flex;
-    align-items: center;
-    gap: 14px;
-    padding: 12px 20px;
-    border-radius: 12px;
-    background: #191c24;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    font-family: "JetBrains Mono", monospace;
-    font-size: 16px;
-    color: #f3f2ee;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
-  }
-  .s5-install-prompt { color: var(--ink); font-weight: 700; }
-  .s5-caps {
-    margin-top: 10px;
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    font-family: "JetBrains Mono", monospace;
-    font-size: 12.5px;
-    color: #8f96a6;
-  }
-
-  /* ============================================================
-     INTERACTIVE HYPERFRAMES TRANSPORT BAR
-     ============================================================ */
-  .transport {
-    width: min(1280px, 100%);
-    padding: 10px 14px;
-    border-radius: 14px;
-    background: #161922;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+  .transport-top {
     display: flex;
     align-items: center;
     gap: 12px;
-    flex-wrap: wrap;
-  }
-  body.is-embed .transport {
-    width: 100%;
-    border-radius: 0;
-    border-left: 0;
-    border-right: 0;
-    border-bottom: 0;
   }
   .tr-btn {
     height: 32px;
     padding: 0 12px;
     border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: #202430;
-    color: #f3f2ee;
-    font-family: inherit;
-    font-size: 12.5px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 13px;
     font-weight: 600;
     cursor: pointer;
     display: inline-flex;
@@ -972,985 +818,699 @@
     gap: 6px;
     white-space: nowrap;
   }
-  .tr-btn:hover { background: #2a2f3e; }
   .tr-btn.is-primary {
-    background: var(--ink);
-    border-color: transparent;
-    color: #fff;
+    background: var(--vermilion);
+    border-color: var(--vermilion);
+    color: #ffffff;
+  }
+  .tr-btn:hover {
+    filter: brightness(1.08);
+  }
+  .tr-scrubber {
+    flex: 1;
+    accent-color: var(--vermilion);
+    cursor: pointer;
+    height: 6px;
   }
   .tr-time {
-    font-family: "JetBrains Mono", monospace;
+    font-family: var(--font-mono);
     font-size: 12px;
-    color: #9ba1ae;
+    color: var(--ink-soft);
     font-variant-numeric: tabular-nums;
-    min-width: 112px;
+    white-space: nowrap;
   }
-  .tr-scrub {
-    flex: 1;
-    min-width: 140px;
-    accent-color: var(--ink);
-    cursor: pointer;
-  }
-  .tr-chapters {
+
+  .chapter-strip {
     display: flex;
     align-items: center;
-    gap: 4px;
-    flex-wrap: wrap;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
-  .tr-chap {
+  .chapter-strip::-webkit-scrollbar { display: none; }
+  .ch-jump {
     height: 28px;
-    padding: 0 9px;
+    padding: 0 10px;
     border-radius: 7px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: #9ba1ae;
-    font-family: "JetBrains Mono", monospace;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.03);
+    color: #a4adc0;
+    font-family: var(--font-mono);
     font-size: 11px;
-    font-weight: 600;
+    font-weight: 500;
+    white-space: nowrap;
     cursor: pointer;
-    white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
   }
-  .tr-chap:hover { color: #fff; background: rgba(255, 255, 255, 0.06); }
-  .tr-chap.is-active {
-    background: rgba(225, 29, 46, 0.18);
-    border-color: rgba(225, 29, 46, 0.45);
-    color: #ff7a86;
+  .ch-jump:hover {
+    color: #ffffff;
+    border-color: rgba(255, 255, 255, 0.24);
   }
-  .tr-back {
-    margin-left: auto;
-    color: #9ba1ae;
-    text-decoration: none;
-    font-size: 12px;
+  .ch-jump.is-active {
+    background: rgba(225, 29, 46, 0.2);
+    border-color: rgba(225, 29, 46, 0.7);
+    color: #ffffff;
     font-weight: 600;
-    white-space: nowrap;
   }
-  .tr-back:hover { color: #fff; }
 </style>
 </head>
 <body>
 <div class="player-shell">
-  <div class="stage-viewport" id="stage-viewport">
-    <div class="stage-scaler" id="stage-scaler">
-      <div class="hf-stage" id="hf-stage">
-        <!-- Corner registration marks -->
-        <div class="hf-reg-mark hf-reg-tl" id="reg-tl">
-          <span class="hf-reg-brand">
-            <span class="hf-brand-sq">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19L19 5M14 5h5v5M5 10V5h5M19 14v5h-5"/></svg>
-            </span>
-            <span>dsh-<span style="color:#c81424;">redline</span></span>
-          </span>
-          <span id="reg-chapter">01 · INTRO</span>
-        </div>
-        <div class="hf-reg-mark hf-reg-tr" id="reg-tc">00:00.0</div>
-
-        <!-- ==================== SCENE 1: HERO ==================== -->
-        <section class="hf-scene" id="scene-hero">
-          <div class="s1-wrap">
-            <div class="s1-kicker" id="s1-kicker">Redline Atelier · Visual Design Review for DeepSeek Harness</div>
-            <h1 class="s1-h1" id="s1-h1">
-              Point at any element.<br>
-              <span class="accent">Your agent fixes the code.<span class="s1-underline" id="s1-underline"></span></span>
-            </h1>
-            <p class="s1-sub" id="s1-sub">
-              Drop numbered pins, scrub live Box-Model CSS, auto-fix accessibility issues, and sketch vector callouts — shipped as structured context straight to your coding agent.
-            </p>
-            <div class="hf-browser s1-stage-browser" id="s1-browser">
-              <div class="hf-browser-bar">
-                <i class="hf-dot r"></i><i class="hf-dot y"></i><i class="hf-dot g"></i>
-                <span class="hf-url">localhost:3000/billing</span>
-              </div>
-              <div style="padding:20px 24px;display:grid;grid-template-columns:1.25fr 1fr;gap:18px;background:#faf8f4;height:274px;">
-                <div class="hf-plan-card" style="padding:18px;position:relative;">
-                  <div class="hf-plan-top">
-                    <div>
-                      <div class="hf-plan-h">Atelier Studio Team</div>
-                      <div class="hf-plan-sub">Live browser redline &amp; CSS diff handoff</div>
-                    </div>
-                    <div class="hf-plan-price">$28<small>/seat</small></div>
-                  </div>
-                  <div class="hf-plan-rows" style="margin-top:12px;">
-                    <div class="hf-plan-row"><strong>Box-Model Scrubbing</strong><span>margin · padding</span></div>
-                    <div class="hf-plan-row"><strong>Live A11y Auto-Fix</strong><span>WCAG AA · 44px</span></div>
-                  </div>
-                  <div style="position:relative;display:inline-block;">
-                    <button class="hf-cta-btn" type="button" id="s1-cta">Upgrade Workspace</button>
-                    <div class="hf-reticle" id="s1-reticle" style="left:-6px;top:10px;width:190px;height:52px;opacity:0;">
-                      <span class="hf-reticle-tag"><em>button</em>#hero-cta · 178×40</span>
-                    </div>
-                  </div>
-                </div>
-                <div class="hf-plan-card" style="padding:18px;display:flex;flex-direction:column;justify-content:space-between;">
-                  <div>
-                    <div class="hf-plan-h" style="font-size:17px;">Release Checklist</div>
-                    <div class="hf-plan-sub">Structured DOM + screenshot payload</div>
-                  </div>
-                  <div class="hf-plan-rows">
-                    <div class="hf-plan-row"><strong>Header Rhythm</strong><span style="color:#15803d;">Ready</span></div>
-                    <div class="hf-plan-row"><strong>CTA Hover Contrast</strong><span style="color:#b45309;">In Review</span></div>
-                    <div class="hf-plan-row"><strong>Mobile Drawer Fit</strong><span style="color:#0369a1;">Verify</span></div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- ==================== SCENE 2: POINT, PIN & CONTEXT ==================== -->
-        <section class="hf-scene" id="scene-pin">
-          <div class="s-caption">
-            <div class="s-caption-kicker">01 · Point &amp; Annotate (C)</div>
-            <div class="s-caption-h">Click any element. Ship exact context.</div>
-          </div>
-
-          <div class="hf-browser s2-browser">
-            <div class="hf-browser-bar">
-              <i class="hf-dot r"></i><i class="hf-dot y"></i><i class="hf-dot g"></i>
-              <span class="hf-url">app.acme.dev/billing</span>
-            </div>
-            <div style="padding:26px;background:#faf8f4;height:432px;position:relative;">
-              <div class="hf-plan-card">
-                <div class="hf-plan-top">
-                  <div>
-                    <div class="hf-plan-h">Atelier Studio Team</div>
-                    <div class="hf-plan-sub">Unlimited browser redline sessions and instant screenshot handoff.</div>
-                  </div>
-                  <div class="hf-plan-price">$28<small>/seat</small></div>
-                </div>
-                <div class="hf-plan-rows">
-                  <div class="hf-plan-row"><strong>CSS Before/After Diff Engine</strong><span>px / rem · tokens</span></div>
-                  <div class="hf-plan-row"><strong>Optical Box-Model &amp; Alt-Measure</strong><span>margin · padding · gap</span></div>
-                  <div class="hf-plan-row"><strong>HiDPI Vector Canvas Sketches</strong><span>arrows · steps · PNG</span></div>
-                </div>
-                <div style="position:relative;display:inline-flex;align-items:center;gap:14px;">
-                  <button class="hf-cta-btn" type="button">Upgrade Workspace</button>
-                  <span style="font-size:12.5px;color:#767d8b;">Hover or force :hover</span>
-                  <div class="hf-reticle" id="s2-reticle" style="left:-6px;top:10px;width:190px;height:52px;opacity:0;">
-                    <span class="hf-reticle-tag"><em>button</em>#hero-cta-btn · 178×40</span>
-                  </div>
-                </div>
-              </div>
-              <div class="hf-pin" id="s2-pin" style="left:208px;top:296px;opacity:0;">1</div>
-            </div>
-          </div>
-
-          <!-- Authentic Obsidian Composer -->
-          <div class="hf-panel s2-composer" id="s2-composer" style="opacity:0;">
-            <div class="hf-panel-head">
-              <div>
-                <div class="hf-panel-title">Pin #1 · Comment</div>
-                <div class="hf-panel-sub">button#hero-cta-btn</div>
-              </div>
-              <span class="hf-delta">C</span>
-            </div>
-            <div class="s2-composer-box">
-              <span id="s2-typed"></span><span class="s2-caret" id="s2-caret"></span>
-            </div>
-            <div class="s2-composer-foot">
-              <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8f96a6;">Cropped JPEG · Auto</span>
-              <span class="s2-btn-primary" id="s2-confirm-btn">✓ Confirm &amp; Pin</span>
-            </div>
-          </div>
-
-          <!-- Agent Handoff Panel -->
-          <div class="hf-panel s2-handoff" id="s2-handoff" style="opacity:0;">
-            <div class="hf-panel-head">
-              <div>
-                <div class="hf-panel-title">Agent Handoff Payload</div>
-                <div class="hf-panel-sub">DeepSeek Harness · Structured Snapshot</div>
-              </div>
-              <span class="hf-delta" id="s2-handoff-badge" style="color:#4ade80;background:rgba(34,197,94,0.16);">1 PIN</span>
-            </div>
-            <div class="s2-payload-body">
-              <div class="s2-kv" id="s2-kv-1">
-                <div class="s2-kv-k">Target Selector &amp; Role</div>
-                <div class="s2-kv-v">button#hero-cta-btn · role="button"</div>
-              </div>
-              <div class="s2-kv" id="s2-kv-2">
-                <div class="s2-kv-k">Comment</div>
-                <div class="s2-kv-v" style="font-family:'DM Sans',sans-serif;">“Raise hover contrast &amp; tighten card padding”</div>
-              </div>
-              <div class="s2-kv" id="s2-kv-3">
-                <div class="s2-kv-k">Cropped Context Screenshot (240×110 JPEG)</div>
-                <div class="s2-crop-preview">
-                  <span class="hf-cta-btn" style="margin-top:0;height:32px;font-size:12px;padding:0 14px;">Upgrade Workspace</span>
-                  <span class="hf-pin" style="width:20px;height:20px;font-size:10px;right:18px;top:8px;">1</span>
-                </div>
-              </div>
-              <div class="s2-kv" id="s2-kv-4" style="border-color:rgba(34,197,94,0.35);background:rgba(34,197,94,0.08);">
-                <div class="s2-kv-k" style="color:#86efac;">Handoff Status</div>
-                <div class="s2-kv-v" style="color:#d1fae5;">Attached to next prompt → Agent edits exact component</div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- ==================== SCENE 3: STYLE WORKBENCH & BOX MODEL SCRUB ==================== -->
-        <section class="hf-scene" id="scene-style">
-          <div class="s-caption">
-            <div class="s-caption-kicker">02 · Style Workbench (V)</div>
-            <div class="s-caption-h">Scrub Box Model &amp; CSS live — capture exact diffs.</div>
-          </div>
-
-          <div class="hf-browser s3-browser">
-            <div class="hf-browser-bar">
-              <i class="hf-dot r"></i><i class="hf-dot y"></i><i class="hf-dot g"></i>
-              <span class="hf-url">app.acme.dev/billing · Live CSS Preview</span>
-            </div>
-            <div style="padding:26px;background:#faf8f4;height:432px;display:flex;align-items:flex-start;justify-content:center;">
-              <div class="hf-plan-card" id="s3-live-card" style="width:100%;transition:none;border-color:rgba(225,29,46,0.55);box-shadow:0 0 0 3px rgba(225,29,46,0.12),0 14px 34px -12px rgba(17,20,28,0.14);">
-                <div class="hf-plan-top">
-                  <div>
-                    <div class="hf-plan-h">Atelier Studio Team</div>
-                    <div class="hf-plan-sub">Live padding &amp; radius preview directly on DOM</div>
-                  </div>
-                  <div class="hf-plan-price">$28<small>/seat</small></div>
-                </div>
-                <div class="hf-plan-rows">
-                  <div class="hf-plan-row"><strong>CSS Before/After Diff Engine</strong><span>px / rem · tokens</span></div>
-                  <div class="hf-plan-row"><strong>Drag-to-Scrub Box Model</strong><span id="s3-card-badge" style="color:#c81424;font-weight:700;">padding-top: 12px</span></div>
-                </div>
-                <button class="hf-cta-btn" id="s3-live-btn" type="button">Upgrade Workspace</button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Authentic Style Workbench -->
-          <div class="hf-panel s3-workbench" id="s3-workbench">
-            <div class="hf-panel-head">
-              <div>
-                <div class="hf-panel-title">Style Workbench</div>
-                <div class="hf-panel-sub">article#billing-card</div>
-              </div>
-              <span class="hf-delta" id="s3-delta">0 Δ</span>
-            </div>
-            <div class="s3-tabs">
-              <span class="s3-tab">Visual</span>
-              <span class="s3-tab is-active">Layout</span>
-              <span class="s3-tab">Type &amp; FX</span>
-            </div>
-            <div class="s3-bm-wrap">
-              <div style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#8f96a6;letter-spacing:0.08em;margin-bottom:8px;">INTERACTIVE BOX MODEL · DRAG TO SCRUB</div>
-              <div class="s3-bm-margin">
-                <div class="s3-bm-head" style="color:#fbbf24;"><span>MARGIN (PX)</span><span>⇄</span></div>
-                <div class="s3-bm-cell">0</div>
-                <div class="s3-bm-mid">
-                  <div class="s3-bm-cell">0</div>
-                  <div class="s3-bm-pad">
-                    <div class="s3-bm-head" style="color:#4ade80;"><span>PADDING (PX)</span><span>⇄</span></div>
-                    <div class="s3-bm-cell" id="s3-pad-top">12</div>
-                    <div class="s3-bm-mid">
-                      <div class="s3-bm-cell">22</div>
-                      <div class="s3-bm-core" id="s3-core">636×284</div>
-                      <div class="s3-bm-cell">22</div>
-                    </div>
-                    <div class="s3-bm-cell">22</div>
-                  </div>
-                  <div class="s3-bm-cell">0</div>
-                </div>
-                <div class="s3-bm-cell">0</div>
-              </div>
-            </div>
-            <div class="s3-diff-strip">
-              <div style="color:#8f96a6;font-size:10px;letter-spacing:0.06em;">LIVE CSS PATCH</div>
-              <div>padding-top: <span class="s3-diff-old">12px</span> → <span class="s3-diff-new" id="s3-diff-pad">12px</span></div>
-              <div>border-radius: <span class="s3-diff-old">14px</span> → <span class="s3-diff-new" id="s3-diff-rad">14px</span></div>
-            </div>
-          </div>
-        </section>
-
-        <!-- ==================== SCENE 4: LIVE A11Y FIX & VECTOR DRAW ==================== -->
-        <section class="hf-scene" id="scene-audit-draw">
-          <div class="s-caption">
-            <div class="s-caption-kicker" id="s4-kicker">03 · Live A11y Audit (A) &amp; Vector Draw (D)</div>
-            <div class="s-caption-h" id="s4-title">Repair WCAG contrast live. Sketch directly on canvas.</div>
-          </div>
-
-          <!-- Floating Grouped Draw Studio Bar (visible in Beat B) -->
-          <div class="s4-draw-bar" id="s4-draw-bar" style="opacity:0;">
-            <span class="s4-draw-pill">Brush</span>
-            <span class="s4-draw-pill is-active">Shapes · Curved Arrow ▾</span>
-            <span class="s4-draw-pill" id="s4-text-pill">Text</span>
-            <span class="s4-draw-pill">Step 1</span>
-            <span class="s4-draw-pill">Undo</span>
-          </div>
-
-          <div class="hf-browser s4-browser">
-            <div class="hf-browser-bar">
-              <i class="hf-dot r"></i><i class="hf-dot y"></i><i class="hf-dot g"></i>
-              <span class="hf-url">app.acme.dev/a11y-lab</span>
-            </div>
-            <div style="padding:28px;background:#faf8f4;height:432px;position:relative;display:flex;flex-direction:column;gap:18px;">
-              <div class="hf-plan-card" id="s4-caption-card" style="padding:20px;position:relative;">
-                <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <div class="hf-plan-h" style="font-size:18px;">Billing Disclaimer Caption</div>
-                  <span id="s4-wcag-pill" style="font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:700;padding:3px 8px;border-radius:6px;background:rgba(225,29,46,0.14);color:#c81424;">2.1:1 · AA FAIL</span>
-                </div>
-                <p id="s4-contrast-text" style="margin-top:10px;font-size:15px;line-height:1.55;color:#b8bcc4;">
-                  Seats renew automatically each billing cycle. Volume discounts apply immediately when adding more than 10 reviewers.
-                </p>
-              </div>
-
-              <div class="hf-plan-card" style="padding:18px;display:flex;align-items:center;justify-content:space-between;">
-                <div>
-                  <div class="hf-plan-h" style="font-size:16px;">Compact Info Control</div>
-                  <div class="hf-plan-sub">Touch target guideline ≥ 40×40px</div>
-                </div>
-                <div id="s4-target-btn" style="width:26px;height:26px;border-radius:8px;background:#edeae2;border:1px solid rgba(20,22,27,0.2);display:grid;place-items:center;font-weight:700;font-size:13px;">i</div>
-              </div>
-
-              <!-- Live Vector Draw SVG Overlay (3-point curved arrow + direct canvas text) -->
-              <svg id="s4-draw-svg" viewBox="0 0 700 432" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:20;">
-                <path id="s4-arrow-path" d="M 145 352 Q 290 250 488 292" fill="none" stroke="#e11d2e" stroke-width="4" stroke-linecap="round" stroke-dasharray="420" stroke-dashoffset="420"/>
-                <polygon id="s4-arrow-head" points="496,294 475,281 479,303" fill="#e11d2e" opacity="0"/>
-                <!-- 3-point editable handles -->
-                <g id="s4-handles" opacity="0">
-                  <line x1="145" y1="352" x2="290" y2="250" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="4 4"/>
-                  <line x1="290" y1="250" x2="488" y2="292" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="4 4"/>
-                  <circle cx="145" cy="352" r="6" fill="#ffffff" stroke="#e11d2e" stroke-width="2.5"/>
-                  <circle cx="290" cy="250" r="6" fill="#f59e0b" stroke="#ffffff" stroke-width="2.5"/>
-                  <circle cx="488" cy="292" r="6" fill="#ffffff" stroke="#e11d2e" stroke-width="2.5"/>
-                </g>
-              </svg>
-
-              <!-- Direct On-Canvas Text Tool preview -->
-              <div id="s4-canvas-text" style="position:absolute;left:224px;top:350px;font-family:'Bricolage Grotesque',sans-serif;font-size:19px;font-weight:700;color:#c81424;background:rgba(255,255,255,0.92);padding:2px 9px;border-radius:6px;border:1.5px dashed rgba(225,29,46,0.65);opacity:0;z-index:24;">
-                <span id="s4-text-val"></span><span class="s2-caret" style="height:17px;"></span>
-              </div>
-            </div>
-          </div>
-
-          <!-- A11y Audit Drawer -->
-          <div class="hf-panel s4-audit" id="s4-audit">
-            <div class="hf-panel-head">
-              <div>
-                <div class="hf-panel-title">A11y &amp; Overflow Audit</div>
-                <div class="hf-panel-sub">Responsive live page scan</div>
-              </div>
-              <span class="hf-delta" id="s4-audit-count">2 FOUND</span>
-            </div>
-            <div class="s4-finding" id="s4-find-1">
-              <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span style="font-size:13px;font-weight:700;">Low Text Contrast</span>
-                <span id="s4-ratio" style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#fbbf24;">2.1:1 → 6.2:1</span>
-              </div>
-              <div style="font-size:12px;color:#9ba1ae;">p#disclaimer-caption fails WCAG AA normal text (min 4.5:1)</div>
-              <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8f96a6;">#b8bcc4 → #3f4552</span>
-                <span class="s4-fix-btn" id="s4-fix-btn">Fix &amp; Pin</span>
-              </div>
-            </div>
-            <div class="s4-finding" id="s4-find-2">
-              <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span style="font-size:13px;font-weight:700;">Small Tap Target</span>
-                <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#38bdf8;">26×26 → 40×40</span>
-              </div>
-              <div style="font-size:12px;color:#9ba1ae;">button#info-ctrl below 40px accessible touch target</div>
-              <div style="display:flex;justify-content:flex-end;">
-                <span class="s4-fix-btn" id="s4-fix-btn-2">Fix &amp; Pin</span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- ==================== SCENE 5: MAGNETIC DOCK + HANDOFF + OUTRO ==================== -->
-        <section class="hf-scene" id="scene-handoff">
-          <div class="s-caption" id="s5-caption" style="top:102px;">
-            <div class="s-caption-kicker">04 · Magnetic Dock &amp; Agent Handoff</div>
-            <div class="s-caption-h">Dock anywhere. Send everything in one prompt.</div>
-          </div>
-
-          <!-- Frosted Glass Magnetic Landing Silhouette -->
-          <div class="s5-ghost" id="s5-ghost" style="opacity:0;">
-            <span class="s5-ghost-lbl">Top Center</span>
-          </div>
-          <svg id="s5-tether" viewBox="0 0 1280 720" style="position:absolute;inset:0;width:1280px;height:720px;pointer-events:none;z-index:35;opacity:0;">
-            <line id="s5-tether-line" x1="640" y1="360" x2="640" y2="41" stroke="#e11d2e" stroke-width="1.6" stroke-dasharray="5 5"/>
-            <circle cx="640" cy="41" r="4" fill="#e11d2e"/>
-          </svg>
-
-          <!-- Unified Handoff Summary Strip -->
-          <div class="hf-panel" id="s5-summary" style="position:absolute;left:190px;top:226px;width:900px;padding:24px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:16px;border-bottom:1px solid rgba(255,255,255,0.1);">
-              <div>
-                <div class="hf-panel-title" style="font-size:19px;">Ready for DeepSeek Harness Agent</div>
-                <div class="hf-panel-sub" style="margin-top:3px;">4 structured review items bundled into your next message</div>
-              </div>
-              <span class="s2-btn-primary" style="height:36px;padding:0 16px;font-size:13px;">Dispatch to Agent →</span>
-            </div>
-            <div style="margin-top:18px;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;">
-              <div class="s2-kv">
-                <div class="s2-kv-k" style="color:#ff8b7d;">Pin #1 · Comment</div>
-                <div class="s2-kv-v" style="font-size:12px;">button#hero-cta-btn + cropped JPEG</div>
-              </div>
-              <div class="s2-kv">
-                <div class="s2-kv-k" style="color:#38bdf8;">Style Diff · 2 Δ</div>
-                <div class="s2-kv-v" style="font-size:12px;">padding-top: 28px · radius: 18px</div>
-              </div>
-              <div class="s2-kv">
-                <div class="s2-kv-k" style="color:#4ade80;">A11y Live Fix</div>
-                <div class="s2-kv-v" style="font-size:12px;">WCAG AA 6.2:1 + 40×40 target</div>
-              </div>
-              <div class="s2-kv">
-                <div class="s2-kv-k" style="color:#fbbf24;">Vector Sketch</div>
-                <div class="s2-kv-v" style="font-size:12px;">3-pt arrow + canvas note PNG</div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Closing Promo Title Card -->
-          <div class="s5-outro" id="s5-outro" style="opacity:0;">
-            <div class="s5-outro-brand" id="s5-outro-brand">
-              <span class="s5-outro-mark">
-                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19L19 5M14 5h5v5M5 10V5h5M19 14v5h-5"/></svg>
-              </span>
-              <span>dsh-<span style="color:#e11d2e;">redline</span></span>
-            </div>
-            <div class="s5-outro-sub">Visual design review that ships straight to your coding agent.</div>
-            <div class="s5-install">
-              <span class="s5-install-prompt">$</span>
-              <span>dsh plugin --profile web add dsh-redline</span>
-            </div>
-            <div class="s5-caps">
-              <span>Numbered Pins</span><span>·</span>
-              <span>Live Box-Model Scrub</span><span>·</span>
-              <span>1-Click A11y Fixes</span><span>·</span>
-              <span>Vector Draw Studio</span>
-            </div>
-          </div>
-        </section>
-
-        <!-- Persistent Floating Studio Dock (positioned per scene) -->
-        <div class="hf-dock" id="hf-dock" style="left:290px;top:654px;width:700px;justify-content:space-between;">
-          <div style="display:flex;align-items:center;gap:6px;">
-            <span class="hf-dock-grip">⋮⋮</span>
-            <span class="hf-brand-sq" style="width:24px;height:24px;">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19L19 5M14 5h5v5M5 10V5h5M19 14v5h-5"/></svg>
-            </span>
-            <div class="hf-dock-track">
-              <span class="hf-dock-btn" id="dk-comment">Comment <span class="hf-dock-kbd">C</span></span>
-              <span class="hf-dock-btn" id="dk-style">Style <span class="hf-dock-kbd">V</span></span>
-              <span class="hf-dock-btn" id="dk-draw">Draw <span class="hf-dock-kbd">D</span></span>
-            </div>
-          </div>
-          <div style="display:flex;align-items:center;gap:5px;">
-            <span class="hf-dock-sep"></span>
-            <span class="hf-dock-ico" title="Group">⊞</span>
-            <span class="hf-dock-ico" title="Ruler">⌖</span>
-            <span class="hf-dock-ico" id="dk-audit" title="A11y Audit">✓</span>
-            <span class="hf-dock-count" id="dk-count">≡ 0</span>
-          </div>
-        </div>
-
-        <!-- Animated Pointer & Click Ring -->
-        <div class="hf-click-ring" id="hf-ring"></div>
-        <svg class="hf-cursor" id="hf-cursor" viewBox="0 0 24 24" fill="none" style="opacity:0;">
-          <path d="M4 3L19 12.2L12.1 13.7L9.3 20.4L4 3Z" fill="#13151b" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"/>
+  <header class="top-chrome">
+    <a class="top-brand" href="/">
+      <span class="top-brand-mark" aria-hidden="true">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"></circle>
+          <circle cx="12" cy="12" r="3"></circle>
         </svg>
+      </span>
+      <span>dsh-redline</span>
+      <span class="top-brand-sub">Product Launch Showcase</span>
+    </a>
+    <div class="top-links">
+      <a class="top-btn" href="/assets/promo.mp4" download>Download MP4</a>
+      <a class="top-btn" href="/">← Live Playground</a>
+    </div>
+  </header>
 
-        <!-- Bottom Timeline Hairline -->
-        <div class="hf-progress-rail"><div class="hf-progress-fill" id="hf-progress"></div></div>
+  <main class="stage-viewport" id="stage-viewport">
+    <div class="stage-scaler" id="stage-scaler">
+      <div class="hf-camera-rig" id="camera-rig">
+        <iframe
+          id="live-app"
+          src="/?promoMode=1&lang=en"
+          title="Live dsh-redline Playground"
+          width="1280"
+          height="720"
+        ></iframe>
+        <div class="hf-pointer-layer" aria-hidden="true">
+          <div class="hf-ripple" id="hf-ripple"></div>
+          <svg class="hf-cursor" id="hf-cursor" viewBox="0 0 32 32" fill="none">
+            <path
+              d="M5.5 3.5L24.5 14.2L16.3 16.5L13.1 24.8L5.5 3.5Z"
+              fill="#111319"
+              stroke="#ffffff"
+              stroke-width="2.1"
+              stroke-linejoin="round"
+            />
+            <circle cx="5.5" cy="3.5" r="2.2" fill="#e11d2e" />
+          </svg>
+        </div>
+      </div>
+
+      <div class="hf-vignette" aria-hidden="true"></div>
+      <div class="hf-spotlight" id="hf-spotlight" aria-hidden="true"></div>
+
+      <section class="hf-chapter-hud" id="chapter-hud" aria-live="polite">
+        <div class="hf-ch-row">
+          <span class="hf-ch-num" id="ch-num">02</span>
+          <span class="hf-ch-kicker" id="ch-kicker">DIRECT SOURCE MAP</span>
+        </div>
+        <div class="hf-ch-title" id="ch-title">Pin any live DOM node. Map the exact React, Vue or Svelte file.</div>
+        <div class="hf-ch-progress-track">
+          <div class="hf-ch-progress-fill" id="ch-progress"></div>
+        </div>
+      </section>
+
+      <aside class="hf-proof-callout pos-top-right" id="proof-callout" aria-hidden="true">
+        <span class="hf-proof-dot"></span>
+        <div class="hf-proof-body">
+          <span class="hf-proof-tag" id="proof-tag">REACT FIBER</span>
+          <span class="hf-proof-text" id="proof-text">UpgradeButton.tsx:42 mapped live</span>
+        </div>
+      </aside>
+
+      <div class="hf-keycap" id="hf-keycap" aria-hidden="true">C</div>
+
+      <div class="hf-global-progress" id="global-progress" aria-hidden="true">
+        <div class="hf-global-progress-fill" id="global-progress-fill"></div>
+      </div>
+
+      <div class="hf-curtain" id="hf-curtain" aria-hidden="true">
+        <div class="hf-curtain-inner" id="hf-curtain-inner">
+          <span class="hf-curtain-num" id="hf-curtain-num">03</span>
+          <span class="hf-curtain-word" id="hf-curtain-word">STYLE WORKBENCH</span>
+        </div>
+        <div class="hf-curtain-bar" id="hf-curtain-bar"></div>
+      </div>
+
+      <section class="hf-intro-card" id="intro-card" aria-label="Intro">
+        <div class="hf-intro-crosshair" aria-hidden="true"></div>
+
+        <div class="hf-intro-hook" id="intro-hook">
+          <h1 class="hf-hook-line" id="intro-hook-line">
+            Stop describing UI bugs <span class="hf-hook-accent">in prose.</span>
+          </h1>
+          <p class="hf-hook-sub" id="intro-hook-sub">
+            No more blurry screenshots or vague CSS guesswork.
+          </p>
+        </div>
+
+        <div class="hf-intro-brand" id="intro-brand">
+          <div class="hf-intro-emblem" id="intro-emblem">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"></circle>
+              <circle cx="12" cy="12" r="3"></circle>
+              <line x1="12" y1="2" x2="12" y2="5"></line>
+              <line x1="12" y1="19" x2="12" y2="22"></line>
+              <line x1="2" y1="12" x2="5" y2="12"></line>
+              <line x1="19" y1="12" x2="22" y2="12"></line>
+            </svg>
+          </div>
+          <div class="hf-intro-eyebrow" id="intro-eyebrow">REDLINE ATELIER · DEEPSEEK HARNESS</div>
+          <h1 class="hf-intro-h1" id="intro-h1">
+            Point at any element.<br>
+            <span class="hf-intro-accent">Your agent fixes the code.</span>
+          </h1>
+          <div class="hf-intro-rule" id="intro-rule"></div>
+          <p class="hf-intro-sub" id="intro-sub">
+            Live CSS workbench, micro-repro traces, one-click A11y repair, vector markup &amp; Figma split wipe — right inside your browser.
+          </p>
+          <div class="hf-intro-meta" id="intro-meta">
+            <span><strong>ZERO DEPENDENCIES</strong> Native Shadow DOM</span>
+            <span><strong>REACT · VUE · SVELTE</strong> Direct Source Map</span>
+            <span><strong>8 LANGUAGES</strong> · 3 STUDIO THEMES</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="hf-outro-card" id="outro-card" aria-label="Outro">
+        <div class="hf-outro-brand" id="outro-brand">
+          <span class="hf-outro-logo" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"></circle>
+              <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+          </span>
+          <span class="hf-outro-name">dsh-redline</span>
+        </div>
+        <div class="hf-outro-tagline" id="outro-tagline">
+          Ship pixel-accurate fixes <span>on the first turn.</span>
+        </div>
+        <div class="hf-outro-sub" id="outro-sub">
+          Visual design review &amp; structured agent handoff for every web team
+        </div>
+        <div class="hf-outro-cmd" id="outro-cmd">
+          <span class="hf-outro-prompt">$</span>
+          <span>dsh plugin --profile web add dsh-redline</span>
+          <span class="hf-outro-caret" id="outro-caret"></span>
+        </div>
+        <div class="hf-outro-pillars" id="outro-pillars">
+          <span>ZERO DEPENDENCIES</span>
+          <span>·</span>
+          <span>MIT OPEN SOURCE</span>
+          <span>·</span>
+          <span>DEEPSEEK HARNESS</span>
+        </div>
+        <div class="hf-outro-specs" id="outro-specs">
+          <span><strong>Source Map</strong> React · Vue · Svelte</span>
+          <span><strong>Style Studio</strong> Box-Model + :hover</span>
+          <span><strong>Bug Repro</strong> 3–8s + HTTP Trace</span>
+          <span><strong>A11y Audit</strong> 1-Click Fix &amp; Pin</span>
+          <span><strong>Draw &amp; Redact</strong> 3-Pt Arrows + Mosaic</span>
+          <span><strong>Figma Wipe</strong> + WCAG 200% Sim</span>
+        </div>
+      </section>
+
+      <div class="hf-boot-overlay" id="boot-overlay">
+        <div class="hf-boot-label">Booting live dsh-redline overlay…</div>
       </div>
     </div>
-  </div>
+  </main>
 
-  <!-- Interactive Hyperframes Transport Bar -->
-  <div class="transport" id="transport">
-    <button class="tr-btn is-primary" id="btn-play" type="button">Pause</button>
-    <button class="tr-btn" id="btn-replay" type="button">Replay</button>
-    <span class="tr-time" id="tr-time">00:00.0 / 00:24.0</span>
-    <input class="tr-scrub" id="tr-scrub" type="range" min="0" max="719" value="0" aria-label="Seek timeline">
-    <div class="tr-chapters" id="tr-chapters"></div>
-    <a class="tr-back" id="tr-back" href="/">← Live Playground</a>
-  </div>
+  <section class="transport-dock" aria-label="Reel playback controls">
+    <div class="transport-top">
+      <button class="tr-btn is-primary" id="btn-play" type="button">Pause</button>
+      <button class="tr-btn" id="btn-replay" type="button">Replay</button>
+      <input class="tr-scrubber" id="scrubber" type="range" min="0" max="1199" value="0" aria-label="Seek timeline frame">
+      <span class="tr-time" id="timecode">00:00.0 / 00:40.0</span>
+    </div>
+    <div class="chapter-strip" id="chapter-strip"></div>
+  </section>
 </div>
 
 <script type="module">
-  const params = new URLSearchParams(window.location.search);
-  const isCapture = params.get("capture") === "1";
-  const isEmbed = params.get("embed") === "1";
-  if (isCapture) document.body.classList.add("is-capture");
-  if (isEmbed) {
-    document.body.classList.add("is-embed");
-    document.getElementById("tr-back").style.display = "none";
-  }
+  import {
+    PROMO_FPS,
+    PROMO_WIDTH,
+    PROMO_HEIGHT,
+    PROMO_CHAPTERS,
+    PROMO_TOTAL_FRAMES,
+    EASING,
+    clamp,
+    interpolate,
+    spring,
+    resolvePromoChapter,
+    resolveTransitionState,
+    resolveSpotlightState,
+    resolveCameraTransform,
+    formatPromoTimecode,
+  } from "./promo-timeline.js";
+  import { createPromoDirector } from "./promo-director.js";
 
-  // Deterministic Hyperframes primitives (synchronized with src/overlay/core/hyperframes.js)
-  const FPS = 30;
-  const SCENES = [
-    { id: "hero", label: "01 Intro", from: 0, duration: 110 },
-    { id: "pin", label: "02 Pin", from: 110, duration: 155 },
-    { id: "style", label: "03 Style", from: 265, duration: 160 },
-    { id: "audit-draw", label: "04 A11y & Draw", from: 425, duration: 160 },
-    { id: "handoff", label: "05 Handoff", from: 585, duration: 135 },
-  ];
-  const DURATION = 720;
+  const qs = new URLSearchParams(window.location.search);
+  const captureMode = qs.get("capture") === "1";
+  const embedMode = qs.get("embed") === "1";
+  if (captureMode) document.body.classList.add("is-capture");
+  if (embedMode) document.body.classList.add("is-embed");
 
-  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-  const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
-  const easeInOutCubic = (t) => {
-    const x = clamp(t, 0, 1);
-    return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
-  };
+  const stageViewport = document.getElementById("stage-viewport");
+  const stageScaler = document.getElementById("stage-scaler");
+  const cameraRig = document.getElementById("camera-rig");
+  const liveIframe = document.getElementById("live-app");
+  const bootOverlay = document.getElementById("boot-overlay");
 
-  function interpolate(frame, inRange, outRange, easing = (t) => t) {
-    if (frame <= inRange[0]) return outRange[0];
-    if (frame >= inRange[inRange.length - 1]) return outRange[outRange.length - 1];
-    for (let i = 0; i < inRange.length - 1; i += 1) {
-      if (frame >= inRange[i] && frame <= inRange[i + 1]) {
-        const span = inRange[i + 1] - inRange[i] || 1;
-        const t = easing(clamp((frame - inRange[i]) / span, 0, 1));
-        return outRange[i] + t * (outRange[i + 1] - outRange[i]);
-      }
-    }
-    return outRange[outRange.length - 1];
-  }
+  const cursorEl = document.getElementById("hf-cursor");
+  const rippleEl = document.getElementById("hf-ripple");
+  const keycapEl = document.getElementById("hf-keycap");
+  const spotlightEl = document.getElementById("hf-spotlight");
 
-  function spring(frame, delay = 0, damping = 16, stiffness = 175) {
-    const lf = frame - delay;
-    if (lf <= 0) return 0;
-    const t = lf / FPS;
-    const w0 = Math.sqrt(stiffness);
-    const z = damping / (2 * w0);
-    if (z < 1) {
-      const wd = w0 * Math.sqrt(1 - z * z);
-      const env = Math.exp(-z * w0 * t);
-      return 1 - env * (Math.cos(wd * t) + ((z * w0) / wd) * Math.sin(wd * t));
-    }
-    return 1 - Math.exp(-w0 * t) * (1 + w0 * t);
-  }
+  const chapterHud = document.getElementById("chapter-hud");
+  const chNumEl = document.getElementById("ch-num");
+  const chKickerEl = document.getElementById("ch-kicker");
+  const chTitleEl = document.getElementById("ch-title");
+  const chProgressEl = document.getElementById("ch-progress");
 
-  function fmtTime(f) {
-    const s = Math.max(0, f / FPS);
-    return `00:${s.toFixed(1).padStart(4, "0")}`;
-  }
+  const proofCalloutEl = document.getElementById("proof-callout");
+  const proofTagEl = document.getElementById("proof-tag");
+  const proofTextEl = document.getElementById("proof-text");
 
-  // Responsive scaler keeping exact 1280x720 aspect without distortion
-  const viewportEl = document.getElementById("stage-viewport");
-  const scalerEl = document.getElementById("stage-scaler");
+  const globalProgressEl = document.getElementById("global-progress");
+  const globalProgressFillEl = document.getElementById("global-progress-fill");
+
+  const curtainEl = document.getElementById("hf-curtain");
+  const curtainInnerEl = document.getElementById("hf-curtain-inner");
+  const curtainNumEl = document.getElementById("hf-curtain-num");
+  const curtainWordEl = document.getElementById("hf-curtain-word");
+  const curtainBarEl = document.getElementById("hf-curtain-bar");
+
+  const introCard = document.getElementById("intro-card");
+  const introHook = document.getElementById("intro-hook");
+  const introHookLine = document.getElementById("intro-hook-line");
+  const introHookSub = document.getElementById("intro-hook-sub");
+  const introBrand = document.getElementById("intro-brand");
+  const introEmblem = document.getElementById("intro-emblem");
+  const introEyebrow = document.getElementById("intro-eyebrow");
+  const introH1 = document.getElementById("intro-h1");
+  const introRule = document.getElementById("intro-rule");
+  const introSub = document.getElementById("intro-sub");
+  const introMeta = document.getElementById("intro-meta");
+
+  const outroCard = document.getElementById("outro-card");
+  const outroBrand = document.getElementById("outro-brand");
+  const outroTagline = document.getElementById("outro-tagline");
+  const outroSub = document.getElementById("outro-sub");
+  const outroCmd = document.getElementById("outro-cmd");
+  const outroCaret = document.getElementById("outro-caret");
+  const outroPillars = document.getElementById("outro-pillars");
+  const outroSpecs = document.getElementById("outro-specs");
+
+  const btnPlay = document.getElementById("btn-play");
+  const btnReplay = document.getElementById("btn-replay");
+  const scrubber = document.getElementById("scrubber");
+  const timecodeEl = document.getElementById("timecode");
+  const chapterStrip = document.getElementById("chapter-strip");
+
+  scrubber.max = String(PROMO_TOTAL_FRAMES - 1);
+
   function fitStage() {
-    if (isCapture) {
-      scalerEl.style.transform = "translate(-50%, -50%)";
+    if (captureMode) {
+      stageScaler.style.transform = "scale(1)";
       return;
     }
-    const r = viewportEl.getBoundingClientRect();
-    const scale = Math.min(r.width / 1280, r.height / 720, 1);
-    scalerEl.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(4)})`;
+    const r = stageViewport.getBoundingClientRect();
+    const scale = Math.min(r.width / PROMO_WIDTH, r.height / PROMO_HEIGHT);
+    const ox = (r.width - PROMO_WIDTH * scale) * 0.5;
+    const oy = (r.height - PROMO_HEIGHT * scale) * 0.5;
+    stageScaler.style.transform = `translate3d(${ox.toFixed(2)}px, ${oy.toFixed(2)}px, 0) scale(${scale.toFixed(5)})`;
   }
-  new ResizeObserver(fitStage).observe(viewportEl);
   window.addEventListener("resize", fitStage);
   fitStage();
 
-  // DOM Handles
-  const $ = (id) => document.getElementById(id);
-  const sceneEls = {
-    hero: $("scene-hero"),
-    pin: $("scene-pin"),
-    style: $("scene-style"),
-    "audit-draw": $("scene-audit-draw"),
-    handoff: $("scene-handoff"),
-  };
-  const dockEl = $("hf-dock");
-  const cursorEl = $("hf-cursor");
-  const ringEl = $("hf-ring");
-  const progressEl = $("hf-progress");
-  const regChapter = $("reg-chapter");
-  const regTc = $("reg-tc");
-  const regTl = $("reg-tl");
-
-  const dkComment = $("dk-comment");
-  const dkStyle = $("dk-style");
-  const dkDraw = $("dk-draw");
-  const dkAudit = $("dk-audit");
-  const dkCount = $("dk-count");
-
-  const trTime = $("tr-time");
-  const trScrub = $("tr-scrub");
-  const btnPlay = $("btn-play");
-  const btnReplay = $("btn-replay");
-  const trChapters = $("tr-chapters");
-
-  const chapBtns = SCENES.map((s) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "tr-chap";
-    b.textContent = s.label;
-    b.addEventListener("click", () => {
-      seek(s.from + 4);
+  const jumpButtons = PROMO_CHAPTERS.map((ch) => {
+    const btn = document.createElement("button");
+    btn.className = "ch-jump";
+    btn.type = "button";
+    btn.textContent = ch.shortLabel;
+    btn.dataset.chapterId = ch.id;
+    btn.addEventListener("click", () => {
+      void seekTo(ch.from);
     });
-    trChapters.appendChild(b);
-    return b;
+    chapterStrip.appendChild(btn);
+    return btn;
   });
 
-  function setDockActive(mode, count) {
-    dkComment.classList.toggle("is-active", mode === "comment");
-    dkStyle.classList.toggle("is-active", mode === "style");
-    dkDraw.classList.toggle("is-active", mode === "draw");
-    dkAudit.classList.toggle("is-active", mode === "audit");
-    dkCount.textContent = `≡ ${count}`;
-  }
-
-  function setCursor(x, y, visible = true, clickPulse = 0) {
-    cursorEl.style.opacity = visible ? "1" : "0";
-    cursorEl.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
-    if (clickPulse > 0 && clickPulse < 1) {
-      ringEl.style.opacity = String((1 - clickPulse).toFixed(2));
-      ringEl.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${(0.5 + clickPulse * 1.15).toFixed(2)})`;
-    } else {
-      ringEl.style.opacity = "0";
-    }
-  }
-
-  const PIN_COMMENT = "Raise hover contrast & tighten card padding";
-  const CANVAS_NOTE = "Align baseline";
-
-  function renderFrame(rawFrame) {
-    const frame = clamp(Math.round(rawFrame), 0, DURATION - 1);
-    const pct = (frame / (DURATION - 1)) * 100;
-    progressEl.style.width = `${pct.toFixed(2)}%`;
-    regTc.textContent = fmtTime(frame);
-    trTime.textContent = `${fmtTime(frame)} / 00:24.0`;
-    trScrub.value = String(frame);
-
-    let activeIdx = 0;
-    for (let i = 0; i < SCENES.length; i += 1) {
-      const s = SCENES[i];
-      if (frame >= s.from && frame < s.from + s.duration) {
-        activeIdx = i;
-      }
-      const inOp = interpolate(frame, [s.from, s.from + 12], [0, 1], easeOutCubic);
-      const outOp = i === SCENES.length - 1 ? 1 : interpolate(frame, [s.from + s.duration - 10, s.from + s.duration], [1, 0], easeInOutCubic);
-      const op = frame >= s.from && frame < s.from + s.duration ? Math.min(inOp, outOp) : 0;
-      sceneEls[s.id].style.opacity = op.toFixed(3);
-    }
-
-    regChapter.textContent = SCENES[activeIdx].label.toUpperCase();
-    chapBtns.forEach((b, i) => b.classList.toggle("is-active", i === activeIdx));
-
-    // Default dock placement & visibility
-    dockEl.style.opacity = "1";
-    dockEl.style.transform = "translate3d(0, 0, 0) scale(1)";
-    regTl.style.opacity = "1";
-    regTc.style.opacity = "1";
-
-    // ============ SCENE 1: HERO (0..109) ============
-    if (activeIdx === 0) {
-      const lf = frame;
-      const kSp = spring(lf, 2, 16, 170);
-      const hSp = spring(lf, 8, 15, 160);
-      const uSp = interpolate(lf, [22, 46], [0, 1], easeOutCubic);
-      const bSp = spring(lf, 24, 17, 150);
-      const dSp = spring(lf, 42, 14, 170);
-      const retOp = interpolate(lf, [58, 74], [0, 1], easeOutCubic);
-
-      $("s1-kicker").style.opacity = clamp(kSp, 0, 1).toFixed(2);
-      $("s1-h1").style.transform = `translate3d(0, ${((1 - hSp) * 26).toFixed(1)}px, 0)`;
-      $("s1-h1").style.opacity = clamp(hSp, 0, 1).toFixed(2);
-      $("s1-underline").style.transform = `scaleX(${uSp.toFixed(3)})`;
-      $("s1-sub").style.opacity = interpolate(lf, [16, 34], [0, 1], easeOutCubic).toFixed(2);
-      $("s1-browser").style.transform = `translate3d(0, ${((1 - bSp) * 44).toFixed(1)}px, 0) scale(${(0.96 + bSp * 0.04).toFixed(3)})`;
-      $("s1-browser").style.opacity = clamp(bSp, 0, 1).toFixed(2);
-      $("s1-reticle").style.opacity = retOp.toFixed(2);
-
-      dockEl.style.transform = `translate3d(0, ${((1 - dSp) * 76).toFixed(1)}px, 0)`;
-      dockEl.style.opacity = clamp(dSp, 0, 1).toFixed(2);
-      setDockActive("comment", 0);
-
-      const cx = interpolate(lf, [44, 72], [580, 315], easeInOutCubic);
-      const cy = interpolate(lf, [44, 72], [620, 560], easeInOutCubic);
-      setCursor(cx, cy, lf >= 44, 0);
-    }
-
-    // ============ SCENE 2: POINT, PIN & CONTEXT (110..264) ============
-    else if (activeIdx === 1) {
-      const lf = frame - 110;
-      setDockActive("comment", lf >= 106 ? 1 : 0);
-
-      const cx = interpolate(lf, [0, 32, 92, 108], [620, 178, 178, 598], easeInOutCubic);
-      const cy = interpolate(lf, [0, 32, 92, 108], [210, 446, 446, 488], easeInOutCubic);
-      const click1 = lf >= 34 && lf <= 48 ? (lf - 34) / 14 : 0;
-      const click2 = lf >= 108 && lf <= 122 ? (lf - 108) / 14 : 0;
-      setCursor(cx, cy, true, click1 || click2);
-
-      $("s2-reticle").style.opacity = interpolate(lf, [22, 34], [0, 1], easeOutCubic).toFixed(2);
-
-      const pinSp = spring(lf, 35, 13, 210);
-      $("s2-pin").style.opacity = clamp(pinSp, 0, 1).toFixed(2);
-      $("s2-pin").style.transform = `scale(${(0.4 + pinSp * 0.6).toFixed(3)})`;
-
-      const compIn = spring(lf, 40, 15, 185);
-      const compOut = interpolate(lf, [112, 126], [1, 0], easeInOutCubic);
-      const compOp = clamp(compIn, 0, 1) * compOut;
-      $("s2-composer").style.opacity = compOp.toFixed(2);
-      $("s2-composer").style.transform = `translate3d(0, ${((1 - compIn) * 18).toFixed(1)}px, 0) scale(${(0.95 + compIn * 0.05).toFixed(3)})`;
-
-      const chars = Math.floor(interpolate(lf, [48, 96], [0, PIN_COMMENT.length]));
-      $("s2-typed").textContent = PIN_COMMENT.slice(0, chars);
-      $("s2-caret").style.opacity = lf % 16 < 10 ? "1" : "0";
-      $("s2-confirm-btn").style.transform = lf >= 107 && lf <= 114 ? "scale(0.94)" : "scale(1)";
-
-      const handSp = spring(lf, 46, 16, 175);
-      $("s2-handoff").style.opacity = clamp(handSp, 0, 1).toFixed(2);
-      $("s2-handoff").style.transform = `translate3d(${((1 - handSp) * 28).toFixed(1)}px, 0, 0)`;
-
-      const kvDelays = [52, 62, 108, 116];
-      ["s2-kv-1", "s2-kv-2", "s2-kv-3", "s2-kv-4"].forEach((id, i) => {
-        const sp = spring(lf, kvDelays[i], 16, 180);
-        $(id).style.opacity = clamp(sp, 0, 1).toFixed(2);
-        $(id).style.transform = `translate3d(0, ${((1 - sp) * 12).toFixed(1)}px, 0)`;
-      });
-    }
-
-    // ============ SCENE 3: STYLE WORKBENCH & DRAG-TO-SCRUB (265..424) ============
-    else if (activeIdx === 2) {
-      const lf = frame - 265;
-      setDockActive("style", 1);
-
-      const wbSp = spring(lf, 6, 16, 175);
-      $("s3-workbench").style.opacity = clamp(wbSp, 0, 1).toFixed(2);
-      $("s3-workbench").style.transform = `translate3d(${((1 - wbSp) * 28).toFixed(1)}px, 0, 0)`;
-
-      // Cursor moves to padding-top cell (x=996, y=354), scrubs right -> +105px (12 -> 28px), then settles
-      const scrubbing = lf >= 36 && lf <= 114;
-      const cx = interpolate(lf, [0, 34, 114, 140], [640, 996, 1104, 1040], easeInOutCubic);
-      const cy = interpolate(lf, [0, 34, 114, 140], [520, 354, 354, 386], easeInOutCubic);
-      setCursor(cx, cy, true, 0);
-
-      const padTop = Math.round(interpolate(lf, [38, 112], [12, 28], easeInOutCubic));
-      const radius = Math.round(interpolate(lf, [54, 112], [14, 22], easeInOutCubic));
-      const cardHeight = 284 + (padTop - 12);
-      const deltas = padTop > 12 ? (radius > 14 ? 2 : 1) : 0;
-
-      $("s3-pad-top").textContent = String(padTop);
-      $("s3-pad-top").classList.toggle("is-scrubbing", scrubbing);
-      $("s3-core").textContent = `636×${cardHeight}`;
-      $("s3-delta").textContent = `${deltas} Δ`;
-      $("s3-diff-pad").textContent = `${padTop}px`;
-      $("s3-diff-rad").textContent = `${radius}px`;
-      $("s3-card-badge").textContent = `padding-top: ${padTop}px · radius: ${radius}px`;
-
-      // Apply live CSS changes visually onto the card!
-      const liveCard = $("s3-live-card");
-      liveCard.style.paddingTop = `${padTop + 10}px`;
-      liveCard.style.borderRadius = `${radius}px`;
-      $("s3-live-btn").style.borderRadius = `${Math.max(10, radius - 4)}px`;
-    }
-
-    // ============ SCENE 4: LIVE A11Y FIX & VECTOR DRAW (425..584) ============
-    else if (activeIdx === 3) {
-      const lf = frame - 425;
-      const beatB = lf >= 82;
-      setDockActive(beatB ? "draw" : "audit", lf >= 44 ? 2 : 1);
-
-      // Beat A: A11y Audit & Live Contrast Fix (lf 0..81)
-      const auditOp = beatB ? interpolate(lf, [82, 94], [1, 0.2], easeInOutCubic) : spring(lf, 4, 16, 180);
-      $("s4-audit").style.opacity = clamp(auditOp, 0, 1).toFixed(2);
-      $("s4-audit").style.transform = `translate3d(${((1 - clamp(spring(lf, 4, 16, 180), 0, 1)) * 28).toFixed(1)}px, 0, 0)`;
-
-      const fixed1 = lf >= 44;
-      const fixed2 = lf >= 64;
-      $("s4-find-1").classList.toggle("is-fixed", fixed1);
-      $("s4-fix-btn").classList.toggle("is-done", fixed1);
-      $("s4-fix-btn").textContent = fixed1 ? "✓ Live Fixed" : "Fix & Pin";
-      $("s4-find-2").classList.toggle("is-fixed", fixed2);
-      $("s4-fix-btn-2").classList.toggle("is-done", fixed2);
-      $("s4-fix-btn-2").textContent = fixed2 ? "✓ Live Fixed" : "Fix & Pin";
-      $("s4-audit-count").textContent = fixed2 ? "0 ISSUES" : fixed1 ? "1 FOUND" : "2 FOUND";
-      $("s4-audit-count").style.color = fixed2 ? "#4ade80" : "#e11d2e";
-      $("s4-audit-count").style.background = fixed2 ? "rgba(34,197,94,0.16)" : "rgba(225,29,46,0.16)";
-
-      // Live DOM repair visuals on canvas!
-      const capText = $("s4-contrast-text");
-      const capCard = $("s4-caption-card");
-      const wcagPill = $("s4-wcag-pill");
-      if (fixed1) {
-        capText.style.color = "#2d323e";
-        wcagPill.textContent = "6.2:1 · AA PASS ✓";
-        wcagPill.style.background = "rgba(34,197,94,0.16)";
-        wcagPill.style.color = "#15803d";
-        const pulse = interpolate(lf, [44, 62], [1, 0], easeOutCubic);
-        capCard.style.boxShadow = `0 0 0 ${(pulse * 6).toFixed(1)}px rgba(34,197,94,${(pulse * 0.45).toFixed(2)}), 0 10px 28px -12px rgba(17,20,28,0.1)`;
-        capCard.style.borderColor = pulse > 0.1 ? "rgba(34,197,94,0.75)" : "rgba(20,22,27,0.1)";
-      } else {
-        capText.style.color = "#b8bcc4";
-        wcagPill.textContent = "2.1:1 · AA FAIL";
-        wcagPill.style.background = "rgba(225,29,46,0.14)";
-        wcagPill.style.color = "#c81424";
-        capCard.style.boxShadow = "0 10px 28px -12px rgba(17,20,28,0.1)";
-        capCard.style.borderColor = "rgba(20,22,27,0.1)";
-      }
-
-      const tgtSize = Math.round(interpolate(lf, [64, 76], [26, 42], easeOutCubic));
-      $("s4-target-btn").style.width = `${tgtSize}px`;
-      $("s4-target-btn").style.height = `${tgtSize}px`;
-      $("s4-target-btn").style.borderColor = fixed2 ? "#22c55e" : "rgba(20,22,27,0.2)";
-
-      // Beat B: Draw Studio 3-point curved arrow + Direct on-canvas Text (lf 82..159)
-      const drawBarSp = spring(lf, 82, 16, 180);
-      $("s4-draw-bar").style.opacity = clamp(drawBarSp, 0, 1).toFixed(2);
-      $("s4-draw-bar").style.transform = `translate3d(0, ${((1 - drawBarSp) * -14).toFixed(1)}px, 0)`;
-
-      const drawProgress = interpolate(lf, [92, 120], [0, 1], easeOutCubic);
-      $("s4-arrow-path").setAttribute("stroke-dashoffset", String(Math.round(420 * (1 - drawProgress))));
-      $("s4-arrow-head").setAttribute("opacity", drawProgress > 0.85 ? "1" : "0");
-      $("s4-handles").setAttribute("opacity", interpolate(lf, [116, 128], [0, 1], easeOutCubic).toFixed(2));
-
-      const textOn = lf >= 126;
-      $("s4-text-pill").classList.toggle("is-active", textOn);
-      $("s4-canvas-text").style.opacity = textOn ? "1" : "0";
-      const noteChars = Math.floor(interpolate(lf, [128, 152], [0, CANVAS_NOTE.length]));
-      $("s4-text-val").textContent = CANVAS_NOTE.slice(0, noteChars);
-
-      // Cursor choreography across both beats
-      if (!beatB) {
-        const cx = interpolate(lf, [0, 42, 62], [720, 1145, 1145], easeInOutCubic);
-        const cy = interpolate(lf, [0, 42, 62], [320, 294, 428], easeInOutCubic);
-        const clk = (lf >= 43 && lf <= 54 ? (lf - 43) / 11 : 0) || (lf >= 63 && lf <= 74 ? (lf - 63) / 11 : 0);
-        setCursor(cx, cy, true, clk);
-      } else {
-        const cx = interpolate(lf, [82, 92, 120, 132], [1080, 201, 544, 310], easeInOutCubic);
-        const cy = interpolate(lf, [82, 92, 120, 132], [410, 484, 424, 360], easeInOutCubic);
-        setCursor(cx, cy, true, 0);
-      }
-    }
-
-    // ============ SCENE 5: MAGNETIC DOCK + HANDOFF + OUTRO (585..719) ============
-    else if (activeIdx === 4) {
-      const lf = frame - 585;
-      setDockActive("comment", 4);
-
-      // Beat A (lf 0..64): Magnetic dock lifts from bottom-center -> frosted ghost Top Center -> snaps crisply into top slot!
-      const liftT = interpolate(lf, [4, 34], [0, 1], easeInOutCubic);
-      const dockY = interpolate(lf, [4, 24, 36], [0, -180, -636], easeInOutCubic);
-      const dockTilt = lf >= 5 && lf <= 34 ? Math.sin(liftT * Math.PI) * 1.8 : 0;
-      const dockScale = lf >= 4 && lf <= 36 ? 1.028 : 1;
-
-      const ghostOp = lf >= 5 && lf <= 38 ? interpolate(lf, [5, 13], [0, 1], easeOutCubic) * interpolate(lf, [32, 38], [1, 0]) : 0;
-      $("s5-ghost").style.opacity = ghostOp.toFixed(2);
-      $("s5-tether").style.opacity = (ghostOp * 0.72).toFixed(2);
-      $("s5-tether-line").setAttribute("y1", String(Math.round(677 + dockY)));
-
-      const sumSp = spring(lf, 14, 16, 175);
-      $("s5-summary").style.opacity = clamp(sumSp, 0, 1).toFixed(2);
-      $("s5-summary").style.transform = `translate3d(0, ${((1 - sumSp) * 20).toFixed(1)}px, 0)`;
-
-      // Beat B (lf 64..134): Editorial Obsidian Closing Promo Card
-      const outroOp = interpolate(lf, [64, 82], [0, 1], easeInOutCubic);
-      $("s5-outro").style.opacity = outroOp.toFixed(2);
-      const brandSp = spring(lf, 72, 16, 165);
-      $("s5-outro-brand").style.transform = `translate3d(0, ${((1 - brandSp) * 24).toFixed(1)}px, 0) scale(${(0.94 + brandSp * 0.06).toFixed(3)})`;
-
-      dockEl.style.transform = `translate3d(0, ${dockY.toFixed(1)}px, 0) scale(${dockScale.toFixed(3)}) rotate(${dockTilt.toFixed(2)}deg)`;
-      dockEl.style.opacity = (1 - outroOp).toFixed(2);
-      regTl.style.opacity = (1 - outroOp).toFixed(2);
-      regTc.style.opacity = (1 - outroOp).toFixed(2);
-
-      const cx = 310;
-      const cy = 676 + dockY;
-      setCursor(cx, cy, lf >= 4 && lf <= 40, 0);
-    }
-  }
-
-  // Playback controller
+  let activeRipple = null;
+  let activeKeycap = null;
   let currentFrame = 0;
-  let playing = !isCapture;
-  let lastTs = 0;
-  let accumMs = 0;
+  let playing = !captureMode;
+  let stepChain = Promise.resolve();
 
-  function seek(frame) {
-    currentFrame = clamp(Math.round(frame), 0, DURATION - 1);
-    renderFrame(currentFrame);
+  const director = createPromoDirector({
+    iframe: liveIframe,
+    captureMode,
+    onCursor(cur) {
+      if (!cur.visible) {
+        cursorEl.style.opacity = "0";
+        return;
+      }
+      cursorEl.style.opacity = "1";
+      const pressScale = cur.pressed ? 0.86 : 1;
+      cursorEl.style.transform = `translate3d(${cur.x.toFixed(2)}px, ${cur.y.toFixed(2)}px, 0) rotate(${cur.tiltDeg.toFixed(2)}deg) scale(${pressScale})`;
+    },
+    onClickRipple({ x, y }) {
+      activeRipple = { x, y, startFrame: currentFrame };
+    },
+    onKeycap(label) {
+      activeKeycap = { label, startFrame: currentFrame };
+    },
+  });
+
+  function renderIntroVisuals(localFrame) {
+    introCard.style.display = "flex";
+
+    // Beat A (0..33): Punchy commercial problem hook
+    const hookIn = spring({ frame: localFrame, delay: 1, damping: 15, stiffness: 210 });
+    const hookSubIn = spring({ frame: localFrame, delay: 7, damping: 16, stiffness: 190 });
+    const hookOut = interpolate(localFrame, [24, 33], [1, 0], EASING.easeInOutCubic);
+    const hookScale = interpolate(localFrame, [24, 33], [1, 1.06], EASING.easeInOutCubic);
+
+    introHook.style.opacity = String(clamp(hookOut, 0, 1).toFixed(4));
+    introHook.style.transform = `scale(${hookScale.toFixed(4)})`;
+    introHookLine.style.opacity = String(clamp(hookIn, 0, 1).toFixed(4));
+    introHookLine.style.transform = `translate3d(0, ${((1 - hookIn) * 26).toFixed(2)}px, 0)`;
+    introHookSub.style.opacity = String(clamp(hookSubIn, 0, 1).toFixed(4));
+    introHookSub.style.transform = `translate3d(0, ${((1 - hookSubIn) * 16).toFixed(2)}px, 0)`;
+
+    // Beat B (31..89): Brand & product promise reveal
+    const bf = localFrame - 31;
+    const brandFade = interpolate(localFrame, [30, 36], [0, 1], EASING.easeOutCubic);
+    introBrand.style.opacity = String(clamp(brandFade, 0, 1).toFixed(4));
+
+    const sEmblem = spring({ frame: bf, delay: 0, damping: 14, stiffness: 220 });
+    const sEyebrow = spring({ frame: bf, delay: 3, damping: 16, stiffness: 210 });
+    const sTitle = spring({ frame: bf, delay: 6, damping: 15, stiffness: 200 });
+    const sRule = interpolate(bf, [10, 26], [0, 1], EASING.easeOutExpo);
+    const sSub = spring({ frame: bf, delay: 11, damping: 16, stiffness: 190 });
+    const sMeta = spring({ frame: bf, delay: 16, damping: 17, stiffness: 185 });
+
+    introEmblem.style.opacity = String(clamp(sEmblem, 0, 1).toFixed(4));
+    introEmblem.style.transform = `translate3d(0, ${((1 - sEmblem) * 20).toFixed(2)}px, 0) scale(${(0.76 + sEmblem * 0.24).toFixed(4)})`;
+
+    introEyebrow.style.opacity = String(clamp(sEyebrow, 0, 1).toFixed(4));
+    introEyebrow.style.transform = `translate3d(0, ${((1 - sEyebrow) * 14).toFixed(2)}px, 0)`;
+
+    introH1.style.opacity = String(clamp(sTitle, 0, 1).toFixed(4));
+    introH1.style.transform = `translate3d(0, ${((1 - sTitle) * 24).toFixed(2)}px, 0)`;
+
+    introRule.style.transform = `scaleX(${sRule.toFixed(4)})`;
+
+    introSub.style.opacity = String(clamp(sSub, 0, 1).toFixed(4));
+    introSub.style.transform = `translate3d(0, ${((1 - sSub) * 18).toFixed(2)}px, 0)`;
+
+    introMeta.style.opacity = String(clamp(sMeta, 0, 1).toFixed(4));
+    introMeta.style.transform = `translate3d(0, ${((1 - sMeta) * 14).toFixed(2)}px, 0)`;
+
+    // Aperture zoom-fade reveal straight into the live browser
+    const reveal = interpolate(localFrame, [68, 88], [0, 1], EASING.easeInOutCubic);
+    introCard.style.opacity = String((1 - reveal).toFixed(4));
+    introCard.style.transform = `scale(${(1 + reveal * 0.1).toFixed(4)})`;
   }
 
-  function play() {
-    if (playing) return;
+  function renderOutroVisuals(localFrame) {
+    outroCard.style.display = "flex";
+    const bgFade = interpolate(localFrame, [0, 16], [0, 1], EASING.easeOutCubic);
+    outroCard.style.opacity = String(bgFade.toFixed(4));
+
+    const sBrand = spring({ frame: localFrame, delay: 6, damping: 15, stiffness: 195 });
+    const sTag = spring({ frame: localFrame, delay: 11, damping: 15, stiffness: 190 });
+    const sSub = spring({ frame: localFrame, delay: 15, damping: 16, stiffness: 185 });
+    const sCmd = spring({ frame: localFrame, delay: 19, damping: 14, stiffness: 195 });
+    const sPillars = spring({ frame: localFrame, delay: 25, damping: 17, stiffness: 180 });
+    const sSpecs = spring({ frame: localFrame, delay: 30, damping: 18, stiffness: 170 });
+
+    outroBrand.style.opacity = String(clamp(sBrand, 0, 1).toFixed(4));
+    outroBrand.style.transform = `translate3d(0, ${((1 - sBrand) * 20).toFixed(2)}px, 0) scale(${(0.88 + sBrand * 0.12).toFixed(4)})`;
+
+    outroTagline.style.opacity = String(clamp(sTag, 0, 1).toFixed(4));
+    outroTagline.style.transform = `translate3d(0, ${((1 - sTag) * 22).toFixed(2)}px, 0)`;
+
+    outroSub.style.opacity = String(clamp(sSub, 0, 1).toFixed(4));
+    outroSub.style.transform = `translate3d(0, ${((1 - sSub) * 14).toFixed(2)}px, 0)`;
+
+    outroCmd.style.opacity = String(clamp(sCmd, 0, 1).toFixed(4));
+    outroCmd.style.transform = `translate3d(0, ${((1 - sCmd) * 18).toFixed(2)}px, 0) scale(${(0.92 + sCmd * 0.08).toFixed(4)})`;
+
+    // Deterministic blinking crimson terminal caret (30 FPS cadence)
+    outroCaret.style.opacity = Math.floor(localFrame / 9) % 2 === 0 ? "1" : "0.14";
+
+    outroPillars.style.opacity = String(clamp(sPillars, 0, 1).toFixed(4));
+    outroPillars.style.transform = `translate3d(0, ${((1 - sPillars) * 12).toFixed(2)}px, 0)`;
+
+    outroSpecs.style.opacity = String(clamp(sSpecs, 0, 1).toFixed(4));
+    outroSpecs.style.transform = `translate3d(0, ${((1 - sSpecs) * 12).toFixed(2)}px, 0)`;
+  }
+
+  function renderProofCallout(chapter, localFrame, curtainActive) {
+    const c = chapter.callout;
+    if (!c || curtainActive || localFrame < c.from || localFrame > c.to) {
+      proofCalloutEl.style.opacity = "0";
+      return;
+    }
+
+    const posClass = `pos-${c.pos || "top-right"}`;
+    proofCalloutEl.className = `hf-proof-callout ${posClass}`;
+    proofTagEl.textContent = c.tag;
+    proofTextEl.textContent = c.text;
+
+    const age = localFrame - c.from;
+    const rem = c.to - localFrame;
+    const popIn = spring({ frame: age, damping: 14, stiffness: 230 });
+    const fadeOut = rem < 8 ? interpolate(rem, [0, 8], [0, 1], EASING.easeOutCubic) : 1;
+    const alpha = clamp(popIn * fadeOut, 0, 1);
+
+    proofCalloutEl.style.opacity = String(alpha.toFixed(4));
+    proofCalloutEl.style.transform = `translate3d(0, ${((1 - popIn) * 12).toFixed(2)}px, 0) scale(${(0.9 + popIn * 0.1).toFixed(4)})`;
+  }
+
+  function renderOverlays(resolved) {
+    const { chapter, localFrame, progress, enter, exit, frame } = resolved;
+
+    // 1. Camera Rig
+    const cam = resolveCameraTransform(frame);
+    cameraRig.style.transform = `translate3d(${cam.tx}px, ${cam.ty}px, 0) scale(${cam.scale})`;
+
+    // 2. Drafting Curtain Transition between feature chapters
+    const tr = resolveTransitionState(frame);
+    if (tr.active) {
+      curtainEl.style.display = "flex";
+      curtainEl.style.transform = `translate3d(${tr.xPct}%, 0, 0)`;
+      curtainNumEl.textContent = tr.num;
+      curtainWordEl.textContent = tr.word;
+      curtainInnerEl.style.opacity = String(tr.wordOpacity.toFixed(3));
+      const wordShift = (0.5 - tr.progress) * 28;
+      curtainInnerEl.style.transform = `translate3d(${wordShift.toFixed(1)}px, 0, 0)`;
+      curtainBarEl.style.transform = `scaleX(${clamp(tr.wordOpacity, 0, 1).toFixed(3)})`;
+    } else {
+      curtainEl.style.display = "none";
+      curtainEl.style.transform = "translate3d(-110%, 0, 0)";
+    }
+
+    // 3. Dynamic Radial Focus Spotlight
+    const spot = resolveSpotlightState(frame);
+    if (spot.active && chapter.id !== "intro" && chapter.id !== "outro") {
+      spotlightEl.style.opacity = "1";
+      spotlightEl.style.background = `radial-gradient(circle ${spot.radiusPx}px at ${spot.xPct}% ${spot.yPct}%, transparent 0%, transparent 46%, rgba(7, 9, 14, ${spot.dim}) 100%)`;
+    } else {
+      spotlightEl.style.opacity = "0";
+    }
+
+    // 4. Intro / Outro / Feature Chapter Lower-Third & Global Progress
+    const isFeatureChapter = chapter.id !== "intro" && chapter.id !== "outro";
+    if (chapter.id === "intro") {
+      renderIntroVisuals(localFrame);
+      outroCard.style.display = "none";
+      chapterHud.style.opacity = "0";
+      proofCalloutEl.style.opacity = "0";
+      globalProgressEl.style.opacity = "0";
+    } else if (chapter.id === "outro") {
+      introCard.style.display = "none";
+      renderOutroVisuals(localFrame);
+      chapterHud.style.opacity = "0";
+      proofCalloutEl.style.opacity = "0";
+      globalProgressEl.style.opacity = "0";
+    } else {
+      introCard.style.display = "none";
+      outroCard.style.display = "none";
+
+      const placeBottomLeft = chapter.id === "dock-handoff";
+      const placeDrawCorner = chapter.id === "draw";
+      chapterHud.classList.toggle("is-bottom-left", placeBottomLeft);
+      chapterHud.classList.toggle("is-draw-corner", placeDrawCorner);
+
+      const alpha = Math.min(enter, exit);
+      const slideY = placeBottomLeft || placeDrawCorner ? (1 - enter) * 14 : -(1 - enter) * 14;
+      chapterHud.style.opacity = String(clamp(alpha, 0, 1).toFixed(4));
+      chapterHud.style.transform = `translate3d(0, ${slideY.toFixed(2)}px, 0)`;
+      chNumEl.textContent = chapter.num;
+      chKickerEl.textContent = chapter.kicker;
+      chTitleEl.textContent = chapter.title;
+      chProgressEl.style.width = `${(clamp(progress, 0, 1) * 100).toFixed(2)}%`;
+
+      // Floating proof callout at each chapter's climax moment
+      renderProofCallout(chapter, localFrame, tr.active && Math.abs(tr.xPct) < 55);
+
+      // Full-reel bottom crimson hairline (frames 90..1115)
+      globalProgressEl.style.opacity = "1";
+      const reelPct = clamp((frame - 90) / (1115 - 90), 0, 1) * 100;
+      globalProgressFillEl.style.width = `${reelPct.toFixed(2)}%`;
+    }
+
+    // 5. Click ripple animation (14 frames)
+    if (activeRipple && isFeatureChapter) {
+      const age = frame - activeRipple.startFrame;
+      if (age >= 0 && age <= 14) {
+        const t = EASING.easeOutCubic(age / 14);
+        rippleEl.style.opacity = String((1 - t).toFixed(3));
+        rippleEl.style.transform = `translate3d(${activeRipple.x.toFixed(2)}px, ${activeRipple.y.toFixed(2)}px, 0) scale(${(0.3 + t * 1.15).toFixed(3)})`;
+      } else {
+        rippleEl.style.opacity = "0";
+        if (age > 14 || age < 0) activeRipple = null;
+      }
+    } else {
+      rippleEl.style.opacity = "0";
+    }
+
+    // 6. Keycap HUD pop (28 frames)
+    if (activeKeycap && isFeatureChapter) {
+      const age = frame - activeKeycap.startFrame;
+      if (age >= 0 && age <= 28) {
+        const popIn = spring({ frame: age, damping: 14, stiffness: 220 });
+        const fadeOut = interpolate(age, [18, 28], [1, 0], EASING.easeInOutCubic);
+        keycapEl.textContent = activeKeycap.label;
+        keycapEl.style.opacity = String(clamp(popIn * fadeOut, 0, 1).toFixed(3));
+        keycapEl.style.transform = `translate3d(0, ${((1 - popIn) * 10).toFixed(2)}px, 0) scale(${(0.84 + popIn * 0.16).toFixed(3)})`;
+      } else {
+        keycapEl.style.opacity = "0";
+        if (age > 28 || age < 0) activeKeycap = null;
+      }
+    } else {
+      keycapEl.style.opacity = "0";
+    }
+
+    // 7. Interactive transport controls
+    scrubber.value = String(frame);
+    timecodeEl.textContent = `${formatPromoTimecode(frame, PROMO_FPS)} / ${formatPromoTimecode(PROMO_TOTAL_FRAMES, PROMO_FPS)}`;
+    for (const btn of jumpButtons) {
+      btn.classList.toggle("is-active", btn.dataset.chapterId === chapter.id);
+    }
+  }
+
+  async function renderFrame(frame) {
+    currentFrame = clamp(Math.round(Number(frame) || 0), 0, PROMO_TOTAL_FRAMES - 1);
+    const resolved = await director.stepFrame(currentFrame);
+    renderOverlays(resolved);
+    return resolved;
+  }
+
+  function enqueueFrame(frame) {
+    stepChain = stepChain.then(() => renderFrame(frame));
+    return stepChain;
+  }
+
+  async function seekTo(frame) {
+    activeRipple = null;
+    activeKeycap = null;
+    await enqueueFrame(frame);
+  }
+
+  const readyPromise = new Promise((resolve) => {
+    function poll() {
+      try {
+        const win = liveIframe.contentWindow;
+        const doc = liveIframe.contentDocument;
+        const sr = doc?.getElementById("dsh-redline-host")?.shadowRoot;
+        const dock = sr?.querySelector(".rl-dock");
+        if (win && win.__LR_OVERLAY__ && dock && win.__LR_PROMO_READY__) {
+          bootOverlay.classList.add("is-ready");
+          resolve(true);
+          return;
+        }
+      } catch {
+        // retry while booting
+      }
+      setTimeout(poll, 40);
+    }
+    poll();
+  });
+
+  let lastTick = 0;
+  let accum = 0;
+  const frameMs = 1000 / PROMO_FPS;
+
+  function rafLoop(ts) {
+    if (!lastTick) lastTick = ts;
+    const dt = Math.min(100, ts - lastTick);
+    lastTick = ts;
+    if (playing && !captureMode) {
+      accum += dt;
+      if (accum >= frameMs) {
+        accum %= frameMs;
+        const nextF = currentFrame + 1 >= PROMO_TOTAL_FRAMES ? 0 : currentFrame + 1;
+        void enqueueFrame(nextF);
+      }
+    }
+    requestAnimationFrame(rafLoop);
+  }
+
+  btnPlay.addEventListener("click", () => {
+    playing = !playing;
+    btnPlay.textContent = playing ? "Pause" : "Play";
+  });
+
+  btnReplay.addEventListener("click", () => {
+    director.resetAll();
     playing = true;
-    lastTs = performance.now();
     btnPlay.textContent = "Pause";
-    requestAnimationFrame(tick);
-  }
+    void seekTo(0);
+  });
 
-  function pause() {
+  scrubber.addEventListener("input", () => {
     playing = false;
     btnPlay.textContent = "Play";
-  }
-
-  function tick(ts) {
-    if (!playing) return;
-    if (!lastTs) lastTs = ts;
-    accumMs += Math.min(100, ts - lastTs);
-    lastTs = ts;
-    const stepMs = 1000 / FPS;
-    if (accumMs >= stepMs) {
-      const steps = Math.floor(accumMs / stepMs);
-      accumMs -= steps * stepMs;
-      currentFrame = (currentFrame + steps) % DURATION;
-      renderFrame(currentFrame);
-    }
-    requestAnimationFrame(tick);
-  }
-
-  btnPlay.addEventListener("click", () => (playing ? pause() : play()));
-  btnReplay.addEventListener("click", () => {
-    seek(0);
-    play();
-  });
-  trScrub.addEventListener("input", () => {
-    pause();
-    seek(Number(trScrub.value));
-  });
-  window.addEventListener("keydown", (ev) => {
-    if (isCapture) return;
-    if (ev.code === "Space") {
-      ev.preventDefault();
-      playing ? pause() : play();
-    } else if (ev.key === "ArrowRight") {
-      pause();
-      seek(currentFrame + 15);
-    } else if (ev.key === "ArrowLeft") {
-      pause();
-      seek(currentFrame - 15);
-    }
+    void seekTo(Number(scrubber.value));
   });
 
-  // Expose deterministic Hyperframes control API for headless rendering & Playwright testing
   window.__HYPERFRAMES__ = {
-    fps: FPS,
-    durationInFrames: DURATION,
-    scenes: SCENES,
-    seek(f) {
-      pause();
-      seek(f);
-      return currentFrame;
+    fps: PROMO_FPS,
+    width: PROMO_WIDTH,
+    height: PROMO_HEIGHT,
+    durationInFrames: PROMO_TOTAL_FRAMES,
+    chapters: PROMO_CHAPTERS,
+    readyPromise,
+    stepFrame: (frame) => enqueueFrame(frame),
+    seek: (frame) => seekTo(frame),
+    jumpToChapter: (chapterId) => {
+      const ch = PROMO_CHAPTERS.find((c) => c.id === chapterId);
+      return ch ? seekTo(ch.from) : Promise.resolve(null);
     },
-    play,
-    pause,
+    play: () => {
+      playing = true;
+      btnPlay.textContent = "Pause";
+    },
+    pause: () => {
+      playing = false;
+      btnPlay.textContent = "Play";
+    },
     getFrame: () => currentFrame,
   };
 
-  let pausedByHostDrag = false;
-  window.addEventListener("message", (ev) => {
-    if (isCapture || ev.origin !== window.location.origin) return;
-    const msg = ev.data;
-    if (!msg || msg.type !== "dsh-redline:drag") return;
-    if (msg.dragging) {
-      if (playing) {
-        pausedByHostDrag = true;
-        pause();
-      }
-    } else if (pausedByHostDrag) {
-      pausedByHostDrag = false;
-      play();
+  readyPromise.then(async () => {
+    await enqueueFrame(0);
+    if (!captureMode) {
+      requestAnimationFrame(rafLoop);
     }
   });
-
-  renderFrame(0);
-  if (playing) {
-    btnPlay.textContent = "Pause";
-    requestAnimationFrame(tick);
-  } else {
-    btnPlay.textContent = "Play";
-  }
 </script>
 </body>
 </html>

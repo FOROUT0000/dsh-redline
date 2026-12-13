@@ -112,6 +112,17 @@
 
   * { box-sizing: border-box; margin: 0; }
   html { scroll-behavior: smooth; }
+  html.is-promo-sandbox {
+    scroll-behavior: auto !important;
+    scrollbar-width: none;
+  }
+  html.is-promo-sandbox::-webkit-scrollbar,
+  html.is-promo-sandbox body::-webkit-scrollbar {
+    display: none;
+  }
+  html.is-promo-sandbox #tour {
+    display: none !important;
+  }
   body {
     background: var(--canvas-bg);
     color: var(--ink-primary);
@@ -1067,8 +1078,8 @@
 
   <section id="tour">
     <div class="section-head">
-      <h2>Product Tour &amp; Hyperframes Promo</h2>
-      <p>Deterministic 30fps walkthrough of pins, Box-Model scrub, live A11y fixes, 3-point vector arrows, and dock snap.</p>
+      <h2>Product Tour &amp; Live Hyperframes Promo</h2>
+      <p>30 FPS live-UI walkthrough running the real Redline Atelier overlay across pins, Box-Model scrub, Micro-Repro, A11y fixes, Vector Draw, Figma overlay, WCAG states, and magnetic dock.</p>
     </div>
 
     <div class="promo-shell">
@@ -1076,14 +1087,14 @@
         <iframe
           class="promo-iframe"
           src="/promo.html?embed=1"
-          title="dsh-redline Redline Atelier Promo Reel"
+          title="dsh-redline Redline Atelier Live Promo Reel"
           loading="lazy"
         ></iframe>
       </div>
       <div class="promo-bar">
         <div class="promo-meta">
-          <strong>Redline Atelier · 24s Product Reel</strong>
-          <span>5 chapters · 1280×720 Hyperframes composition</span>
+          <strong>Redline Atelier · 40s Live-UI Product Reel</strong>
+          <span>10 chapters · 30 FPS 1280×720 Hyperframes composition</span>
         </div>
         <div class="promo-actions">
           <button class="promo-btn is-primary" type="button" id="launch-tour-section">Interactive Overlay Tour</button>
@@ -1335,8 +1346,30 @@
 <script>
   (function () {
     const STORAGE_KEY = "dsh-redline.demo.settings";
-    const urlLang = new URLSearchParams(window.location.search).get("lang");
+    const qs = new URLSearchParams(window.location.search);
+    const isPromoSandbox = qs.get("promoMode") === "1";
+    window.__LR_PROMO_SANDBOX__ = isPromoSandbox;
+    if (isPromoSandbox) {
+      document.documentElement.classList.add("is-promo-sandbox");
+      const tourIframe = document.querySelector("#tour iframe");
+      if (tourIframe) tourIframe.remove();
+    }
+    const urlLang = qs.get("lang");
     function readDemoOverrides(raw) {
+      if (isPromoSandbox) {
+        return {
+          lang: "en",
+          theme: "dark",
+          toolbarDock: "dock-bottom-center",
+          drawDock: "dock-top-center",
+          hideToolbar: false,
+          screenshot: false,
+          smartContextBudget: true,
+          autoCaptureErrors: true,
+          groupByComponent: true,
+          tourSeen: true
+        };
+      }
       let saved = raw;
       if (!saved || typeof saved !== "object") {
         try {
@@ -1433,7 +1466,84 @@
 
     if (window.__LR_BRIDGE__ && typeof window.__LR_BRIDGE__.send === "function") {
       const origSend = window.__LR_BRIDGE__.send.bind(window.__LR_BRIDGE__);
+      const promoSandbox = Boolean(window.__LR_PROMO_SANDBOX__);
+      let promoPins = [];
+      let promoSettings = { ...(window.__LR_DEMO_OVERRIDES__ || {}) };
+
+      function formatPromoHandoff(list) {
+        if (!Array.isArray(list) || !list.length) {
+          return "Waiting for Redline pin, style diff, or vector sketch…";
+        }
+        const lines = [
+          `# DeepSeek Harness · Redline Handoff (${list.length} item${list.length === 1 ? "" : "s"})`,
+          `Page: http://localhost:3000/  ·  Viewport: ${window.innerWidth}×${window.innerHeight}`,
+          ""
+        ];
+        list.forEach((p, idx) => {
+          const num = p.number || idx + 1;
+          const kind = p.kind ? String(p.kind).toUpperCase() : "PIN";
+          lines.push(`## [${num}] ${kind} · ${p.selector || p.label || "target"}`);
+          if (p.source?.location) {
+            lines.push(`Source: <${p.source.component || "Component"}> (${p.source.location})`);
+          }
+          if (p.comment) lines.push(`Comment: ${p.comment}`);
+          if (Array.isArray(p.changes) && p.changes.length) {
+            lines.push(`Requested CSS:`);
+            p.changes.forEach((c) => lines.push(`  ${c.prop}: ${c.before} -> ${c.after};`));
+          }
+          if (p.repro) {
+            const errs = Array.isArray(p.repro.errors) ? p.repro.errors.length : 0;
+            const nets = Array.isArray(p.repro.network) ? p.repro.network.length : 0;
+            lines.push(`Micro-Repro Trace: ${p.repro.durationMs || 0}ms · ${errs} console err · ${nets} failed HTTP`);
+          }
+          lines.push("");
+        });
+        return lines.join("\n").trim();
+      }
+
       window.__LR_BRIDGE__.send = async function (type, payload) {
+        if (promoSandbox) {
+          if (type === "state.get") {
+            return { ok: true, pendingCount: promoPins.length, annotations: promoPins, settings: promoSettings };
+          }
+          if (type === "settings.update" && payload && typeof payload === "object") {
+            promoSettings = { ...promoSettings, ...payload };
+            return { ok: true, settings: promoSettings };
+          }
+          if (type === "annotations.submit") {
+            promoPins = Array.isArray(payload?.annotations) ? payload.annotations : [];
+            countEl.textContent = String(promoPins.length);
+            lastFormattedContext = formatPromoHandoff(promoPins);
+            renderLog();
+            return { ok: true, pendingCount: promoPins.length };
+          }
+          if (type === "annotations.clear") {
+            promoPins = [];
+            countEl.textContent = "0";
+            lastFormattedContext = "";
+            logEl.textContent = "Waiting for Redline pin, style diff, or vector sketch…";
+            return { ok: true, pendingCount: 0 };
+          }
+          if (type === "draw.submit" || type === "sketch.submit") {
+            countEl.textContent = String(promoPins.length + 1);
+            lastFormattedContext = formatPromoHandoff([
+              ...promoPins,
+              {
+                number: promoPins.length + 1,
+                kind: "sketch",
+                selector: "viewport-canvas",
+                comment: "Vector callout + Mosaic redaction + canvas label (HiDPI PNG attached)"
+              }
+            ]);
+            renderLog();
+            return { ok: true };
+          }
+          if (type === "capture.viewport" || type === "capture.crop") {
+            return { ok: false, skipped: true };
+          }
+          return { ok: true };
+        }
+
         if (type === "settings.update" && payload && typeof payload === "object") {
           try {
             const prev = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") || {};
@@ -1833,5 +1943,23 @@
   })();
 </script>
 <script src="/.lr/overlay.js"></script>
+<script>
+  (function () {
+    if (!window.__LR_PROMO_SANDBOX__) return;
+    const chunks = ["style", "draw", "audit", "repro", "reference", "diff"];
+    const waitBoot = async () => {
+      for (let i = 0; i < 60 && !window.__LR_OVERLAY__; i += 1) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const api = window.__LR_OVERLAY__;
+      if (api?.actions?.prefetchChunk) {
+        await Promise.all(chunks.map((c) => Promise.resolve(api.actions.prefetchChunk(c)).catch(() => {})));
+      }
+      window.__LR_PROMO_READY__ = true;
+      window.dispatchEvent(new CustomEvent("dsh-redline:promo-ready"));
+    };
+    void waitBoot();
+  })();
+</script>
 </body>
 </html>
