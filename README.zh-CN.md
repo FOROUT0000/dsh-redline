@@ -18,9 +18,11 @@ dsh plugin --profile web add dsh-redline
 
 ## 使用方式
 
-![Redline 动态演示预览](docs/assets/demo.gif)
+<a href="docs/assets/promo.mp4">
+  <img src="docs/assets/demo.gif" alt="dsh-redline — 高清动态演示预览" width="900" />
+</a>
 
-<sub>[观看完整 720p 高清宣传视频 (MP4)](docs/assets/promo.mp4)</sub>
+<sub>[观看完整 1080p 60fps 全高清宣传视频 (MP4)](docs/assets/promo.mp4) · [在线交互式演示 (`docs/demo/promo.html`)](docs/demo/promo.html)</sub>
 
 1. 在 harness 浏览器打开的任意页面按 **C**（评论）或 **V**（调整）。
 2. 点击元素，弹出的面板会锚定在元素上。

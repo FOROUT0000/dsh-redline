@@ -3,146 +3,150 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>dsh-redline — Redline Atelier Product Showcase</title>
+<title>dsh-redline — Product Launch Film (1080p60)</title>
 <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
+<meta name="description" content="Stop describing UI bugs in prose. Point at any element on the page and let your agent fix the code.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
   :root {
-    --stage-w: 1280px;
-    --stage-h: 720px;
-    --obsidian: #0b0d12;
-    --obsidian-card: #13161f;
-    --vermilion: #e11d2e;
-    --vermilion-bright: #ff4757;
-    --vermilion-glow: rgba(225, 29, 46, 0.38);
-    --ink: #f4f6fb;
-    --ink-soft: #9aa2b6;
-    --line: rgba(255, 255, 255, 0.12);
-    --font-display: "Bricolage Grotesque", system-ui, sans-serif;
-    --font-sans: "DM Sans", system-ui, sans-serif;
+    --stage-w: 1920px;
+    --stage-h: 1080px;
+    --bg-obsidian: #0a0a0d;
+    --surface-chrome: #121319;
+    --crimson: #e11d48;
+    --crimson-bright: #fb3760;
+    --emerald: #22c55e;
+    --amber: #f59e0b;
+    --sky: #38bdf8;
+    --ink-white: #fafafa;
+    --ink-secondary: #a1a1aa;
+    --ink-muted: #71717a;
+    --rim-line: rgba(255, 255, 255, 0.11);
+    --font-display: "Bricolage Grotesque", system-ui, -apple-system, sans-serif;
+    --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, monospace;
   }
 
-  * { box-sizing: border-box; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     width: 100%;
     min-height: 100%;
-    background: #08090d;
-    color: var(--ink);
+    background: #060608;
+    color: var(--ink-white);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   body.is-capture,
   body.is-embed {
     overflow: hidden;
-    background: var(--obsidian);
+    background: var(--bg-obsidian);
   }
 
+  /* Interactive Player Shell */
   .player-shell {
     min-height: 100vh;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 20px 24px 28px;
+    padding: 18px 24px 24px;
     gap: 14px;
     background:
-      radial-gradient(960px 440px at 50% 0%, rgba(225, 29, 46, 0.12), transparent 68%),
-      #08090d;
+      radial-gradient(1000px 440px at 50% 0%, rgba(225, 29, 72, 0.09), transparent 70%),
+      #060608;
   }
-
   body.is-capture .player-shell,
   body.is-embed .player-shell {
     padding: 0;
     gap: 0;
     min-height: 100vh;
-    background: var(--obsidian);
+    background: var(--bg-obsidian);
   }
-
-  .top-chrome {
-    width: min(1280px, 100%);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-  }
-  body.is-capture .top-chrome,
-  body.is-embed .top-chrome,
+  body.is-capture .top-bar,
+  body.is-embed .top-bar,
   body.is-capture .transport-dock {
     display: none;
   }
 
-  .top-brand {
+  /* Clean 3-Zone Top Bar */
+  .top-bar {
+    width: min(1440px, 100%);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+  }
+  .brand-link {
     display: inline-flex;
     align-items: center;
     gap: 10px;
+    text-decoration: none;
+    color: var(--ink-white);
     font-family: var(--font-display);
     font-weight: 700;
     font-size: 16px;
     letter-spacing: -0.02em;
-    color: var(--ink);
-    text-decoration: none;
+    white-space: nowrap;
   }
-  .top-brand-mark {
+  .brand-mark-sm {
     width: 26px;
     height: 26px;
     border-radius: 7px;
-    background: var(--vermilion);
+    background: linear-gradient(145deg, #f43f5e 0%, #e11d48 56%, #be123c 100%);
     display: grid;
     place-items: center;
-    box-shadow: 0 4px 14px var(--vermilion-glow);
+    box-shadow: 0 4px 14px rgba(225, 29, 72, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25);
   }
-  .top-brand-sub {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--ink-soft);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+  .top-meta {
+    font-size: 13px;
+    color: var(--ink-secondary);
+    white-space: nowrap;
   }
-  .top-links {
+  .top-actions {
     display: inline-flex;
     align-items: center;
     gap: 10px;
+    flex-shrink: 0;
   }
   .top-btn {
-    height: 34px;
-    padding: 0 12px;
-    border-radius: 8px;
-    border: 1px solid var(--line);
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
     background: rgba(255, 255, 255, 0.04);
-    color: var(--ink);
-    font-family: var(--font-sans);
+    color: var(--ink-white);
     font-size: 13px;
     font-weight: 600;
     text-decoration: none;
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    white-space: nowrap;
     cursor: pointer;
-    transition: border-color 140ms ease, background-color 140ms ease;
+    transition: background-color 140ms ease, border-color 140ms ease;
   }
   .top-btn:hover {
-    border-color: rgba(255, 255, 255, 0.28);
     background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255, 255, 255, 0.24);
   }
 
-  /* Responsive 16:9 viewport scaling wrapper around exact 1280x720 composition */
+  /* Responsive 16:9 wrapper around exact 1920x1080 StudioStage */
   .stage-viewport {
     position: relative;
-    width: min(1280px, 100%);
+    width: min(1440px, 100%);
     aspect-ratio: 16 / 9;
-    border-radius: 14px;
+    border-radius: 16px;
     overflow: hidden;
-    background: var(--obsidian);
-    box-shadow: 0 28px 90px -24px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.12);
+    background: var(--bg-obsidian);
+    box-shadow: 0 32px 100px -24px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(255, 255, 255, 0.1);
   }
   body.is-capture .stage-viewport {
-    width: 1280px;
-    height: 720px;
+    width: 1920px;
+    height: 1080px;
     border-radius: 0;
     box-shadow: none;
   }
@@ -154,21 +158,292 @@
     box-shadow: none;
   }
 
-  .stage-scaler {
+  /* =========================================================================
+     STUDIO STAGE (Exact 1920 x 1080 integer pixel root — strict overflow:hidden)
+     ========================================================================= */
+  .studio-stage {
     position: absolute;
     top: 0;
     left: 0;
-    width: 1280px;
-    height: 720px;
-    transform-origin: 0 0;
+    width: 1920px;
+    height: 1080px;
     overflow: hidden;
-    background: var(--obsidian);
+    transform-origin: 0 0;
+    background: var(--bg-obsidian);
+    isolation: isolate;
   }
 
-  /* Commercial Camera Rig */
-  .hf-camera-rig {
+  /* Slow-breathing crimson radial ambient glow (6-10% opacity) */
+  .studio-ambient-glow {
     position: absolute;
     inset: 0;
+    pointer-events: none;
+    z-index: 1;
+    background:
+      radial-gradient(1280px 680px at 50% 42%, #e11d48 0%, rgba(225, 29, 72, 0.35) 36%, transparent 72%);
+    opacity: 0.08;
+    will-change: opacity;
+  }
+
+  /* Ultra-fine architectural grid + subtle film grain texture */
+  .studio-grid {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 2;
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.026) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.026) 1px, transparent 1px);
+    background-size: 40px 40px;
+    mask-image: radial-gradient(ellipse 84% 82% at 50% 48%, #000 35%, transparent 100%);
+    -webkit-mask-image: radial-gradient(ellipse 84% 82% at 50% 48%, #000 35%, transparent 100%);
+  }
+
+  .studio-noise {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 3;
+    opacity: 0.032;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  /* =========================================================================
+     CAPTION RAIL (Dedicated collision-free zone: y = 0..92px OUTSIDE browser)
+     ========================================================================= */
+  .caption-rail-zone {
+    position: absolute;
+    top: 0;
+    left: 144px;
+    width: 1632px;
+    height: 92px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    pointer-events: none;
+  }
+
+  .caption-rail {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: 24px;
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+    filter: blur(4px);
+    will-change: transform, opacity, filter;
+  }
+
+  .caption-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 18px;
+    min-width: 0;
+  }
+
+  .caption-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    height: 36px;
+    padding: 0 14px 0 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    flex-shrink: 0;
+  }
+  .caption-pill-num {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 700;
+    color: #ffffff;
+    background: var(--crimson);
+    padding: 3px 9px;
+    border-radius: 999px;
+    letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+  }
+  .caption-pill-kicker {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #e4e4e7;
+  }
+
+  .caption-headline {
+    font-family: var(--font-display);
+    font-size: 29px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+    color: var(--ink-white);
+    white-space: nowrap;
+  }
+
+  /* Single focal metric badge on the right side of the Caption Rail (never overlaps app) */
+  .caption-metric {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    height: 36px;
+    padding: 0 15px;
+    border-radius: 10px;
+    background: rgba(20, 20, 26, 0.92);
+    border: 1px solid rgba(225, 29, 72, 0.45);
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 600;
+    color: #fafafa;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    flex-shrink: 0;
+    opacity: 0;
+    will-change: transform, opacity;
+  }
+  .caption-metric[data-accent="emerald"] {
+    border-color: rgba(34, 197, 94, 0.55);
+    background: rgba(16, 32, 24, 0.92);
+    color: #bbf7d0;
+  }
+  .caption-metric[data-accent="amber"] {
+    border-color: rgba(245, 158, 11, 0.55);
+    background: rgba(36, 26, 12, 0.92);
+    color: #fde68a;
+  }
+  .caption-metric[data-accent="sky"] {
+    border-color: rgba(56, 189, 248, 0.5);
+    background: rgba(14, 28, 40, 0.92);
+    color: #bae6fd;
+  }
+  .caption-metric-bar {
+    width: 3px;
+    height: 14px;
+    border-radius: 2px;
+    background: var(--crimson);
+  }
+  .caption-metric[data-accent="emerald"] .caption-metric-bar { background: var(--emerald); }
+  .caption-metric[data-accent="amber"] .caption-metric-bar { background: var(--amber); }
+  .caption-metric[data-accent="sky"] .caption-metric-bar { background: var(--sky); }
+
+  /* Subtle beat progress line anchored right under the caption rail */
+  .caption-progress-track {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 8px;
+    height: 2px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.06);
+    overflow: hidden;
+    opacity: 0;
+  }
+  .caption-progress-fill {
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(90deg, var(--crimson), var(--crimson-bright));
+    transform-origin: 0 50%;
+    transform: scaleX(0);
+  }
+
+  /* =========================================================================
+     FLOATING ELEVATED BROWSER WINDOW (1632 x 954 -> 88.3% height, 100% uncropped)
+     ========================================================================= */
+  .browser-window {
+    position: absolute;
+    left: 144px;
+    top: 92px;
+    width: 1632px;
+    height: 954px;
+    z-index: 10;
+    border-radius: 16px;
+    overflow: hidden;
+    background: #101116;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    box-shadow:
+      0 48px 120px -24px rgba(0, 0, 0, 0.92),
+      0 14px 36px -10px rgba(0, 0, 0, 0.72),
+      inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    transform-origin: 50% 50%;
+    visibility: hidden;
+    opacity: 0;
+    will-change: transform, opacity, clip-path;
+  }
+
+  .browser-chrome {
+    position: relative;
+    width: 1632px;
+    height: 36px;
+    background: linear-gradient(180deg, #181a22 0%, #121319 100%);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    user-select: none;
+  }
+  .chrome-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    width: 160px;
+  }
+  .chrome-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.15);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .chrome-url {
+    height: 24px;
+    padding: 0 18px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.34);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 500;
+    color: #a1a1aa;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    letter-spacing: 0.01em;
+  }
+  .chrome-url-lock {
+    color: #71717a;
+    font-size: 11px;
+  }
+  .chrome-right {
+    width: 160px;
+    display: flex;
+    justify-content: flex-end;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #e4e4e7;
+    letter-spacing: 0.02em;
+    opacity: 0.72;
+  }
+
+  /* Strict integer 16:9 viewport aperture: 1632 x 918 */
+  .browser-aperture {
+    position: relative;
+    width: 1632px;
+    height: 918px;
+    overflow: hidden;
+    background: #f6f4ef;
+  }
+
+  /* CameraRig centers the 1280x720 live iframe inside 1632x918 (baseScale 1.275 exact) */
+  .camera-rig {
+    position: absolute;
+    left: 176px; /* (1632 - 1280) / 2 */
+    top: 99px;   /* (918 - 720) / 2 */
     width: 1280px;
     height: 720px;
     transform-origin: 50% 50%;
@@ -186,600 +461,313 @@
     pointer-events: none;
   }
 
-  /* Subtle broadcast vignette */
-  .hf-vignette {
+  /* CursorSystem lives inside CameraRig for exact 1:1 DOM tracking across all zooms */
+  .cursor-layer {
     position: absolute;
     inset: 0;
     pointer-events: none;
-    background: radial-gradient(125% 110% at 50% 50%, transparent 66%, rgba(7, 9, 14, 0.28) 100%);
-    z-index: 10;
+    z-index: 30;
   }
 
-  /* Dynamic Radial Focus Spotlight */
-  .hf-spotlight {
+  .studio-cursor {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 28px;
+    height: 28px;
+    opacity: 0;
+    transform: translate3d(-100px, -100px, 0);
+    transform-origin: 4px 3px;
+    filter: drop-shadow(0 5px 10px rgba(0, 0, 0, 0.42));
+    will-change: transform, opacity;
+  }
+
+  .studio-ripple {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 38px;
+    height: 38px;
+    margin-left: -19px;
+    margin-top: -19px;
+    border-radius: 50%;
+    border: 2.2px solid var(--crimson);
+    box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.2);
+    opacity: 0;
+    transform: translate3d(-100px, -100px, 0) scale(0.4);
+    will-change: transform, opacity;
+  }
+
+  /* Subtle Spotlight Dimmer (rgba(0,0,0,0.12) outside active UI widget during close-ups) */
+  .spotlight-dimmer {
     position: absolute;
     inset: 0;
+    z-index: 25;
     pointer-events: none;
-    z-index: 14;
     opacity: 0;
     will-change: opacity;
   }
 
-  /* Broadcast Editorial Lower-Third */
-  .hf-chapter-hud {
+  /* =========================================================================
+     ACT 1: HOOK & PROMISE (Full Obsidian Canvas, 0:00.0 - 0:04.4)
+     ========================================================================= */
+  .act1-layer {
     position: absolute;
-    left: 16px;
-    top: 10px;
-    z-index: 20;
-    max-width: 486px;
-    padding: 9px 15px 10px 14px;
-    border-radius: 10px;
-    background: rgba(11, 13, 19, 0.92);
-    backdrop-filter: blur(16px);
-    border: 1px solid rgba(255, 255, 255, 0.13);
-    border-left: 3px solid var(--vermilion);
-    box-shadow: 0 18px 42px -12px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-    pointer-events: none;
-    opacity: 0;
-    transform: translate3d(0, -10px, 0);
-    will-change: transform, opacity;
-  }
-  .hf-chapter-hud.is-bottom-left {
-    top: auto;
-    bottom: 20px;
-    left: 20px;
-  }
-  .hf-chapter-hud.is-draw-corner {
-    top: auto;
-    bottom: 84px;
-    left: auto;
-    right: 22px;
-    max-width: 432px;
-  }
-  .hf-ch-row {
+    inset: 0;
+    z-index: 35;
     display: flex;
     align-items: center;
-    gap: 9px;
-    margin-bottom: 4px;
-  }
-  .hf-ch-num {
-    font-family: var(--font-mono);
-    font-size: 10.5px;
-    font-weight: 700;
-    color: #ffffff;
-    background: var(--vermilion);
-    padding: 1.5px 6px;
-    border-radius: 4px;
-    letter-spacing: 0.05em;
-  }
-  .hf-ch-kicker {
-    font-family: var(--font-mono);
-    font-size: 10.5px;
-    font-weight: 600;
-    color: #fca5a5;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-  .hf-ch-title {
-    font-family: var(--font-display);
-    font-size: 16.5px;
-    font-weight: 700;
-    line-height: 1.24;
-    letter-spacing: -0.015em;
-    color: #ffffff;
-  }
-  .hf-ch-progress-track {
-    margin-top: 8px;
-    height: 2px;
-    width: 100%;
-    border-radius: 2px;
-    background: rgba(255, 255, 255, 0.14);
-    overflow: hidden;
-  }
-  .hf-ch-progress-fill {
-    height: 100%;
-    width: 0%;
-    background: linear-gradient(90deg, var(--vermilion), var(--vermilion-bright));
-    transform-origin: 0 50%;
+    justify-content: center;
+    pointer-events: none;
   }
 
-  /* Floating Climax Proof Callout Badge */
-  .hf-proof-callout {
-    position: absolute;
-    z-index: 24;
+  .hook-group {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: baseline;
+    justify-content: center;
+    column-gap: 20px;
+    max-width: 1740px;
+    padding: 0 64px;
+    text-align: center;
+    white-space: nowrap;
+    will-change: transform, opacity, filter;
+  }
+  .hook-word {
+    display: inline-block;
+    font-family: var(--font-display);
+    font-size: 78px;
+    font-weight: 800;
+    line-height: 1.06;
+    letter-spacing: -0.04em;
+    color: var(--ink-white);
+    opacity: 0;
+    transform: translate3d(0, 20px, 0);
+    will-change: transform, opacity, filter;
+  }
+  .hook-word.is-crimson {
+    color: var(--crimson-bright);
+  }
+
+  .promise-group {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    max-width: 1480px;
+    padding: 0 80px;
+    will-change: transform, opacity, filter;
+  }
+  .promise-lockup {
     display: inline-flex;
     align-items: center;
-    gap: 10px;
-    padding: 9px 14px;
-    border-radius: 10px;
-    background: rgba(11, 13, 19, 0.94);
-    backdrop-filter: blur(14px);
-    border: 1px solid rgba(225, 29, 46, 0.55);
-    box-shadow: 0 18px 40px -10px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;
-    pointer-events: none;
-    opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(0.92);
-    will-change: transform, opacity;
+    gap: 18px;
+    margin-bottom: 34px;
   }
-  .hf-proof-callout.pos-top-right {
-    top: 70px;
-    right: 22px;
-  }
-  .hf-proof-callout.pos-bottom-left {
-    bottom: 86px;
-    left: 22px;
-  }
-  .hf-proof-callout.pos-top-left-clear {
-    top: 72px;
-    left: 22px;
-  }
-  .hf-proof-callout.pos-bottom-right {
-    bottom: 24px;
-    right: 22px;
-  }
-  .hf-proof-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--vermilion-bright);
-    box-shadow: 0 0 0 4px rgba(225, 29, 46, 0.28);
-    flex-shrink: 0;
-  }
-  .hf-proof-body {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-  }
-  .hf-proof-tag {
-    font-family: var(--font-mono);
-    font-size: 9.5px;
-    font-weight: 700;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: #fca5a5;
-  }
-  .hf-proof-text {
-    font-family: var(--font-sans);
-    font-size: 13.5px;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-    color: #ffffff;
-    white-space: nowrap;
-  }
-
-  /* Studio Keycap Pop HUD */
-  .hf-keycap {
-    position: absolute;
-    right: 24px;
-    bottom: 22px;
-    z-index: 28;
-    min-width: 48px;
-    height: 44px;
-    padding: 0 14px;
-    border-radius: 10px;
-    background: rgba(11, 13, 19, 0.95);
-    border: 1.5px solid rgba(225, 29, 46, 0.78);
-    box-shadow: 0 14px 32px -6px rgba(0, 0, 0, 0.68), inset 0 -3px 0 rgba(255, 255, 255, 0.12);
-    color: #ffffff;
-    font-family: var(--font-mono);
-    font-size: 16px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
+  .brand-emblem-lg {
+    width: 68px;
+    height: 68px;
+    border-radius: 18px;
+    background: linear-gradient(145deg, #f43f5e 0%, #e11d48 54%, #be123c 100%);
     display: grid;
     place-items: center;
-    pointer-events: none;
-    opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(0.86);
-    will-change: transform, opacity;
+    box-shadow:
+      0 24px 60px -12px rgba(225, 29, 72, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+  }
+  .promise-brand-name {
+    font-family: var(--font-display);
+    font-size: 40px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    color: var(--ink-white);
+  }
+  .promise-line {
+    font-family: var(--font-display);
+    font-size: 84px;
+    font-weight: 800;
+    line-height: 1.08;
+    letter-spacing: -0.04em;
+    color: var(--ink-white);
+  }
+  .promise-line.is-accent {
+    color: var(--crimson-bright);
+    margin-top: 6px;
   }
 
-  /* Full-Commercial Bottom Progress Hairline */
-  .hf-global-progress {
+  /* =========================================================================
+     ACT 4: END CARD & CTA (4.5s Hold on Obsidian Canvas, 0:35.5 - 0:40.0)
+     ========================================================================= */
+  .outro-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 35;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 80px;
+    text-align: center;
+    opacity: 0;
+    pointer-events: none;
+    will-change: opacity;
+  }
+
+  .outro-emblem-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 18px;
+    margin-bottom: 30px;
+  }
+  .outro-brand-name {
+    font-family: var(--font-display);
+    font-size: 46px;
+    font-weight: 800;
+    letter-spacing: -0.035em;
+    color: var(--ink-white);
+  }
+  .outro-headline {
+    font-family: var(--font-display);
+    font-size: 72px;
+    font-weight: 800;
+    line-height: 1.12;
+    letter-spacing: -0.038em;
+    color: var(--ink-white);
+    max-width: 1260px;
+    margin-bottom: 44px;
+  }
+  .outro-headline span {
+    color: var(--crimson-bright);
+  }
+
+  /* Interactive-style CLI pill with soft specular sheen sweep & copy checkmark */
+  .outro-cli {
+    position: relative;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    gap: 18px;
+    height: 76px;
+    padding: 0 26px 0 32px;
+    border-radius: 16px;
+    background: #121319;
+    border: 1.5px solid rgba(255, 255, 255, 0.14);
+    box-shadow:
+      0 28px 70px -16px rgba(0, 0, 0, 0.85),
+      0 0 0 1px rgba(225, 29, 72, 0.28),
+      inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    font-family: var(--font-mono);
+    font-size: 27px;
+    font-weight: 600;
+    color: var(--ink-white);
+    letter-spacing: -0.015em;
+    transition: border-color 180ms ease;
+  }
+  .outro-cli.is-copied {
+    border-color: rgba(34, 197, 94, 0.55);
+  }
+  .outro-cli-prompt {
+    color: var(--crimson-bright);
+    font-weight: 700;
+  }
+  .outro-cli-icon-box {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    margin-left: 8px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    display: grid;
+    place-items: center;
+  }
+  .outro-cli.is-copied .outro-cli-icon-box {
+    background: rgba(34, 197, 94, 0.16);
+    border-color: rgba(34, 197, 94, 0.45);
+  }
+  .outro-cli-svg {
+    position: absolute;
+    transition: opacity 140ms ease, transform 160ms ease;
+  }
+  .outro-sheen {
+    position: absolute;
+    top: -10%;
+    left: 0;
+    width: 38%;
+    height: 120%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.14), transparent);
+    pointer-events: none;
+    opacity: 0;
+  }
+
+  .outro-meta {
+    position: absolute;
+    bottom: 64px;
+    left: 0;
+    right: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    font-family: var(--font-mono);
+    font-size: 18px;
+    font-weight: 500;
+    color: #a1a1aa;
+    letter-spacing: 0.02em;
+  }
+  .outro-meta-sep {
+    color: rgba(225, 29, 72, 0.7);
+  }
+
+  /* Subtle bottom stage timeline hairline */
+  .global-progress-track {
     position: absolute;
     left: 0;
     right: 0;
     bottom: 0;
     height: 3px;
-    z-index: 29;
-    background: rgba(11, 13, 19, 0.35);
-    pointer-events: none;
+    z-index: 40;
+    background: rgba(255, 255, 255, 0.06);
     opacity: 0;
+    pointer-events: none;
   }
-  .hf-global-progress-fill {
+  .global-progress-fill {
+    width: 100%;
     height: 100%;
-    width: 0%;
-    background: linear-gradient(90deg, #b91c1c, var(--vermilion), var(--vermilion-bright));
-    box-shadow: 0 0 12px rgba(255, 71, 87, 0.75);
+    background: linear-gradient(90deg, #be123c, var(--crimson), var(--crimson-bright));
+    transform-origin: 0 50%;
+    transform: scaleX(0);
   }
 
-  /* Studio Pointer & Click Ripple Layer (inside camera rig for 1:1 DOM alignment) */
-  .hf-pointer-layer {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    z-index: 26;
-  }
-
-  .hf-cursor {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 30px;
-    height: 30px;
-    opacity: 0;
-    transform: translate3d(-100px, -100px, 0);
-    transform-origin: 2px 2px;
-    filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.45));
-    will-change: transform, opacity;
-  }
-
-  .hf-ripple {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 44px;
-    height: 44px;
-    margin-left: -22px;
-    margin-top: -22px;
-    border-radius: 50%;
-    border: 2.5px solid var(--vermilion);
-    box-shadow: 0 0 0 4px rgba(225, 29, 46, 0.18);
-    opacity: 0;
-    transform: translate3d(-100px, -100px, 0) scale(0.2);
-    will-change: transform, opacity;
-  }
-
-  /* Drafting Curtain Chapter Transition Layer */
-  .hf-curtain {
-    position: absolute;
-    inset: 0;
-    z-index: 32;
-    background:
-      radial-gradient(640px 360px at 50% 50%, rgba(225, 29, 46, 0.24), transparent 68%),
-      radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 0),
-      #0b0d12;
-    background-size: auto, 26px 26px, auto;
-    border-left: 3px solid var(--vermilion-bright);
-    border-right: 3px solid var(--vermilion);
-    box-shadow: 0 0 48px rgba(0, 0, 0, 0.8);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 14px;
-    pointer-events: none;
-    transform: translate3d(-110%, 0, 0);
-    will-change: transform;
-  }
-  .hf-curtain-inner {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    opacity: 0;
-    will-change: opacity, transform;
-  }
-  .hf-curtain-num {
-    font-family: var(--font-mono);
-    font-size: 20px;
-    font-weight: 700;
-    color: #ffffff;
-    background: var(--vermilion);
-    padding: 6px 12px;
-    border-radius: 8px;
-    letter-spacing: 0.06em;
-    box-shadow: 0 10px 28px -6px rgba(225, 29, 46, 0.65);
-  }
-  .hf-curtain-word {
-    font-family: var(--font-display);
-    font-size: 52px;
-    font-weight: 800;
-    letter-spacing: -0.025em;
-    color: #ffffff;
-    text-transform: uppercase;
-  }
-  .hf-curtain-bar {
-    width: 180px;
-    height: 3px;
-    border-radius: 3px;
-    background: linear-gradient(90deg, transparent, var(--vermilion-bright), transparent);
-  }
-
-  /* 2-Beat Commercial Launch Intro Card (Frames 0-89) */
-  .hf-intro-card {
-    position: absolute;
-    inset: 0;
-    z-index: 35;
-    background:
-      radial-gradient(860px 460px at 50% 44%, rgba(225, 29, 46, 0.22), transparent 66%),
-      radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 0),
-      #0b0d12;
-    background-size: auto, 28px 28px, auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    pointer-events: none;
-    will-change: transform, opacity;
-  }
-  .hf-intro-crosshair {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    opacity: 0.22;
-  }
-  .hf-intro-crosshair::before {
-    content: "";
-    position: absolute;
-    top: 50%;
-    left: 60px;
-    right: 60px;
-    height: 1px;
-    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
-  }
-  .hf-intro-crosshair::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: 48px;
-    bottom: 48px;
-    width: 1px;
-    background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.22), transparent);
-  }
-
-  /* Beat A: Problem Hook (Frames 0-34) */
-  .hf-intro-hook {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 56px;
-    text-align: center;
-    will-change: opacity, transform;
-  }
-  .hf-hook-line {
-    font-family: var(--font-display);
-    font-size: 58px;
-    font-weight: 800;
-    line-height: 1.08;
-    letter-spacing: -0.038em;
-    color: #ffffff;
-    max-width: 1120px;
-  }
-  .hf-hook-accent {
-    color: var(--vermilion-bright);
-    white-space: nowrap;
-  }
-  .hf-hook-sub {
-    margin-top: 20px;
-    font-family: var(--font-sans);
-    font-size: 21px;
-    font-weight: 500;
-    color: #a9b2c6;
-    letter-spacing: -0.01em;
-  }
-
-  /* Beat B: Brand & Value Reveal (Frames 32-89) */
-  .hf-intro-brand {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 56px;
-    text-align: center;
-    opacity: 0;
-    will-change: opacity, transform;
-  }
-  .hf-intro-emblem {
-    width: 66px;
-    height: 66px;
-    border-radius: 18px;
-    background: var(--vermilion);
-    color: #ffffff;
-    display: grid;
-    place-items: center;
-    box-shadow: 0 22px 52px -10px rgba(225, 29, 46, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.3);
-    margin-bottom: 24px;
-  }
-  .hf-intro-eyebrow {
-    font-family: var(--font-mono);
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: #fca5a5;
-    margin-bottom: 14px;
-  }
-  .hf-intro-h1 {
-    font-family: var(--font-display);
-    font-size: 64px;
-    font-weight: 800;
-    line-height: 1.04;
-    letter-spacing: -0.035em;
-    color: #ffffff;
-    max-width: 960px;
-  }
-  .hf-intro-accent {
-    color: var(--vermilion-bright);
-  }
-  .hf-intro-rule {
-    width: 240px;
-    height: 3px;
-    border-radius: 3px;
-    background: linear-gradient(90deg, transparent, var(--vermilion-bright), transparent);
-    margin: 24px 0 20px;
-    transform-origin: 50% 50%;
-  }
-  .hf-intro-sub {
-    font-size: 20px;
-    font-weight: 500;
-    color: #c2c8d8;
-    max-width: 720px;
-    line-height: 1.45;
-  }
-  .hf-intro-meta {
-    margin-top: 30px;
-    display: flex;
-    align-items: center;
-    gap: 24px;
-    font-family: var(--font-mono);
-    font-size: 12.5px;
-    color: #8f98ad;
-    letter-spacing: 0.04em;
-  }
-  .hf-intro-meta strong {
-    color: #f4f6fb;
-    font-weight: 600;
-  }
-
-  /* High-Impact Closing Commercial CTA Outro (Frames 1115-1199) */
-  .hf-outro-card {
-    position: absolute;
-    inset: 0;
-    z-index: 35;
-    background:
-      radial-gradient(900px 500px at 50% 42%, rgba(225, 29, 46, 0.25), transparent 68%),
-      radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 0),
-      #0b0d12;
-    background-size: auto, 28px 28px, auto;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 56px;
-    text-align: center;
-    opacity: 0;
-    pointer-events: none;
-    will-change: opacity, transform;
-  }
-  .hf-outro-brand {
-    display: inline-flex;
-    align-items: center;
-    gap: 14px;
-    margin-bottom: 18px;
-  }
-  .hf-outro-logo {
-    width: 54px;
-    height: 54px;
-    border-radius: 15px;
-    background: var(--vermilion);
-    display: grid;
-    place-items: center;
-    box-shadow: 0 20px 44px -10px rgba(225, 29, 46, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.28);
-  }
-  .hf-outro-name {
-    font-family: var(--font-display);
-    font-size: 46px;
-    font-weight: 800;
-    letter-spacing: -0.03em;
-    color: #ffffff;
-  }
-  .hf-outro-tagline {
-    font-family: var(--font-display);
-    font-size: 38px;
-    font-weight: 800;
-    color: #ffffff;
-    letter-spacing: -0.03em;
-    line-height: 1.1;
-    margin-bottom: 10px;
-  }
-  .hf-outro-tagline span {
-    color: var(--vermilion-bright);
-  }
-  .hf-outro-sub {
-    font-family: var(--font-sans);
-    font-size: 18px;
-    font-weight: 500;
-    color: #adb6ca;
-    margin-bottom: 28px;
-  }
-  .hf-outro-cmd {
-    display: inline-flex;
-    align-items: center;
-    gap: 12px;
-    padding: 16px 28px;
-    border-radius: 12px;
-    background: #131722;
-    border: 1.5px solid rgba(225, 29, 46, 0.65);
-    box-shadow: 0 22px 52px -12px rgba(0, 0, 0, 0.78), 0 0 36px -10px rgba(225, 29, 46, 0.35);
-    font-family: var(--font-mono);
-    font-size: 20px;
-    font-weight: 600;
-    color: #ffffff;
-    margin-bottom: 28px;
-  }
-  .hf-outro-prompt {
-    color: var(--vermilion-bright);
-  }
-  .hf-outro-caret {
-    display: inline-block;
-    width: 10px;
-    height: 22px;
-    border-radius: 2px;
-    background: var(--vermilion-bright);
-    margin-left: 2px;
-  }
-  .hf-outro-pillars {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-    font-weight: 600;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: #fca5a5;
-    margin-bottom: 18px;
-  }
-  .hf-outro-specs {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 10px 24px;
-    max-width: 920px;
-    font-family: var(--font-mono);
-    font-size: 12.5px;
-    color: #9ca5ba;
-  }
-  .hf-outro-specs span strong {
-    color: #f4f6fb;
-    font-weight: 600;
-  }
-
-  /* Loading shield while iframe & chunks boot */
-  .hf-boot-overlay {
+  /* Boot Shield */
+  .boot-overlay {
     position: absolute;
     inset: 0;
     z-index: 50;
-    background: #0b0d12;
+    background: var(--bg-obsidian);
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 12px;
-    transition: opacity 220ms ease;
+    font-family: var(--font-mono);
+    font-size: 15px;
+    color: var(--ink-secondary);
+    letter-spacing: 0.06em;
+    transition: opacity 200ms ease;
   }
-  .hf-boot-overlay.is-ready {
+  .boot-overlay.is-ready {
     opacity: 0;
     pointer-events: none;
   }
-  .hf-boot-label {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: #9aa2b6;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
 
-  /* Interactive Transport Dock below stage (hidden in ?capture=1) */
+  /* Interactive Transport Dock */
   .transport-dock {
-    width: min(1280px, 100%);
+    width: min(1440px, 100%);
     padding: 12px 16px;
-    border-radius: 12px;
-    background: rgba(19, 22, 31, 0.94);
-    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: rgba(16, 17, 23, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.1);
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -791,84 +779,74 @@
     bottom: 14px;
     width: auto;
     z-index: 60;
-    background: rgba(13, 15, 21, 0.9);
+    background: rgba(12, 13, 18, 0.9);
     backdrop-filter: blur(14px);
-    padding: 9px 12px;
-    gap: 8px;
+    padding: 10px 14px;
   }
-
-  .transport-top {
+  .transport-row {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
   }
   .tr-btn {
-    height: 32px;
-    padding: 0 12px;
+    height: 34px;
+    padding: 0 13px;
     border-radius: 8px;
-    border: 1px solid var(--line);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     background: rgba(255, 255, 255, 0.06);
-    color: var(--ink);
+    color: var(--ink-white);
     font-family: var(--font-sans);
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
     white-space: nowrap;
   }
   .tr-btn.is-primary {
-    background: var(--vermilion);
-    border-color: var(--vermilion);
-    color: #ffffff;
+    background: var(--crimson);
+    border-color: var(--crimson);
   }
-  .tr-btn:hover {
-    filter: brightness(1.08);
-  }
+  .tr-btn:hover { filter: brightness(1.08); }
   .tr-scrubber {
     flex: 1;
-    accent-color: var(--vermilion);
+    accent-color: var(--crimson);
     cursor: pointer;
     height: 6px;
   }
   .tr-time {
     font-family: var(--font-mono);
     font-size: 12px;
-    color: var(--ink-soft);
+    color: var(--ink-secondary);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-
-  .chapter-strip {
+  .beat-strip {
     display: flex;
     align-items: center;
     gap: 6px;
     overflow-x: auto;
     scrollbar-width: none;
   }
-  .chapter-strip::-webkit-scrollbar { display: none; }
-  .ch-jump {
+  .beat-strip::-webkit-scrollbar { display: none; }
+  .beat-jump {
     height: 28px;
-    padding: 0 10px;
+    padding: 0 11px;
     border-radius: 7px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.09);
     background: rgba(255, 255, 255, 0.03);
-    color: #a4adc0;
+    color: #a1a1aa;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 11.5px;
     font-weight: 500;
     white-space: nowrap;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
   }
-  .ch-jump:hover {
+  .beat-jump:hover {
     color: #ffffff;
     border-color: rgba(255, 255, 255, 0.24);
   }
-  .ch-jump.is-active {
-    background: rgba(225, 29, 46, 0.2);
-    border-color: rgba(225, 29, 46, 0.7);
+  .beat-jump.is-active {
+    background: rgba(225, 29, 72, 0.22);
+    border-color: rgba(225, 29, 72, 0.72);
     color: #ffffff;
     font-weight: 600;
   }
@@ -876,176 +854,173 @@
 </head>
 <body>
 <div class="player-shell">
-  <header class="top-chrome">
-    <a class="top-brand" href="/">
-      <span class="top-brand-mark" aria-hidden="true">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="9"></circle>
-          <circle cx="12" cy="12" r="3"></circle>
+  <header class="top-bar">
+    <a class="brand-link" href="/">
+      <span class="brand-mark-sm" aria-hidden="true">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 19L19 5M14 5h5v5M5 10V5h5M19 14v5h-5"/>
         </svg>
       </span>
       <span>dsh-redline</span>
-      <span class="top-brand-sub">Product Launch Showcase</span>
     </a>
-    <div class="top-links">
-      <a class="top-btn" href="/assets/promo.mp4" download>Download MP4</a>
-      <a class="top-btn" href="/">← Live Playground</a>
+    <span class="top-meta">Product Launch Film · 1920×1080 · 60 FPS · 24s</span>
+    <div class="top-actions">
+      <a class="top-btn" href="/assets/promo.mp4" download="dsh-redline-launch.mp4">Download 1080p60 MP4</a>
+      <a class="top-btn" href="/">Live Playground</a>
     </div>
   </header>
 
   <main class="stage-viewport" id="stage-viewport">
-    <div class="stage-scaler" id="stage-scaler">
-      <div class="hf-camera-rig" id="camera-rig">
-        <iframe
-          id="live-app"
-          src="/?promoMode=1&lang=en"
-          title="Live dsh-redline Playground"
-          width="1280"
-          height="720"
-        ></iframe>
-        <div class="hf-pointer-layer" aria-hidden="true">
-          <div class="hf-ripple" id="hf-ripple"></div>
-          <svg class="hf-cursor" id="hf-cursor" viewBox="0 0 32 32" fill="none">
-            <path
-              d="M5.5 3.5L24.5 14.2L16.3 16.5L13.1 24.8L5.5 3.5Z"
-              fill="#111319"
-              stroke="#ffffff"
-              stroke-width="2.1"
-              stroke-linejoin="round"
-            />
-            <circle cx="5.5" cy="3.5" r="2.2" fill="#e11d2e" />
-          </svg>
-        </div>
-      </div>
+    <div class="studio-stage" id="studio-stage" data-testid="promo-studio-stage">
+      <div class="studio-ambient-glow" id="ambient-glow" aria-hidden="true"></div>
+      <div class="studio-grid" aria-hidden="true"></div>
+      <div class="studio-noise" aria-hidden="true"></div>
 
-      <div class="hf-vignette" aria-hidden="true"></div>
-      <div class="hf-spotlight" id="hf-spotlight" aria-hidden="true"></div>
-
-      <section class="hf-chapter-hud" id="chapter-hud" aria-live="polite">
-        <div class="hf-ch-row">
-          <span class="hf-ch-num" id="ch-num">02</span>
-          <span class="hf-ch-kicker" id="ch-kicker">DIRECT SOURCE MAP</span>
+      <!-- Dedicated Collision-Free Caption Rail (y = 0..112px outside browser window) -->
+      <section class="caption-rail-zone" aria-live="polite">
+        <div class="caption-rail" id="caption-rail">
+          <div class="caption-left">
+            <div class="caption-pill">
+              <span class="caption-pill-num" id="cap-num">01</span>
+              <span class="caption-pill-kicker" id="cap-kicker">SOURCE MAP</span>
+            </div>
+            <h2 class="caption-headline" id="cap-headline">Pin DOM nodes straight to source</h2>
+          </div>
+          <div class="caption-metric" id="cap-metric" data-accent="crimson">
+            <span class="caption-metric-bar" aria-hidden="true"></span>
+            <span id="cap-metric-text">React · Vue · Svelte</span>
+          </div>
         </div>
-        <div class="hf-ch-title" id="ch-title">Pin any live DOM node. Map the exact React, Vue or Svelte file.</div>
-        <div class="hf-ch-progress-track">
-          <div class="hf-ch-progress-fill" id="ch-progress"></div>
+        <div class="caption-progress-track" id="cap-progress-track" aria-hidden="true">
+          <div class="caption-progress-fill" id="cap-progress-fill"></div>
         </div>
       </section>
 
-      <aside class="hf-proof-callout pos-top-right" id="proof-callout" aria-hidden="true">
-        <span class="hf-proof-dot"></span>
-        <div class="hf-proof-body">
-          <span class="hf-proof-tag" id="proof-tag">REACT FIBER</span>
-          <span class="hf-proof-text" id="proof-text">UpgradeButton.tsx:42 mapped live</span>
+      <!-- Floating Elevated Browser Window (1568x918 = 85% height) -->
+      <div class="browser-window" id="browser-window">
+        <div class="browser-chrome">
+          <div class="chrome-dots" aria-hidden="true">
+            <span class="chrome-dot"></span>
+            <span class="chrome-dot"></span>
+            <span class="chrome-dot"></span>
+          </div>
+          <div class="chrome-url">
+            <span class="chrome-url-lock" aria-hidden="true">●</span>
+            <span id="browser-url">localhost:3000/workspace</span>
+          </div>
+          <div class="chrome-right">dsh-redline</div>
         </div>
-      </aside>
 
-      <div class="hf-keycap" id="hf-keycap" aria-hidden="true">C</div>
-
-      <div class="hf-global-progress" id="global-progress" aria-hidden="true">
-        <div class="hf-global-progress-fill" id="global-progress-fill"></div>
+        <div class="browser-aperture">
+          <div class="camera-rig" id="camera-rig">
+            <iframe
+              id="live-app"
+              src="/?promoMode=1&lang=en"
+              title="Live dsh-redline Playground"
+              width="1280"
+              height="720"
+            ></iframe>
+            <div class="cursor-layer" aria-hidden="true">
+              <div class="studio-ripple" id="studio-ripple"></div>
+              <svg class="studio-cursor" id="studio-cursor" viewBox="0 0 32 32" fill="none">
+                <path
+                  d="M4.5 3L24.2 13.8L15.8 16.3L12.6 25.2L4.5 3Z"
+                  fill="#0a0a0d"
+                  stroke="#fafafa"
+                  stroke-width="2.1"
+                  stroke-linejoin="round"
+                />
+                <circle cx="4.5" cy="3" r="2.2" fill="#e11d48" />
+              </svg>
+            </div>
+          </div>
+          <div class="spotlight-dimmer" id="spotlight-dimmer" aria-hidden="true"></div>
+        </div>
       </div>
 
-      <div class="hf-curtain" id="hf-curtain" aria-hidden="true">
-        <div class="hf-curtain-inner" id="hf-curtain-inner">
-          <span class="hf-curtain-num" id="hf-curtain-num">03</span>
-          <span class="hf-curtain-word" id="hf-curtain-word">STYLE WORKBENCH</span>
-        </div>
-        <div class="hf-curtain-bar" id="hf-curtain-bar"></div>
-      </div>
-
-      <section class="hf-intro-card" id="intro-card" aria-label="Intro">
-        <div class="hf-intro-crosshair" aria-hidden="true"></div>
-
-        <div class="hf-intro-hook" id="intro-hook">
-          <h1 class="hf-hook-line" id="intro-hook-line">
-            Stop describing UI bugs <span class="hf-hook-accent">in prose.</span>
-          </h1>
-          <p class="hf-hook-sub" id="intro-hook-sub">
-            No more blurry screenshots or vague CSS guesswork.
-          </p>
+      <!-- Act 1: Hook & Promise (Full Obsidian Canvas) -->
+      <section class="act1-layer" id="act1-layer" aria-label="Opening">
+        <div class="hook-group" id="hook-group">
+          <span class="hook-word">Stop</span>
+          <span class="hook-word">describing</span>
+          <span class="hook-word">UI</span>
+          <span class="hook-word">bugs</span>
+          <span class="hook-word is-crimson">in</span>
+          <span class="hook-word is-crimson">prose.</span>
         </div>
 
-        <div class="hf-intro-brand" id="intro-brand">
-          <div class="hf-intro-emblem" id="intro-emblem">
-            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="9"></circle>
-              <circle cx="12" cy="12" r="3"></circle>
-              <line x1="12" y1="2" x2="12" y2="5"></line>
-              <line x1="12" y1="19" x2="12" y2="22"></line>
-              <line x1="2" y1="12" x2="5" y2="12"></line>
-              <line x1="19" y1="12" x2="22" y2="12"></line>
+        <div class="promise-group" id="promise-group">
+          <div class="promise-lockup">
+            <div class="brand-emblem-lg" id="promise-mark" aria-hidden="true">
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 19L19 5M14 5h5v5M5 10V5h5M19 14v5h-5"/>
+              </svg>
+            </div>
+            <span class="promise-brand-name" id="promise-brand">dsh-redline</span>
+          </div>
+          <div class="promise-line" id="promise-line-1">Point at any element.</div>
+          <div class="promise-line is-accent" id="promise-line-2">Your agent fixes the code.</div>
+        </div>
+      </section>
+
+      <!-- Act 4: End Card & CTA (4.5s Hold on Obsidian Canvas) -->
+      <section class="outro-layer" id="outro-layer" aria-label="Call to action">
+        <div class="outro-emblem-row" id="outro-emblem">
+          <div class="brand-emblem-lg" aria-hidden="true">
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 19L19 5M14 5h5v5M5 10V5h5M19 14v5h-5"/>
             </svg>
           </div>
-          <div class="hf-intro-eyebrow" id="intro-eyebrow">REDLINE ATELIER · DEEPSEEK HARNESS</div>
-          <h1 class="hf-intro-h1" id="intro-h1">
-            Point at any element.<br>
-            <span class="hf-intro-accent">Your agent fixes the code.</span>
-          </h1>
-          <div class="hf-intro-rule" id="intro-rule"></div>
-          <p class="hf-intro-sub" id="intro-sub">
-            Live CSS workbench, micro-repro traces, one-click A11y repair, vector markup &amp; Figma split wipe — right inside your browser.
-          </p>
-          <div class="hf-intro-meta" id="intro-meta">
-            <span><strong>ZERO DEPENDENCIES</strong> Native Shadow DOM</span>
-            <span><strong>REACT · VUE · SVELTE</strong> Direct Source Map</span>
-            <span><strong>8 LANGUAGES</strong> · 3 STUDIO THEMES</span>
-          </div>
+          <span class="outro-brand-name">dsh-redline</span>
         </div>
-      </section>
 
-      <section class="hf-outro-card" id="outro-card" aria-label="Outro">
-        <div class="hf-outro-brand" id="outro-brand">
-          <span class="hf-outro-logo" aria-hidden="true">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="9"></circle>
-              <circle cx="12" cy="12" r="3"></circle>
+        <h1 class="outro-headline" id="outro-headline">
+          Ship pixel-accurate fixes<br><span>on the first turn.</span>
+        </h1>
+
+        <div class="outro-cli" id="outro-cli">
+          <div class="outro-sheen" id="outro-sheen" aria-hidden="true"></div>
+          <span class="outro-cli-prompt">$</span>
+          <span>dsh plugin --profile web add dsh-redline</span>
+          <span class="outro-cli-icon-box" aria-hidden="true">
+            <svg class="outro-cli-svg" id="outro-copy-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#d4d4d8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+            </svg>
+            <svg class="outro-cli-svg" id="outro-check-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="opacity:0;">
+              <polyline points="20 6 9 17 4 12"></polyline>
             </svg>
           </span>
-          <span class="hf-outro-name">dsh-redline</span>
         </div>
-        <div class="hf-outro-tagline" id="outro-tagline">
-          Ship pixel-accurate fixes <span>on the first turn.</span>
-        </div>
-        <div class="hf-outro-sub" id="outro-sub">
-          Visual design review &amp; structured agent handoff for every web team
-        </div>
-        <div class="hf-outro-cmd" id="outro-cmd">
-          <span class="hf-outro-prompt">$</span>
-          <span>dsh plugin --profile web add dsh-redline</span>
-          <span class="hf-outro-caret" id="outro-caret"></span>
-        </div>
-        <div class="hf-outro-pillars" id="outro-pillars">
-          <span>ZERO DEPENDENCIES</span>
-          <span>·</span>
-          <span>MIT OPEN SOURCE</span>
-          <span>·</span>
-          <span>DEEPSEEK HARNESS</span>
-        </div>
-        <div class="hf-outro-specs" id="outro-specs">
-          <span><strong>Source Map</strong> React · Vue · Svelte</span>
-          <span><strong>Style Studio</strong> Box-Model + :hover</span>
-          <span><strong>Bug Repro</strong> 3–8s + HTTP Trace</span>
-          <span><strong>A11y Audit</strong> 1-Click Fix &amp; Pin</span>
-          <span><strong>Draw &amp; Redact</strong> 3-Pt Arrows + Mosaic</span>
-          <span><strong>Figma Wipe</strong> + WCAG 200% Sim</span>
+
+        <div class="outro-meta" id="outro-meta">
+          <span>Zero Dependencies</span>
+          <span class="outro-meta-sep">·</span>
+          <span>MIT Open-Source</span>
+          <span class="outro-meta-sep">·</span>
+          <span>React / Vue / Svelte</span>
         </div>
       </section>
 
-      <div class="hf-boot-overlay" id="boot-overlay">
-        <div class="hf-boot-label">Booting live dsh-redline overlay…</div>
+      <div class="global-progress-track" id="global-progress-track" aria-hidden="true">
+        <div class="global-progress-fill" id="global-progress-fill"></div>
+      </div>
+
+      <div class="boot-overlay" id="boot-overlay">
+        Initializing live dsh-redline studio…
       </div>
     </div>
   </main>
 
-  <section class="transport-dock" aria-label="Reel playback controls">
-    <div class="transport-top">
+  <section class="transport-dock" aria-label="Launch film playback controls">
+    <div class="transport-row">
       <button class="tr-btn is-primary" id="btn-play" type="button">Pause</button>
+      <button class="tr-btn" id="btn-mute" type="button">Sound Off</button>
       <button class="tr-btn" id="btn-replay" type="button">Replay</button>
-      <input class="tr-scrubber" id="scrubber" type="range" min="0" max="1199" value="0" aria-label="Seek timeline frame">
-      <span class="tr-time" id="timecode">00:00.0 / 00:40.0</span>
+      <input class="tr-scrubber" id="scrubber" type="range" min="0" max="1439" value="0" aria-label="Seek frame">
+      <span class="tr-time" id="timecode">00:00.0 / 00:24.0</span>
     </div>
-    <div class="chapter-strip" id="chapter-strip"></div>
+    <div class="beat-strip" id="beat-strip"></div>
   </section>
 </div>
 
@@ -1054,19 +1029,17 @@
     PROMO_FPS,
     PROMO_WIDTH,
     PROMO_HEIGHT,
-    PROMO_CHAPTERS,
     PROMO_TOTAL_FRAMES,
-    EASING,
+    PROMO_BEATS,
     clamp,
-    interpolate,
-    spring,
-    resolvePromoChapter,
-    resolveTransitionState,
-    resolveSpotlightState,
-    resolveCameraTransform,
-    formatPromoTimecode,
-  } from "./promo-timeline.js";
-  import { createPromoDirector } from "./promo-director.js";
+    formatTimecode,
+  } from "./promo-v2/timeline.js";
+  import { createStudioStage } from "./promo-v2/studio-stage.js";
+  import { createCameraRig } from "./promo-v2/camera-rig.js";
+  import { createCursorSystem } from "./promo-v2/cursor-system.js";
+  import { createCaptionRail } from "./promo-v2/caption-rail.js";
+  import { createPromoDirector } from "./promo-v2/director.js";
+  import { createSoundEngine } from "./promo-v2/sound-engine.js";
 
   const qs = new URLSearchParams(window.location.search);
   const captureMode = qs.get("capture") === "1";
@@ -1075,93 +1048,80 @@
   if (embedMode) document.body.classList.add("is-embed");
 
   const stageViewport = document.getElementById("stage-viewport");
-  const stageScaler = document.getElementById("stage-scaler");
-  const cameraRig = document.getElementById("camera-rig");
+  const studioStageEl = document.getElementById("studio-stage");
   const liveIframe = document.getElementById("live-app");
   const bootOverlay = document.getElementById("boot-overlay");
 
-  const cursorEl = document.getElementById("hf-cursor");
-  const rippleEl = document.getElementById("hf-ripple");
-  const keycapEl = document.getElementById("hf-keycap");
-  const spotlightEl = document.getElementById("hf-spotlight");
-
-  const chapterHud = document.getElementById("chapter-hud");
-  const chNumEl = document.getElementById("ch-num");
-  const chKickerEl = document.getElementById("ch-kicker");
-  const chTitleEl = document.getElementById("ch-title");
-  const chProgressEl = document.getElementById("ch-progress");
-
-  const proofCalloutEl = document.getElementById("proof-callout");
-  const proofTagEl = document.getElementById("proof-tag");
-  const proofTextEl = document.getElementById("proof-text");
-
-  const globalProgressEl = document.getElementById("global-progress");
-  const globalProgressFillEl = document.getElementById("global-progress-fill");
-
-  const curtainEl = document.getElementById("hf-curtain");
-  const curtainInnerEl = document.getElementById("hf-curtain-inner");
-  const curtainNumEl = document.getElementById("hf-curtain-num");
-  const curtainWordEl = document.getElementById("hf-curtain-word");
-  const curtainBarEl = document.getElementById("hf-curtain-bar");
-
-  const introCard = document.getElementById("intro-card");
-  const introHook = document.getElementById("intro-hook");
-  const introHookLine = document.getElementById("intro-hook-line");
-  const introHookSub = document.getElementById("intro-hook-sub");
-  const introBrand = document.getElementById("intro-brand");
-  const introEmblem = document.getElementById("intro-emblem");
-  const introEyebrow = document.getElementById("intro-eyebrow");
-  const introH1 = document.getElementById("intro-h1");
-  const introRule = document.getElementById("intro-rule");
-  const introSub = document.getElementById("intro-sub");
-  const introMeta = document.getElementById("intro-meta");
-
-  const outroCard = document.getElementById("outro-card");
-  const outroBrand = document.getElementById("outro-brand");
-  const outroTagline = document.getElementById("outro-tagline");
-  const outroSub = document.getElementById("outro-sub");
-  const outroCmd = document.getElementById("outro-cmd");
-  const outroCaret = document.getElementById("outro-caret");
-  const outroPillars = document.getElementById("outro-pillars");
-  const outroSpecs = document.getElementById("outro-specs");
-
   const btnPlay = document.getElementById("btn-play");
+  const btnMute = document.getElementById("btn-mute");
   const btnReplay = document.getElementById("btn-replay");
   const scrubber = document.getElementById("scrubber");
   const timecodeEl = document.getElementById("timecode");
-  const chapterStrip = document.getElementById("chapter-strip");
+  const beatStrip = document.getElementById("beat-strip");
 
   scrubber.max = String(PROMO_TOTAL_FRAMES - 1);
 
   function fitStage() {
     if (captureMode) {
-      stageScaler.style.transform = "scale(1)";
+      studioStageEl.style.transform = "scale(1)";
       return;
     }
     const r = stageViewport.getBoundingClientRect();
     const scale = Math.min(r.width / PROMO_WIDTH, r.height / PROMO_HEIGHT);
     const ox = (r.width - PROMO_WIDTH * scale) * 0.5;
     const oy = (r.height - PROMO_HEIGHT * scale) * 0.5;
-    stageScaler.style.transform = `translate3d(${ox.toFixed(2)}px, ${oy.toFixed(2)}px, 0) scale(${scale.toFixed(5)})`;
+    studioStageEl.style.transform = `translate3d(${ox.toFixed(2)}px, ${oy.toFixed(2)}px, 0) scale(${scale.toFixed(5)})`;
   }
   window.addEventListener("resize", fitStage);
   fitStage();
 
-  const jumpButtons = PROMO_CHAPTERS.map((ch) => {
-    const btn = document.createElement("button");
-    btn.className = "ch-jump";
-    btn.type = "button";
-    btn.textContent = ch.shortLabel;
-    btn.dataset.chapterId = ch.id;
-    btn.addEventListener("click", () => {
-      void seekTo(ch.from);
-    });
-    chapterStrip.appendChild(btn);
-    return btn;
+  const stage = createStudioStage({
+    ambientGlowEl: document.getElementById("ambient-glow"),
+    browserWindowEl: document.getElementById("browser-window"),
+    browserUrlEl: document.getElementById("browser-url"),
+    act1LayerEl: document.getElementById("act1-layer"),
+    hookGroupEl: document.getElementById("hook-group"),
+    hookWordEls: Array.from(document.querySelectorAll("#hook-group .hook-word")),
+    promiseGroupEl: document.getElementById("promise-group"),
+    promiseMarkEl: document.getElementById("promise-mark"),
+    promiseBrandEl: document.getElementById("promise-brand"),
+    promiseLine1El: document.getElementById("promise-line-1"),
+    promiseLine2El: document.getElementById("promise-line-2"),
+    outroLayerEl: document.getElementById("outro-layer"),
+    outroEmblemEl: document.getElementById("outro-emblem"),
+    outroHeadlineEl: document.getElementById("outro-headline"),
+    outroCliEl: document.getElementById("outro-cli"),
+    outroSheenEl: document.getElementById("outro-sheen"),
+    outroCopyIconEl: document.getElementById("outro-copy-icon"),
+    outroCheckIconEl: document.getElementById("outro-check-icon"),
+    outroMetaEl: document.getElementById("outro-meta"),
+    globalProgressTrackEl: document.getElementById("global-progress-track"),
+    globalProgressFillEl: document.getElementById("global-progress-fill"),
   });
 
-  let activeRipple = null;
-  let activeKeycap = null;
+  const cameraRig = createCameraRig({
+    rigEl: document.getElementById("camera-rig"),
+    spotlightEl: document.getElementById("spotlight-dimmer"),
+  });
+
+  const cursorSystem = createCursorSystem({
+    cursorEl: document.getElementById("studio-cursor"),
+    rippleEl: document.getElementById("studio-ripple"),
+  });
+
+  const captionRail = createCaptionRail({
+    railEl: document.getElementById("caption-rail"),
+    pillNumEl: document.getElementById("cap-num"),
+    pillKickerEl: document.getElementById("cap-kicker"),
+    headlineEl: document.getElementById("cap-headline"),
+    metricEl: document.getElementById("cap-metric"),
+    metricTextEl: document.getElementById("cap-metric-text"),
+    progressTrackEl: document.getElementById("cap-progress-track"),
+    progressFillEl: document.getElementById("cap-progress-fill"),
+  });
+
+  const sound = createSoundEngine();
+
   let currentFrame = 0;
   let playing = !captureMode;
   let stepChain = Promise.resolve();
@@ -1170,246 +1130,47 @@
     iframe: liveIframe,
     captureMode,
     onCursor(cur) {
-      if (!cur.visible) {
-        cursorEl.style.opacity = "0";
-        return;
-      }
-      cursorEl.style.opacity = "1";
-      const pressScale = cur.pressed ? 0.86 : 1;
-      cursorEl.style.transform = `translate3d(${cur.x.toFixed(2)}px, ${cur.y.toFixed(2)}px, 0) rotate(${cur.tiltDeg.toFixed(2)}deg) scale(${pressScale})`;
+      cursorSystem.updateCursor(cur);
     },
     onClickRipple({ x, y }) {
-      activeRipple = { x, y, startFrame: currentFrame };
-    },
-    onKeycap(label) {
-      activeKeycap = { label, startFrame: currentFrame };
+      cursorSystem.triggerRipple(x, y, currentFrame);
     },
   });
 
-  function renderIntroVisuals(localFrame) {
-    introCard.style.display = "flex";
+  const jumpButtons = PROMO_BEATS.filter((b) => b.id !== "act1-reveal").map((beat) => {
+    const btn = document.createElement("button");
+    btn.className = "beat-jump";
+    btn.type = "button";
+    btn.textContent = beat.shortLabel;
+    btn.dataset.beatId = beat.id;
+    btn.addEventListener("click", () => {
+      void seekTo(beat.from);
+    });
+    beatStrip.appendChild(btn);
+    return btn;
+  });
 
-    // Beat A (0..33): Punchy commercial problem hook
-    const hookIn = spring({ frame: localFrame, delay: 1, damping: 15, stiffness: 210 });
-    const hookSubIn = spring({ frame: localFrame, delay: 7, damping: 16, stiffness: 190 });
-    const hookOut = interpolate(localFrame, [24, 33], [1, 0], EASING.easeInOutCubic);
-    const hookScale = interpolate(localFrame, [24, 33], [1, 1.06], EASING.easeInOutCubic);
+  function renderVisuals(resolved) {
+    const { beat, frame } = resolved;
+    const { backdrop } = stage.render(frame);
+    const showStage = backdrop.stageOpacity > 0.004;
 
-    introHook.style.opacity = String(clamp(hookOut, 0, 1).toFixed(4));
-    introHook.style.transform = `scale(${hookScale.toFixed(4)})`;
-    introHookLine.style.opacity = String(clamp(hookIn, 0, 1).toFixed(4));
-    introHookLine.style.transform = `translate3d(0, ${((1 - hookIn) * 26).toFixed(2)}px, 0)`;
-    introHookSub.style.opacity = String(clamp(hookSubIn, 0, 1).toFixed(4));
-    introHookSub.style.transform = `translate3d(0, ${((1 - hookSubIn) * 16).toFixed(2)}px, 0)`;
+    cameraRig.render(frame, { showStage });
+    cursorSystem.renderRipple(frame, { showStage });
+    captionRail.render(frame);
+    sound.triggerFrame(frame, { playing: playing && !captureMode });
 
-    // Beat B (31..89): Brand & product promise reveal
-    const bf = localFrame - 31;
-    const brandFade = interpolate(localFrame, [30, 36], [0, 1], EASING.easeOutCubic);
-    introBrand.style.opacity = String(clamp(brandFade, 0, 1).toFixed(4));
-
-    const sEmblem = spring({ frame: bf, delay: 0, damping: 14, stiffness: 220 });
-    const sEyebrow = spring({ frame: bf, delay: 3, damping: 16, stiffness: 210 });
-    const sTitle = spring({ frame: bf, delay: 6, damping: 15, stiffness: 200 });
-    const sRule = interpolate(bf, [10, 26], [0, 1], EASING.easeOutExpo);
-    const sSub = spring({ frame: bf, delay: 11, damping: 16, stiffness: 190 });
-    const sMeta = spring({ frame: bf, delay: 16, damping: 17, stiffness: 185 });
-
-    introEmblem.style.opacity = String(clamp(sEmblem, 0, 1).toFixed(4));
-    introEmblem.style.transform = `translate3d(0, ${((1 - sEmblem) * 20).toFixed(2)}px, 0) scale(${(0.76 + sEmblem * 0.24).toFixed(4)})`;
-
-    introEyebrow.style.opacity = String(clamp(sEyebrow, 0, 1).toFixed(4));
-    introEyebrow.style.transform = `translate3d(0, ${((1 - sEyebrow) * 14).toFixed(2)}px, 0)`;
-
-    introH1.style.opacity = String(clamp(sTitle, 0, 1).toFixed(4));
-    introH1.style.transform = `translate3d(0, ${((1 - sTitle) * 24).toFixed(2)}px, 0)`;
-
-    introRule.style.transform = `scaleX(${sRule.toFixed(4)})`;
-
-    introSub.style.opacity = String(clamp(sSub, 0, 1).toFixed(4));
-    introSub.style.transform = `translate3d(0, ${((1 - sSub) * 18).toFixed(2)}px, 0)`;
-
-    introMeta.style.opacity = String(clamp(sMeta, 0, 1).toFixed(4));
-    introMeta.style.transform = `translate3d(0, ${((1 - sMeta) * 14).toFixed(2)}px, 0)`;
-
-    // Aperture zoom-fade reveal straight into the live browser
-    const reveal = interpolate(localFrame, [68, 88], [0, 1], EASING.easeInOutCubic);
-    introCard.style.opacity = String((1 - reveal).toFixed(4));
-    introCard.style.transform = `scale(${(1 + reveal * 0.1).toFixed(4)})`;
-  }
-
-  function renderOutroVisuals(localFrame) {
-    outroCard.style.display = "flex";
-    const bgFade = interpolate(localFrame, [0, 16], [0, 1], EASING.easeOutCubic);
-    outroCard.style.opacity = String(bgFade.toFixed(4));
-
-    const sBrand = spring({ frame: localFrame, delay: 6, damping: 15, stiffness: 195 });
-    const sTag = spring({ frame: localFrame, delay: 11, damping: 15, stiffness: 190 });
-    const sSub = spring({ frame: localFrame, delay: 15, damping: 16, stiffness: 185 });
-    const sCmd = spring({ frame: localFrame, delay: 19, damping: 14, stiffness: 195 });
-    const sPillars = spring({ frame: localFrame, delay: 25, damping: 17, stiffness: 180 });
-    const sSpecs = spring({ frame: localFrame, delay: 30, damping: 18, stiffness: 170 });
-
-    outroBrand.style.opacity = String(clamp(sBrand, 0, 1).toFixed(4));
-    outroBrand.style.transform = `translate3d(0, ${((1 - sBrand) * 20).toFixed(2)}px, 0) scale(${(0.88 + sBrand * 0.12).toFixed(4)})`;
-
-    outroTagline.style.opacity = String(clamp(sTag, 0, 1).toFixed(4));
-    outroTagline.style.transform = `translate3d(0, ${((1 - sTag) * 22).toFixed(2)}px, 0)`;
-
-    outroSub.style.opacity = String(clamp(sSub, 0, 1).toFixed(4));
-    outroSub.style.transform = `translate3d(0, ${((1 - sSub) * 14).toFixed(2)}px, 0)`;
-
-    outroCmd.style.opacity = String(clamp(sCmd, 0, 1).toFixed(4));
-    outroCmd.style.transform = `translate3d(0, ${((1 - sCmd) * 18).toFixed(2)}px, 0) scale(${(0.92 + sCmd * 0.08).toFixed(4)})`;
-
-    // Deterministic blinking crimson terminal caret (30 FPS cadence)
-    outroCaret.style.opacity = Math.floor(localFrame / 9) % 2 === 0 ? "1" : "0.14";
-
-    outroPillars.style.opacity = String(clamp(sPillars, 0, 1).toFixed(4));
-    outroPillars.style.transform = `translate3d(0, ${((1 - sPillars) * 12).toFixed(2)}px, 0)`;
-
-    outroSpecs.style.opacity = String(clamp(sSpecs, 0, 1).toFixed(4));
-    outroSpecs.style.transform = `translate3d(0, ${((1 - sSpecs) * 12).toFixed(2)}px, 0)`;
-  }
-
-  function renderProofCallout(chapter, localFrame, curtainActive) {
-    const c = chapter.callout;
-    if (!c || curtainActive || localFrame < c.from || localFrame > c.to) {
-      proofCalloutEl.style.opacity = "0";
-      return;
-    }
-
-    const posClass = `pos-${c.pos || "top-right"}`;
-    proofCalloutEl.className = `hf-proof-callout ${posClass}`;
-    proofTagEl.textContent = c.tag;
-    proofTextEl.textContent = c.text;
-
-    const age = localFrame - c.from;
-    const rem = c.to - localFrame;
-    const popIn = spring({ frame: age, damping: 14, stiffness: 230 });
-    const fadeOut = rem < 8 ? interpolate(rem, [0, 8], [0, 1], EASING.easeOutCubic) : 1;
-    const alpha = clamp(popIn * fadeOut, 0, 1);
-
-    proofCalloutEl.style.opacity = String(alpha.toFixed(4));
-    proofCalloutEl.style.transform = `translate3d(0, ${((1 - popIn) * 12).toFixed(2)}px, 0) scale(${(0.9 + popIn * 0.1).toFixed(4)})`;
-  }
-
-  function renderOverlays(resolved) {
-    const { chapter, localFrame, progress, enter, exit, frame } = resolved;
-
-    // 1. Camera Rig
-    const cam = resolveCameraTransform(frame);
-    cameraRig.style.transform = `translate3d(${cam.tx}px, ${cam.ty}px, 0) scale(${cam.scale})`;
-
-    // 2. Drafting Curtain Transition between feature chapters
-    const tr = resolveTransitionState(frame);
-    if (tr.active) {
-      curtainEl.style.display = "flex";
-      curtainEl.style.transform = `translate3d(${tr.xPct}%, 0, 0)`;
-      curtainNumEl.textContent = tr.num;
-      curtainWordEl.textContent = tr.word;
-      curtainInnerEl.style.opacity = String(tr.wordOpacity.toFixed(3));
-      const wordShift = (0.5 - tr.progress) * 28;
-      curtainInnerEl.style.transform = `translate3d(${wordShift.toFixed(1)}px, 0, 0)`;
-      curtainBarEl.style.transform = `scaleX(${clamp(tr.wordOpacity, 0, 1).toFixed(3)})`;
-    } else {
-      curtainEl.style.display = "none";
-      curtainEl.style.transform = "translate3d(-110%, 0, 0)";
-    }
-
-    // 3. Dynamic Radial Focus Spotlight
-    const spot = resolveSpotlightState(frame);
-    if (spot.active && chapter.id !== "intro" && chapter.id !== "outro") {
-      spotlightEl.style.opacity = "1";
-      spotlightEl.style.background = `radial-gradient(circle ${spot.radiusPx}px at ${spot.xPct}% ${spot.yPct}%, transparent 0%, transparent 46%, rgba(7, 9, 14, ${spot.dim}) 100%)`;
-    } else {
-      spotlightEl.style.opacity = "0";
-    }
-
-    // 4. Intro / Outro / Feature Chapter Lower-Third & Global Progress
-    const isFeatureChapter = chapter.id !== "intro" && chapter.id !== "outro";
-    if (chapter.id === "intro") {
-      renderIntroVisuals(localFrame);
-      outroCard.style.display = "none";
-      chapterHud.style.opacity = "0";
-      proofCalloutEl.style.opacity = "0";
-      globalProgressEl.style.opacity = "0";
-    } else if (chapter.id === "outro") {
-      introCard.style.display = "none";
-      renderOutroVisuals(localFrame);
-      chapterHud.style.opacity = "0";
-      proofCalloutEl.style.opacity = "0";
-      globalProgressEl.style.opacity = "0";
-    } else {
-      introCard.style.display = "none";
-      outroCard.style.display = "none";
-
-      const placeBottomLeft = chapter.id === "dock-handoff";
-      const placeDrawCorner = chapter.id === "draw";
-      chapterHud.classList.toggle("is-bottom-left", placeBottomLeft);
-      chapterHud.classList.toggle("is-draw-corner", placeDrawCorner);
-
-      const alpha = Math.min(enter, exit);
-      const slideY = placeBottomLeft || placeDrawCorner ? (1 - enter) * 14 : -(1 - enter) * 14;
-      chapterHud.style.opacity = String(clamp(alpha, 0, 1).toFixed(4));
-      chapterHud.style.transform = `translate3d(0, ${slideY.toFixed(2)}px, 0)`;
-      chNumEl.textContent = chapter.num;
-      chKickerEl.textContent = chapter.kicker;
-      chTitleEl.textContent = chapter.title;
-      chProgressEl.style.width = `${(clamp(progress, 0, 1) * 100).toFixed(2)}%`;
-
-      // Floating proof callout at each chapter's climax moment
-      renderProofCallout(chapter, localFrame, tr.active && Math.abs(tr.xPct) < 55);
-
-      // Full-reel bottom crimson hairline (frames 90..1115)
-      globalProgressEl.style.opacity = "1";
-      const reelPct = clamp((frame - 90) / (1115 - 90), 0, 1) * 100;
-      globalProgressFillEl.style.width = `${reelPct.toFixed(2)}%`;
-    }
-
-    // 5. Click ripple animation (14 frames)
-    if (activeRipple && isFeatureChapter) {
-      const age = frame - activeRipple.startFrame;
-      if (age >= 0 && age <= 14) {
-        const t = EASING.easeOutCubic(age / 14);
-        rippleEl.style.opacity = String((1 - t).toFixed(3));
-        rippleEl.style.transform = `translate3d(${activeRipple.x.toFixed(2)}px, ${activeRipple.y.toFixed(2)}px, 0) scale(${(0.3 + t * 1.15).toFixed(3)})`;
-      } else {
-        rippleEl.style.opacity = "0";
-        if (age > 14 || age < 0) activeRipple = null;
-      }
-    } else {
-      rippleEl.style.opacity = "0";
-    }
-
-    // 6. Keycap HUD pop (28 frames)
-    if (activeKeycap && isFeatureChapter) {
-      const age = frame - activeKeycap.startFrame;
-      if (age >= 0 && age <= 28) {
-        const popIn = spring({ frame: age, damping: 14, stiffness: 220 });
-        const fadeOut = interpolate(age, [18, 28], [1, 0], EASING.easeInOutCubic);
-        keycapEl.textContent = activeKeycap.label;
-        keycapEl.style.opacity = String(clamp(popIn * fadeOut, 0, 1).toFixed(3));
-        keycapEl.style.transform = `translate3d(0, ${((1 - popIn) * 10).toFixed(2)}px, 0) scale(${(0.84 + popIn * 0.16).toFixed(3)})`;
-      } else {
-        keycapEl.style.opacity = "0";
-        if (age > 28 || age < 0) activeKeycap = null;
-      }
-    } else {
-      keycapEl.style.opacity = "0";
-    }
-
-    // 7. Interactive transport controls
     scrubber.value = String(frame);
-    timecodeEl.textContent = `${formatPromoTimecode(frame, PROMO_FPS)} / ${formatPromoTimecode(PROMO_TOTAL_FRAMES, PROMO_FPS)}`;
+    timecodeEl.textContent = `${formatTimecode(frame, PROMO_FPS)} / ${formatTimecode(PROMO_TOTAL_FRAMES, PROMO_FPS)}`;
     for (const btn of jumpButtons) {
-      btn.classList.toggle("is-active", btn.dataset.chapterId === chapter.id);
+      btn.classList.toggle("is-active", btn.dataset.beatId === beat.id);
     }
   }
 
   async function renderFrame(frame) {
     currentFrame = clamp(Math.round(Number(frame) || 0), 0, PROMO_TOTAL_FRAMES - 1);
     const resolved = await director.stepFrame(currentFrame);
-    renderOverlays(resolved);
+    renderVisuals(resolved);
     return resolved;
   }
 
@@ -1419,8 +1180,7 @@
   }
 
   async function seekTo(frame) {
-    activeRipple = null;
-    activeKeycap = null;
+    cursorSystem.clearRipple();
     await enqueueFrame(frame);
   }
 
@@ -1439,7 +1199,7 @@
       } catch {
         // retry while booting
       }
-      setTimeout(poll, 40);
+      setTimeout(poll, 35);
     }
     poll();
   });
@@ -1450,13 +1210,14 @@
 
   function rafLoop(ts) {
     if (!lastTick) lastTick = ts;
-    const dt = Math.min(100, ts - lastTick);
+    const dt = Math.min(80, ts - lastTick);
     lastTick = ts;
     if (playing && !captureMode) {
       accum += dt;
       if (accum >= frameMs) {
-        accum %= frameMs;
-        const nextF = currentFrame + 1 >= PROMO_TOTAL_FRAMES ? 0 : currentFrame + 1;
+        const steps = Math.min(2, Math.floor(accum / frameMs));
+        accum -= steps * frameMs;
+        const nextF = currentFrame + steps >= PROMO_TOTAL_FRAMES ? 0 : currentFrame + steps;
         void enqueueFrame(nextF);
       }
     }
@@ -1468,8 +1229,14 @@
     btnPlay.textContent = playing ? "Pause" : "Play";
   });
 
+  btnMute.addEventListener("click", () => {
+    const nextMuted = sound.setMuted(!sound.isMuted());
+    btnMute.textContent = nextMuted ? "Sound Off" : "Sound On";
+  });
+
   btnReplay.addEventListener("click", () => {
     director.resetAll();
+    cursorSystem.clearRipple();
     playing = true;
     btnPlay.textContent = "Pause";
     void seekTo(0);
@@ -1482,17 +1249,18 @@
   });
 
   window.__HYPERFRAMES__ = {
+    version: 2,
     fps: PROMO_FPS,
     width: PROMO_WIDTH,
     height: PROMO_HEIGHT,
     durationInFrames: PROMO_TOTAL_FRAMES,
-    chapters: PROMO_CHAPTERS,
+    beats: PROMO_BEATS,
     readyPromise,
     stepFrame: (frame) => enqueueFrame(frame),
     seek: (frame) => seekTo(frame),
-    jumpToChapter: (chapterId) => {
-      const ch = PROMO_CHAPTERS.find((c) => c.id === chapterId);
-      return ch ? seekTo(ch.from) : Promise.resolve(null);
+    jumpToBeat: (beatId) => {
+      const b = PROMO_BEATS.find((item) => item.id === beatId);
+      return b ? seekTo(b.from) : Promise.resolve(null);
     },
     play: () => {
       playing = true;
@@ -1506,8 +1274,9 @@
   };
 
   readyPromise.then(async () => {
-    await enqueueFrame(0);
-    if (!captureMode) {
+    const startFrame = qs.has("frame") ? Number(qs.get("frame")) : 0;
+    await enqueueFrame(startFrame);
+    if (!captureMode && !qs.has("frame")) {
       requestAnimationFrame(rafLoop);
     }
   });

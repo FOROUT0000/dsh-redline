@@ -18,9 +18,11 @@
 
 ## Экскурсия по продукту
 
-![Превью демо Redline](docs/assets/demo.gif)
+<a href="docs/assets/promo.mp4">
+  <img src="docs/assets/demo.gif" alt="dsh-redline — HD демо-превью" width="900" />
+</a>
 
-<sub>[Смотреть полное промо-видео 720p HD (MP4)](docs/assets/promo.mp4)</sub>
+<sub>[Смотреть полное промо-видео 1080p 60fps Full HD (MP4)](docs/assets/promo.mp4) · [Интерактивное живое демо (`docs/demo/promo.html`)](docs/demo/promo.html)</sub>
 
 1. Нажмите **C** (комментарий) или **V** (стили) на любой странице, открытой в браузере Harness.
 2. Кликните по элементу. Рядом с ним откроется поповер.

@@ -123,6 +123,31 @@
   html.is-promo-sandbox #tour {
     display: none !important;
   }
+  html.is-promo-sandbox #metrics-strip {
+    gap: 46px;
+  }
+  .qa-low-contrast.is-promo-fixed {
+    position: relative;
+    padding: 8px 10px;
+    border-radius: 8px;
+    color: #3f444d !important;
+    background: rgba(21, 128, 61, 0.08) !important;
+    box-shadow: 0 0 0 2px rgba(21, 128, 61, 0.45), 0 0 0 6px rgba(225, 29, 72, 0.14);
+    transition: box-shadow 220ms ease, color 180ms ease;
+  }
+  .qa-low-contrast.is-promo-fixed::after {
+    content: "4.54:1 AA ✓";
+    display: inline-block;
+    margin-left: 8px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #15803d;
+    color: #ffffff;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11px;
+    font-weight: 700;
+    vertical-align: middle;
+  }
   body {
     background: var(--canvas-bg);
     color: var(--ink-primary);
@@ -876,31 +901,71 @@
   /* Agent Handoff Slide-Over Drawer */
   .handoff-drawer {
     position: fixed;
-    top: 72px;
+    top: 66px;
     right: 20px;
-    bottom: 92px;
-    width: min(440px, calc(100vw - 32px));
+    bottom: 24px;
+    width: min(468px, calc(100vw - 32px));
     z-index: 40;
-    background: #13151b;
-    color: #f3f2ee;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: #0d0e14;
+    color: #fafafa;
+    border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 16px;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 28px 72px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.08);
     display: none;
     flex-direction: column;
     overflow: hidden;
   }
   .handoff-drawer.is-open { display: flex; }
+  html.is-promo-sandbox .handoff-drawer {
+    top: 72px;
+    bottom: 52px;
+    right: 26px;
+    width: 524px;
+  }
+  html.is-promo-sandbox .handoff-head {
+    padding: 13px 18px;
+  }
+  html.is-promo-sandbox .handoff-head h3 {
+    font-size: 16px;
+  }
+  html.is-promo-sandbox .handoff-body {
+    padding: 14px 18px;
+    font-size: 13px;
+    line-height: 1.56;
+  }
+  html.is-promo-sandbox .handoff-footer {
+    padding: 13px 18px;
+  }
+  html.is-promo-sandbox .handoff-send-btn {
+    height: 36px;
+    padding: 0 18px;
+    font-size: 13.5px;
+  }
   .handoff-head {
-    padding: 14px 16px;
+    padding: 13px 16px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.025);
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 10px;
+  }
+  .handoff-head-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .handoff-head-mark {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #e11d48;
   }
   .handoff-head h3 {
     font-family: "Bricolage Grotesque", sans-serif;
     font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
   }
   .handoff-close {
     border: 0;
@@ -909,15 +974,79 @@
     font-size: 18px;
     cursor: pointer;
   }
+  .handoff-body-wrap {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+    display: flex;
+  }
+  .handoff-sweep {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: var(--handoff-sweep-y, -45%);
+    height: 110px;
+    background: linear-gradient(180deg, transparent, rgba(225, 29, 72, 0.11) 48%, rgba(255, 255, 255, 0.07) 52%, transparent);
+    pointer-events: none;
+    opacity: 0;
+  }
+  .handoff-drawer.is-sweeping .handoff-sweep {
+    opacity: 1;
+  }
   .handoff-body {
     flex: 1;
     overflow-y: auto;
     padding: 14px 16px;
     font-family: "JetBrains Mono", monospace;
-    font-size: 11.5px;
-    line-height: 1.55;
+    font-size: 12px;
+    line-height: 1.56;
     white-space: pre-wrap;
-    color: #d7dce6;
+    color: #e4e4e7;
+  }
+  .hf-ln-head { color: #fafafa; font-weight: 700; }
+  .hf-ln-item { color: #fda4af; font-weight: 700; }
+  .hf-ln-src { color: #7dd3fc; }
+  .hf-ln-diff { color: #86efac; }
+  .hf-ln-err { color: #fbbf24; }
+  .hf-ln-muted { color: #a1a1aa; }
+  .handoff-footer {
+    padding: 12px 16px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.025);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .handoff-confirm {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #9ca3af;
+    white-space: nowrap;
+  }
+  .handoff-drawer.is-sent .handoff-confirm {
+    color: #4ade80;
+  }
+  .handoff-send-btn {
+    height: 36px;
+    padding: 0 16px;
+    border-radius: 9px;
+    border: 0;
+    background: #e11d48;
+    color: #ffffff;
+    font-family: "DM Sans", sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: 0 6px 18px -4px rgba(225, 29, 72, 0.55);
+    transition: background 140ms ease, transform 120ms ease;
+  }
+  .handoff-send-btn:hover { background: #be123c; }
+  .handoff-drawer.is-sent .handoff-send-btn {
+    background: #15803d;
+    box-shadow: 0 6px 18px -4px rgba(21, 128, 61, 0.55);
   }
 
   /* Micro-Repro Bug Lab */
@@ -1093,13 +1222,13 @@
       </div>
       <div class="promo-bar">
         <div class="promo-meta">
-          <strong>Redline Atelier · 40s Live-UI Product Reel</strong>
-          <span>10 chapters · 30 FPS 1280×720 Hyperframes composition</span>
+          <strong>Redline Atelier · 40s Product Launch Film</strong>
+          <span>1920×1080 · 60 FPS live-UI studio composition</span>
         </div>
         <div class="promo-actions">
           <button class="promo-btn is-primary" type="button" id="launch-tour-section">Interactive Overlay Tour</button>
-          <a class="promo-btn" href="/promo.html" target="_blank" rel="noopener">Open Fullscreen Reel</a>
-          <a class="promo-btn" href="/assets/promo.mp4" download="dsh-redline-promo.mp4">Download 720p MP4</a>
+          <a class="promo-btn" href="/promo.html" target="_blank" rel="noopener">Open Fullscreen Film</a>
+          <a class="promo-btn" href="/assets/promo.mp4" download="dsh-redline-promo.mp4">Download 1080p60 MP4</a>
         </div>
       </div>
     </div>
@@ -1337,10 +1466,20 @@
 
 <aside class="handoff-drawer" id="handoff-drawer" aria-label="Agent Handoff Payload">
   <div class="handoff-head">
-    <h3>Agent Handoff Stream</h3>
+    <div class="handoff-head-title">
+      <span class="handoff-head-mark" aria-hidden="true"></span>
+      <h3>Agent Handoff Stream</h3>
+    </div>
     <button class="handoff-close" id="handoff-close" type="button" aria-label="Close handoff panel">&times;</button>
   </div>
-  <pre class="handoff-body" id="handoff-log">Waiting for Redline pin, style diff, or vector sketch…</pre>
+  <div class="handoff-body-wrap">
+    <div class="handoff-sweep" aria-hidden="true"></div>
+    <pre class="handoff-body" id="handoff-log">Waiting for Redline pin, style diff, or vector sketch…</pre>
+  </div>
+  <div class="handoff-footer">
+    <span class="handoff-confirm" id="handoff-confirm">Ready for agent dispatch</span>
+    <button class="handoff-send-btn" id="handoff-send-btn" type="button">Send to Agent</button>
+  </div>
 </aside>
 
 <script>
@@ -1439,13 +1578,30 @@
 
     let lastFormattedContext = "";
 
+    function renderFormattedHandoffDOM(text) {
+      logEl.textContent = "";
+      const lines = String(text || "").split("\n");
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i];
+        const span = document.createElement("span");
+        if (line.startsWith("# ")) span.className = "hf-ln-head";
+        else if (line.startsWith("#1") || line.startsWith("#2") || line.startsWith("#3") || line.startsWith("## ")) span.className = "hf-ln-item";
+        else if (line.includes("Source:") || line.includes(".tsx:")) span.className = "hf-ln-src";
+        else if (line.includes("->") || line.includes("4.54:1")) span.className = "hf-ln-diff";
+        else if (line.includes("HTTP 422") || line.includes("Trace:")) span.className = "hf-ln-err";
+        else if (line.startsWith("Page:") || line.startsWith("Comment:")) span.className = "hf-ln-muted";
+        span.textContent = i < lines.length - 1 ? `${line}\n` : line;
+        logEl.appendChild(span);
+      }
+    }
+
     function renderLog() {
       const latestPins = events.filter((e) => e.type === "annotations.submit").slice(-1)[0];
       if (latestPins && Array.isArray(latestPins.payload?.annotations)) {
         countEl.textContent = String(latestPins.payload.annotations.length);
       }
       if (lastFormattedContext) {
-        logEl.textContent = lastFormattedContext;
+        renderFormattedHandoffDOM(lastFormattedContext);
         return;
       }
       if (!events.length) return;
@@ -1475,26 +1631,29 @@
           return "Waiting for Redline pin, style diff, or vector sketch…";
         }
         const lines = [
-          `# DeepSeek Harness · Redline Handoff (${list.length} item${list.length === 1 ? "" : "s"})`,
-          `Page: http://localhost:3000/  ·  Viewport: ${window.innerWidth}×${window.innerHeight}`,
+          `# Agent Handoff Stream (${list.length} item${list.length === 1 ? "" : "s"})`,
+          `Page: localhost:3000/workspace · Viewport: ${window.innerWidth}×${window.innerHeight}`,
           ""
         ];
         list.forEach((p, idx) => {
           const num = p.number || idx + 1;
-          const kind = p.kind ? String(p.kind).toUpperCase() : "PIN";
-          lines.push(`## [${num}] ${kind} · ${p.selector || p.label || "target"}`);
-          if (p.source?.location) {
-            lines.push(`Source: <${p.source.component || "Component"}> (${p.source.location})`);
+          const loc = p.source?.location || (p.component?.file ? `${p.component.file}:${p.component.line || 1}` : "");
+          const shortFile = loc ? loc.split("/").pop() : (p.selector || p.label || "target");
+          if (Array.isArray(p.changes) && p.changes.length && !p.repro) {
+            const firstDiff = p.changes[0];
+            lines.push(`#${num} ${shortFile.split(":")[0]} ${firstDiff.prop}: ${firstDiff.before} -> ${firstDiff.after}`);
+          } else if (p.repro) {
+            lines.push(`#${num} HTTP 422 trace + 4.54:1 fix`);
+          } else {
+            lines.push(`#${num} ${shortFile}`);
           }
-          if (p.comment) lines.push(`Comment: ${p.comment}`);
+          if (loc) lines.push(`  Source: ${loc}`);
+          if (p.comment) lines.push(`  Note: ${p.comment}`);
           if (Array.isArray(p.changes) && p.changes.length) {
-            lines.push(`Requested CSS:`);
-            p.changes.forEach((c) => lines.push(`  ${c.prop}: ${c.before} -> ${c.after};`));
+            p.changes.forEach((c) => lines.push(`  Diff: ${c.prop}: ${c.before} -> ${c.after};`));
           }
           if (p.repro) {
-            const errs = Array.isArray(p.repro.errors) ? p.repro.errors.length : 0;
-            const nets = Array.isArray(p.repro.network) ? p.repro.network.length : 0;
-            lines.push(`Micro-Repro Trace: ${p.repro.durationMs || 0}ms · ${errs} console err · ${nets} failed HTTP`);
+            lines.push(`  Trace: POST /api/demo/checkout -> HTTP 422 (${p.repro.durationMs || 2400}ms)`);
           }
           lines.push("");
         });
@@ -1598,8 +1757,26 @@
       }
     });
     document.getElementById("handoff-close").addEventListener("click", () => {
-      drawer.classList.remove("is-open");
+      drawer.classList.remove("is-open", "is-sent", "is-sweeping");
     });
+    const handoffSendBtn = document.getElementById("handoff-send-btn");
+    const handoffConfirmEl = document.getElementById("handoff-confirm");
+    if (handoffSendBtn) {
+      handoffSendBtn.addEventListener("click", async () => {
+        try {
+          if (navigator.clipboard && lastFormattedContext) {
+            await navigator.clipboard.writeText(lastFormattedContext);
+          }
+        } catch {
+          // Clipboard optional in sandbox
+        }
+        drawer.classList.add("is-sent");
+        handoffSendBtn.textContent = "Sent ✓";
+        if (handoffConfirmEl) {
+          handoffConfirmEl.textContent = "Handoff Copied · Patch Applied ✓";
+        }
+      });
+    }
 
     document.getElementById("copy-install").addEventListener("click", async (ev) => {
       try {
