@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.1] - 2026-12-15
+
 ### Fixed
 
-- **The composer no longer stalls while Redline is active.** The webview bridge pump now caches each guest URL and refreshes it only on navigation/lifecycle events, instead of calling the synchronous `webview.getURL()` for every webview on every 28ms tick. That call could block the UI thread for about 1.5 seconds while macOS handled input.
+- **The composer no longer stalls while Redline is active.** The 28ms webview bridge pump previously called the synchronous `webview.getURL()` IPC for every mounted webview on every tick, which could block the UI thread while macOS handled keyboard input. Each guest URL is now cached in a `WeakMap` and refreshed only on webview lifecycle and navigation events, reusing `event.url` on main-frame navigations, caching the `src` fallback before `dom-ready`, and merging the duplicate webview scan into a single DOM query. Thanks to @MaGonglei for the fix. ([`f228147`](https://github.com/klaus-2/dsh-redline/commit/f228147), [`7bb7bcc`](https://github.com/klaus-2/dsh-redline/commit/7bb7bcc), [#15](https://github.com/klaus-2/dsh-redline/pull/15))
 
 ## [1.15.0] - 2026-12-13
 
