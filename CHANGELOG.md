@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The composer no longer stalls while Redline is active.** The webview bridge pump now caches each guest URL and refreshes it only on navigation/lifecycle events, instead of calling the synchronous `webview.getURL()` for every webview on every 28ms tick. That call could block the UI thread for about 1.5 seconds while macOS handled input.
+
 ## [1.15.0] - 2026-12-13
 
 ### Added
