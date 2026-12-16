@@ -2,10 +2,10 @@ import { el, clear, svgIcon, makeDraggable, copyText } from "./dom-builder.js";
 import { locate, ancestorTrail, quickLabel, cssPath } from "../core/dom.js";
 import { inspectElementSource, frameworkDisplayName, hasSourceInfo } from "../core/component-source.js";
 import { placePopover, roundPx } from "../core/geometry.js";
-import { buildCssPatch } from "../core/css-engine.js";
+import { buildCssPatch } from "../core/css-patch.js";
 import { auditElement, imageFormatHint, imageScaleNote } from "../core/color-a11y.js";
-import { formatReferenceDeltaSummary } from "../core/reference-overlay.js";
-import { formatSimStateSummary } from "../core/state-simulator.js";
+import { formatReferenceDeltaSummary } from "../core/reference-overlay-meta.js";
+import { formatSimStateSummary } from "../core/state-simulator-meta.js";
 
 export function createPinInspector(root, { store, t, actions }) {
   let card = null;

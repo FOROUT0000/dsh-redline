@@ -5,8 +5,8 @@ import { placePopover, boxModelOf, roundPx } from "../core/geometry.js";
 import { decodePastedImage } from "../core/capture.js";
 import { dictateLocale } from "../core/i18n.js";
 import { releaseReproMedia } from "../core/repro-meta.js";
-import { formatReferenceDeltaSummary } from "../core/reference-overlay.js";
-import { formatSimStateSummary } from "../core/state-simulator.js";
+import { formatReferenceDeltaSummary } from "../core/reference-overlay-meta.js";
+import { formatSimStateSummary } from "../core/state-simulator-meta.js";
 
 const MAX_CHARS = 300;
 

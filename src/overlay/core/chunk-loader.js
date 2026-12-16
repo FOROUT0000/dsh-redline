@@ -3,6 +3,7 @@
 // Supports both Direct mode (<script src>) and Electron Client mode (CSP-safe bridge executeJavaScript).
 
 export const FEATURE_CHUNKS = Object.freeze([
+  "pins",
   "draw",
   "audit",
   "tour",

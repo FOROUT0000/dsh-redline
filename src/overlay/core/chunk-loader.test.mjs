@@ -200,19 +200,25 @@ test("chunk-loader: locale chunk triggers onLocaleLoaded callback and retries cl
   assert.deepEqual(loadedLocales, [{ lang: "pt", dict: { comment: "Comentar" } }]);
 });
 
-test("built overlay bundle separates heavy modules and non-English locales into valid lazy chunks", () => {
+test("built overlay bundle separates heavy modules, lazy CSS, and non-English locales into valid lazy chunks", () => {
   const corePath = path.join(ROOT, "lib", "overlay.js");
   assert.equal(existsSync(corePath), true, "lib/overlay.js must exist");
   const coreSrc = readFileSync(corePath, "utf8");
 
-  // Core bundle must be dramatically smaller than the original 1.28 MB monolith (~50% reduction)
+  // Core bundle must stay lean (< 460KB raw, down from 683KB pre-optimization)
   assert.ok(
-    coreSrc.length < 700_000,
-    `Expected core lib/overlay.js < 700KB, got ${(coreSrc.length / 1024).toFixed(1)}KB`
+    coreSrc.length < 460_000,
+    `Expected core lib/overlay.js < 460KB, got ${(coreSrc.length / 1024).toFixed(1)}KB`
   );
 
   // Heavy modules must NOT be statically embedded in core
   const forbiddenInCore = [
+    '"core/css-engine.js"',
+    '"core/state-simulator.js"',
+    '"core/baseline-diff.js"',
+    '"core/reference-overlay.js"',
+    '"ui/pin-ledger.js"',
+    '"ui/pin-inspector.js"',
     '"ui/draw-studio.js"',
     '"ui/audit-drawer.js"',
     '"ui/tour.js"',
@@ -230,13 +236,52 @@ test("built overlay bundle separates heavy modules and non-English locales into 
     );
   }
 
-  // Every feature and locale chunk must exist and parse cleanly as valid JS
+  // Lazy chunk CSS rules must NOT be statically embedded in core CSS
+  const forbiddenCssInCore = [
+    ".rl-tour-backdrop{",
+    ".rl-diff-layer{",
+    ".rl-ref-dropzone{",
+    ".rl-boxmodel{",
+    ".rl-draw-canvas{",
+    ".rl-diff-table{",
+  ];
+  for (const selector of forbiddenCssInCore) {
+    assert.equal(
+      coreSrc.includes(selector),
+      false,
+      `Lazy chunk CSS selector ${selector} must not be embedded in core lib/overlay.js`
+    );
+  }
+
+  // Every feature and locale chunk must exist, parse cleanly, and feature chunks must register CSS
   for (const name of [...FEATURE_CHUNKS, ...LOCALE_CHUNKS]) {
     const chunkFile = path.join(ROOT, "lib", "chunks", `${name}.js`);
     assert.equal(existsSync(chunkFile), true, `Missing chunk file: lib/chunks/${name}.js`);
     const chunkSrc = readFileSync(chunkFile, "utf8");
     assert.ok(chunkSrc.length > 50, `Chunk ${name} should be non-empty`);
     assert.doesNotThrow(() => new vm.Script(chunkSrc, { filename: `lib/chunks/${name}.js` }));
+  }
+
+  // Verify feature chunks pass chunk-scoped CSS to __LR_RUNTIME__.register(name, mods, { css })
+  const receivedStyles = new Map();
+  const sandbox = {
+    __LR_RUNTIME__: {
+      register(name, _mods, extra) {
+        if (extra && typeof extra.css === "string") {
+          receivedStyles.set(name, extra.css);
+        }
+      },
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  for (const name of FEATURE_CHUNKS) {
+    const chunkSrc = readFileSync(path.join(ROOT, "lib", "chunks", `${name}.js`), "utf8");
+    vm.runInContext(chunkSrc, sandbox, { filename: `lib/chunks/${name}.js` });
+    assert.ok(
+      (receivedStyles.get(name) || "").length > 100,
+      `Expected feature chunk "${name}" to register non-empty lazy CSS`
+    );
   }
 
   assert.equal(ALLOWED_CHUNK_NAMES.length, FEATURE_CHUNKS.length + LOCALE_CHUNKS.length + 1);

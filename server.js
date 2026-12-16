@@ -28,11 +28,18 @@ function forwardToRedline(req, res, redlinePort) {
   const incomingOrigin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
   const loopbackHost = `127.0.0.1:${redlinePort}`;
 
+  const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+  const isRedlineStaticAsset = pathname.startsWith("/.lr/");
+  const shouldRewriteHtml =
+    !isRedlineStaticAsset &&
+    (pathname.startsWith("/p/") || (typeof req.headers.cookie === "string" && req.headers.cookie.includes("lr_session=")));
+
   const headers = {};
   for (const [key, value] of Object.entries(req.headers)) {
     if (value === undefined) continue;
     const lower = key.toLowerCase();
-    if (lower === "host" || lower === "origin" || lower === "accept-encoding" || lower === "connection") continue;
+    if (lower === "host" || lower === "origin" || lower === "connection") continue;
+    if (lower === "accept-encoding" && shouldRewriteHtml) continue;
     headers[key] = value;
   }
   headers.host = loopbackHost;
@@ -41,9 +48,6 @@ function forwardToRedline(req, res, redlinePort) {
       ? `http://${loopbackHost}`
       : incomingOrigin;
   }
-
-  const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
-  const shouldRewriteHtml = pathname.startsWith("/p/") || (typeof req.headers.cookie === "string" && req.headers.cookie.includes("lr_session="));
 
   const upstream = httpRequest(
     {

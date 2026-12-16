@@ -1,8 +1,8 @@
 import { el, clear, svgIcon } from "./dom-builder.js";
 import { locate } from "../core/dom.js";
 import { formatSourceSummary } from "../core/component-source.js";
-import { findBaselineForPin } from "../core/baseline-diff.js";
-import { formatSimStateSummary } from "../core/state-simulator.js";
+import { findBaselineForPin } from "../core/baseline-diff-meta.js";
+import { formatSimStateSummary } from "../core/state-simulator-meta.js";
 
 export function createPinLedger(root, { store, t, actions }) {
   let drawerEl = null;

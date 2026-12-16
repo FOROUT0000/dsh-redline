@@ -1739,6 +1739,7 @@
   margin-top: -2px;
 }
 
+/* @rl-chunk:pins */
 .rl-diff-table {
   display: flex;
   flex-direction: column;
@@ -1804,7 +1805,9 @@
   font-size: 11px;
   color: var(--rl-text-dim);
 }
+/* @rl-chunk-end */
 
+/* @rl-chunk:style */
 .rl-insp-toolbar {
   flex-shrink: 0;
   display: flex;
@@ -1965,6 +1968,7 @@
   transform: scale(1.18);
   border-color: var(--rl-text);
 }
+/* @rl-chunk-end */
 
 .rl-range-row {
   display: flex;
@@ -1977,6 +1981,7 @@
   accent-color: var(--rl-ink);
 }
 
+/* @rl-chunk:style */
 .rl-boxmodel {
   position: relative;
   border-radius: 10px;
@@ -2091,6 +2096,7 @@
   font-weight: 700;
   color: var(--rl-ink);
 }
+/* @rl-chunk-end */
 
 .rl-drawer {
   position: fixed;
@@ -2258,6 +2264,7 @@
   white-space: nowrap;
 }
 
+/* @rl-chunk:audit */
 .rl-audit-detail {
   display: flex;
   align-items: center;
@@ -2284,6 +2291,7 @@
   font-size: 10px;
   color: var(--rl-text-muted);
 }
+/* @rl-chunk-end */
 
 .rl-list-idx {
   width: 20px;
@@ -2324,6 +2332,7 @@
   color: var(--rl-text-muted);
 }
 
+/* @rl-chunk:audit */
 .rl-progress-bar {
   height: 3px;
   width: 100%;
@@ -2337,6 +2346,7 @@
   background: var(--rl-ink);
   transition: width 140ms linear;
 }
+/* @rl-chunk-end */
 
 .rl-empty-state {
   padding: 36px 16px;
@@ -2348,6 +2358,7 @@
   gap: 8px;
 }
 
+/* @rl-chunk:audit */
 .rl-audit-bp-bar {
   flex-shrink: 0;
   display: flex;
@@ -2489,7 +2500,9 @@
   font-weight: 600;
   color: var(--rl-text);
 }
+/* @rl-chunk-end */
 
+/* @rl-chunk:draw */
 .rl-draw-canvas {
   position: fixed;
   inset: 0;
@@ -2870,7 +2883,9 @@
   color: var(--rl-ink);
   font-weight: 600;
 }
+/* @rl-chunk-end */
 
+/* @rl-chunk:tour */
 .rl-tour-backdrop {
   position: fixed;
   inset: 0;
@@ -3730,6 +3745,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+/* @rl-chunk-end */
 
 .rl-toast-stack {
   position: fixed;
@@ -3768,6 +3784,7 @@
   font-weight: 600;
 }
 
+/* @rl-chunk:diff */
 /* ==========================================================================
    BEFORE / AFTER VISUAL DIFF COMPARATOR (SPLIT CURTAIN · ONION · PIXEL DIFF)
    ========================================================================== */
@@ -4007,7 +4024,9 @@
   border-color: var(--rl-ink);
   color: var(--rl-ink);
 }
+/* @rl-chunk-end */
 
+/* @rl-chunk:pins */
 .rl-baseline-card {
   display: flex;
   gap: 9px;
@@ -4031,6 +4050,7 @@
   flex-direction: column;
   gap: 2px;
 }
+/* @rl-chunk-end */
 
 .rl-tool-btn.has-diff-ready {
   border-color: rgba(245, 158, 11, 0.45);
@@ -4081,6 +4101,7 @@
   color: var(--rl-ink);
 }
 
+/* @rl-chunk:repro */
 .rl-ribbon.rl-repro-hud {
   flex-direction: column;
   align-items: stretch;
@@ -4554,7 +4575,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* @rl-chunk-end */
 
+/* @rl-chunk:pins */
 /* Ledger & Pin Repro Indicators */
 .rl-repro-ledger-tag {
   display: inline-flex;
@@ -4576,6 +4599,7 @@
   border-color: rgba(244, 63, 94, 0.3);
   color: var(--rl-danger);
 }
+/* @rl-chunk-end */
 
 .rl-pin.has-repro::after {
   content: "";
@@ -4606,6 +4630,7 @@
   border-color: rgba(56, 189, 248, 0.45);
 }
 
+/* @rl-chunk:reference */
 .rl-ref-panel {
   width: min(340px, calc(100vw - 24px));
   z-index: 66;
@@ -4924,6 +4949,7 @@
   font-weight: 600;
   box-shadow: var(--rl-shadow-card);
 }
+/* @rl-chunk-end */
 
 .rl-ref-pin-strip {
   display: flex;
@@ -4964,6 +4990,7 @@
   overflow-wrap: anywhere;
 }
 
+/* @rl-chunk:pins */
 .rl-ref-ledger-tag {
   display: inline-flex;
   align-items: center;
@@ -4985,7 +5012,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* @rl-chunk-end */
 
+/* @rl-chunk:style */
 /* Complete Interactive States & WCAG 1.4.4 / 1.4.12 Simulator */
 .rl-insp-toolbar.is-stacked {
   flex-direction: column;
@@ -5071,6 +5100,7 @@
   border-color: var(--rl-ink);
   color: var(--rl-ink);
 }
+/* @rl-chunk-end */
 
 .rl-vp-menu.is-env-studio {
   width: min(328px, calc(100vw - 24px));
@@ -5352,6 +5382,7 @@
   overflow-wrap: anywhere;
 }
 
+/* @rl-chunk:pins */
 .rl-sim-ledger-tag {
   display: inline-flex;
   align-items: center;
@@ -5373,6 +5404,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* @rl-chunk-end */
 
 /* Responsive Multi-Tier Dock Densities & Mobile Overflow Tray */
 .rl-dock-wrap[data-tier="compact-desktop"] .rl-dock {
@@ -5727,6 +5759,7 @@
   transition: none;
 }
 
+/* @rl-chunk:style */
 /* ─── Style Workbench: Live Flex / Grid Track Overlay ─── */
 .rl-layout-overlay {
   position: fixed;
@@ -6185,6 +6218,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* @rl-chunk-end */
 
 @media (prefers-reduced-motion: reduce) {
   #rl-root *,

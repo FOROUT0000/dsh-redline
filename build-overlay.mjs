@@ -2,12 +2,14 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
+import { compactJs, minifyCss, splitChunkedCss } from "./lib/overlay-minifier.mjs";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const SRC_ROOT = path.join(ROOT, "src", "overlay");
 const CHUNKS_DIR = path.join(ROOT, "lib", "chunks");
 
-// Lightweight core loaded upfront: dock + reticle + pins + pin commenting/inspector/ledger + chunk loader
+// Lightweight core loaded upfront: dock + reticle + pins + composer + chunk loader + tiny metadata shims
 const CORE_MODULES = [
   "core/chunk-loader.js",
   "core/hotkeys.js",
@@ -17,13 +19,13 @@ const CORE_MODULES = [
   "core/handoff-context.js",
   "core/geometry.js",
   "core/color-a11y.js",
-  "core/css-engine.js",
-  "core/state-simulator.js",
+  "core/css-patch.js",
+  "core/state-simulator-meta.js",
   "core/native-capture.js",
   "core/capture.js",
   "core/repro-meta.js",
-  "core/baseline-diff.js",
-  "core/reference-overlay.js",
+  "core/baseline-diff-meta.js",
+  "core/reference-overlay-meta.js",
   "core/store.js",
   "core/dock-layout.js",
   "core/raf.js",
@@ -35,14 +37,16 @@ const CORE_MODULES = [
   "ui/magnetic-dock.js",
   "ui/dock.js",
   "ui/pins.js",
-  "ui/pin-ledger.js",
   "ui/composer.js",
-  "ui/pin-inspector.js",
   "index.js",
 ];
 
-// Heavy feature modules loaded strictly on demand when activated
+// Heavy feature modules & their chunk CSS loaded strictly on demand when activated
 const FEATURE_CHUNKS = {
+  pins: [
+    "ui/pin-ledger.js",
+    "ui/pin-inspector.js",
+  ],
   draw: [
     "core/draw-snap.js",
     "core/draw-engine.js",
@@ -59,6 +63,8 @@ const FEATURE_CHUNKS = {
     "ui/tour.js",
   ],
   style: [
+    "core/css-engine.js",
+    "core/state-simulator.js",
     "core/workbench-engine.js",
     "ui/style-inspector.js",
   ],
@@ -67,9 +73,11 @@ const FEATURE_CHUNKS = {
     "ui/repro-card.js",
   ],
   diff: [
+    "core/baseline-diff.js",
     "ui/visual-diff.js",
   ],
   reference: [
+    "core/reference-overlay.js",
     "ui/reference-overlay.js",
   ],
 };
@@ -90,11 +98,38 @@ function resolveId(fromId, spec) {
   return path.posix.normalize(path.posix.join(baseDir, spec));
 }
 
+function parseExportSpecifierList(rawList) {
+  return rawList
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const m = /^([A-Za-z0-9_$]+)\s+as\s+([A-Za-z0-9_$]+)$/.exec(part);
+      return m ? { local: m[1], exported: m[2] } : { local: part, exported: part };
+    });
+}
+
 function transformModule(id, source) {
   let code = source.replace(/\r\n/g, "\n");
   const exported = [];
   const deps = [];
 
+  // Re-exports: `export { a, b as c } from "./other.js";`
+  code = code.replace(
+    /^export\s*\{([\s\S]*?)\}\s*from\s*["']([^"']+)["'];?/gm,
+    (_match, names, spec) => {
+      const targetId = resolveId(id, spec);
+      deps.push(targetId);
+      const specs = parseExportSpecifierList(names);
+      const lines = [`const __reexp_${deps.length} = __req(${JSON.stringify(targetId)});`];
+      for (const s of specs) {
+        lines.push(`exports.${s.exported} = __reexp_${deps.length}.${s.local};`);
+      }
+      return lines.join("\n");
+    }
+  );
+
+  // Named imports: `import { a, b as c } from "./other.js";`
   code = code.replace(
     /^import\s*\{([\s\S]*?)\}\s*from\s*["']([^"']+)["'];?/gm,
     (_match, names, spec) => {
@@ -110,32 +145,38 @@ function transformModule(id, source) {
     }
   );
 
+  // Local re-export lists: `export { a, b as c };`
+  code = code.replace(/^export\s*\{([\s\S]*?)\};?/gm, (_match, names) => {
+    const specs = parseExportSpecifierList(names);
+    for (const s of specs) {
+      exported.push(s);
+    }
+    return "";
+  });
+
   code = code.replace(/^export\s+(async\s+)?function\s+([A-Za-z0-9_$]+)\s*\(/gm, (_m, asyncKw, name) => {
-    exported.push(name);
+    exported.push({ local: name, exported: name });
     return `${asyncKw || ""}function ${name}(`;
   });
 
   code = code.replace(/^export\s+(const|let)\s+([A-Za-z0-9_$]+)\s*=/gm, (_m, kw, name) => {
-    exported.push(name);
+    exported.push({ local: name, exported: name });
     return `${kw} ${name} =`;
   });
 
-  const exportFooter = exported.map((name) => `  exports.${name} = ${name};`).join("\n");
+  const seenExports = new Set();
+  const exportLines = [];
+  for (const item of exported) {
+    if (seenExports.has(item.exported)) continue;
+    seenExports.add(item.exported);
+    exportLines.push(`  exports.${item.exported} = ${item.local};`);
+  }
+  const exportFooter = exportLines.join("\n");
   return {
     id,
     deps,
     body: `  __mods[${JSON.stringify(id)}] = function(__req, exports) {\n${code}\n${exportFooter}\n  };`,
   };
-}
-
-function compactCss(raw) {
-  return raw
-    .replace(/\r\n/g, "\n")
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .join("\n");
 }
 
 function loadLocaleDict(relPath) {
@@ -163,16 +204,34 @@ function buildModuleSet(moduleIds, allowedDepsSet, label) {
   return transformed.map((m) => m.body).join("\n\n");
 }
 
-const css = compactCss(readFileSync(path.join(SRC_ROOT, "styles", "redline.css"), "utf8"));
+function measureCompressed(text) {
+  const buf = Buffer.from(text, "utf8");
+  const br = brotliCompressSync(buf, {
+    params: {
+      [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+      [zlibConstants.BROTLI_PARAM_QUALITY]: 5,
+    },
+  });
+  const gz = gzipSync(buf, { level: 6 });
+  return { raw: buf.length, br: br.length, gz: gz.length };
+}
+
+const rawStylesheet = readFileSync(path.join(SRC_ROOT, "styles", "redline.css"), "utf8");
+const splitCss = splitChunkedCss(rawStylesheet, Object.keys(FEATURE_CHUNKS));
+const coreCss = minifyCss(splitCss.coreCss);
+const chunkCssMap = Object.create(null);
+for (const chunkName of Object.keys(FEATURE_CHUNKS)) {
+  const rawPart = splitCss.chunkCss[chunkName] || "";
+  chunkCssMap[chunkName] = rawPart ? minifyCss(rawPart) : "";
+}
+
 const coreSet = new Set(CORE_MODULES);
 const bundledCoreModules = buildModuleSet(CORE_MODULES, coreSet, "core");
 
 const enEntry = LOCALE_MAP.find(([k]) => k === "en");
 const coreLocales = { en: loadLocaleDict(enEntry[1]) };
 
-const coreOutput = `(function () {
-  "use strict";
-  if (
+const rawCoreBody = `  if (
     typeof window !== "undefined" &&
     window.__LR_LOADED__ === true &&
     globalThis.__LR_RUNTIME__ &&
@@ -185,6 +244,8 @@ const coreOutput = `(function () {
   const __cache = Object.create(null);
   const __loadedChunks = new Set();
   const __locales = Object.create(null);
+  const __styles = Object.create(null);
+  const __styleListeners = new Set();
 
   function __req(id) {
     if (__cache[id]) return __cache[id];
@@ -207,6 +268,15 @@ const coreOutput = `(function () {
         __locales[lang] = extra.locales[lang];
       }
     }
+    if (extra && typeof extra.css === "string" && extra.css && typeof chunkName === "string" && chunkName !== "") {
+      __styles[chunkName] = extra.css;
+      for (const listener of __styleListeners) {
+        try {
+          listener(chunkName, extra.css);
+        } catch {
+        }
+      }
+    }
     if (typeof chunkName === "string" && chunkName !== "") {
       __loadedChunks.add(chunkName);
     }
@@ -223,6 +293,20 @@ const coreOutput = `(function () {
     req: __req,
     loadedChunks: __loadedChunks,
     locales: __locales,
+    styles: __styles,
+    onStyle(listener) {
+      if (typeof listener !== "function") return () => {};
+      __styleListeners.add(listener);
+      for (const name of Object.keys(__styles)) {
+        try {
+          listener(name, __styles[name]);
+        } catch {
+        }
+      }
+      return () => {
+        __styleListeners.delete(listener);
+      };
+    },
   };
   globalThis.__LR_RUNTIME__ = __runtime;
 
@@ -237,16 +321,15 @@ const coreOutput = `(function () {
 
 ${bundledCoreModules}
 
-  const REDLINE_CSS = ${JSON.stringify(css)};
+  const REDLINE_CSS = ${JSON.stringify(coreCss)};
   const UI_LOCALES = ${JSON.stringify(coreLocales)};
   for (const lang of Object.keys(UI_LOCALES)) {
     __locales[lang] = UI_LOCALES[lang];
   }
   const entry = __req("index.js");
-  entry.bootRedlineOverlay({ cssText: REDLINE_CSS, locales: __locales });
-})();
-`;
+  entry.bootRedlineOverlay({ cssText: REDLINE_CSS, locales: __locales });`;
 
+const coreOutput = `(function () {\n  "use strict";\n${compactJs(rawCoreBody)}})();\n`;
 new vm.Script(coreOutput, { filename: "lib/overlay.js" });
 
 mkdirSync(CHUNKS_DIR, { recursive: true });
@@ -258,7 +341,9 @@ const chunkSummary = [];
 for (const [chunkName, moduleIds] of Object.entries(FEATURE_CHUNKS)) {
   const allowedDeps = new Set([...CORE_MODULES, ...moduleIds]);
   const bundledChunk = buildModuleSet(moduleIds, allowedDeps, `chunk:${chunkName}`);
-  const chunkOutput = `(function () {
+  const chunkCss = chunkCssMap[chunkName] || "";
+  const extraLiteral = chunkCss ? `, { css: ${JSON.stringify(chunkCss)} }` : "";
+  const rawChunkOutput = `(function () {
   "use strict";
   const __mods = Object.create(null);
 
@@ -266,23 +351,27 @@ ${bundledChunk}
 
   const __rt = globalThis.__LR_RUNTIME__;
   if (__rt && typeof __rt.register === "function") {
-    __rt.register(${JSON.stringify(chunkName)}, __mods);
+    __rt.register(${JSON.stringify(chunkName)}, __mods${extraLiteral});
   } else {
-    (globalThis.__LR_PENDING_CHUNKS__ = globalThis.__LR_PENDING_CHUNKS__ || []).push([${JSON.stringify(chunkName)}, __mods]);
+    (globalThis.__LR_PENDING_CHUNKS__ = globalThis.__LR_PENDING_CHUNKS__ || []).push([${JSON.stringify(chunkName)}, __mods${extraLiteral}]);
   }
 })();
 `;
+  const chunkOutput = compactJs(rawChunkOutput);
   const relFile = `lib/chunks/${chunkName}.js`;
   new vm.Script(chunkOutput, { filename: relFile });
   writeFileSync(path.join(CHUNKS_DIR, `${chunkName}.js`), chunkOutput, "utf8");
-  chunkSummary.push(`${chunkName}=${(chunkOutput.length / 1024).toFixed(1)}KB`);
+  const stats = measureCompressed(chunkOutput);
+  chunkSummary.push(
+    `${chunkName}=${(stats.raw / 1024).toFixed(1)}KB(br:${(stats.br / 1024).toFixed(1)}KB,css:${(chunkCss.length / 1024).toFixed(1)}KB)`
+  );
 }
 
 for (const [lang, relPath] of LOCALE_MAP) {
   if (lang === "en") continue;
   const chunkName = `locale-${lang}`;
   const dict = loadLocaleDict(relPath);
-  const chunkOutput = `(function () {
+  const rawLocaleOutput = `(function () {
   "use strict";
   const __locales = ${JSON.stringify({ [lang]: dict })};
   const __rt = globalThis.__LR_RUNTIME__;
@@ -293,13 +382,16 @@ for (const [lang, relPath] of LOCALE_MAP) {
   }
 })();
 `;
+  const chunkOutput = compactJs(rawLocaleOutput);
   const relFile = `lib/chunks/${chunkName}.js`;
   new vm.Script(chunkOutput, { filename: relFile });
   writeFileSync(path.join(CHUNKS_DIR, `${chunkName}.js`), chunkOutput, "utf8");
   chunkSummary.push(`${chunkName}=${(chunkOutput.length / 1024).toFixed(1)}KB`);
 }
 
+const coreStats = measureCompressed(coreOutput);
+const totalChunkCssBytes = Object.values(chunkCssMap).reduce((sum, s) => sum + s.length, 0);
 console.log(
-  `lib/overlay.js core built: ${coreOutput.length} chars (${(coreOutput.length / 1024).toFixed(1)}KB, ${CORE_MODULES.length} core modules, css ${css.length} chars)`
+  `lib/overlay.js core built: ${coreStats.raw}B (${(coreStats.raw / 1024).toFixed(1)}KB raw · ${(coreStats.br / 1024).toFixed(1)}KB br · ${(coreStats.gz / 1024).toFixed(1)}KB gz | ${CORE_MODULES.length} core modules | core css ${(coreCss.length / 1024).toFixed(1)}KB, lazy css ${(totalChunkCssBytes / 1024).toFixed(1)}KB)`
 );
 console.log(`lib/chunks built (${chunkSummary.length} chunks): ${chunkSummary.join(", ")}`);

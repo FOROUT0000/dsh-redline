@@ -589,6 +589,7 @@ export function createStyleInspector(
     }
 
     function applyProp(prop, val, commitHistory = true) {
+      if (!livePatch) return;
       livePatch.set(prop, val);
       if (commitHistory) history.push(livePatch.snapshot());
       updateMeta();
@@ -1487,11 +1488,13 @@ export function createStyleInspector(
         );
 
         const refreshCoreDims = () => {
+          if (!activeTarget) return;
           const r = activeTarget.getBoundingClientRect();
           coreEl.textContent = `${roundPx(r.width)}×${roundPx(r.height)}`;
         };
 
         const applyBoxValue = (prefix, side, nextNum, allSides, commitHistory) => {
+          if (!livePatch) return;
           activeBmProp = `${prefix}-${side}`;
           const safeNum = prefix === "padding" ? Math.max(0, nextNum) : nextNum;
           const formatted = formatNumeric(safeNum, unit);
@@ -1573,6 +1576,7 @@ export function createStyleInspector(
             },
             setVal: (nextNum) => applyBoxValue(prefix, side, nextNum, linked(), false),
             onCommit: () => {
+              if (!livePatch) return;
               history.push(livePatch.snapshot());
               updateMeta();
             },

@@ -16,7 +16,7 @@ import {
   releasePinShots,
   resolveViewportShotForPins,
 } from "./core/capture.js";
-import { createBaselineStore, pageKeyOf, findBaselineForPin } from "./core/baseline-diff.js";
+import { createBaselineStore, pageKeyOf, findBaselineForPin } from "./core/baseline-diff-meta.js";
 import { applyAuditFixLive } from "./core/color-a11y.js";
 import { createChunkLoader } from "./core/chunk-loader.js";
 import {
@@ -36,17 +36,15 @@ import { createToastManager } from "./ui/toasts.js";
 import { createReticle } from "./ui/reticle.js";
 import { createDock } from "./ui/dock.js";
 import { createPinsLayer } from "./ui/pins.js";
-import { createPinLedger } from "./ui/pin-ledger.js";
 import { createComposer } from "./ui/composer.js";
-import { createPinInspector } from "./ui/pin-inspector.js";
-import { createReferenceStore, serializeReferenceForTransport } from "./core/reference-overlay.js";
+import { hasSavedReferenceForPage, serializeReferenceForTransport } from "./core/reference-overlay-meta.js";
 import {
   DEFAULT_ENV_SIM,
-  createPageEnvController,
+  normalizeEnvSim,
   buildPinSimState,
   serializeSimStateForTransport,
   isEnvSimActive,
-} from "./core/state-simulator.js";
+} from "./core/state-simulator-meta.js";
 
 const THEMES = ["dark", "light", "hc"];
 
@@ -106,8 +104,35 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   }
   const shadow = host.shadowRoot || host.attachShadow({ mode: "open" });
   const styleEl = document.createElement("style");
+  styleEl.setAttribute("data-rl-chunk-css", "core");
   styleEl.textContent = cssText;
   shadow.appendChild(styleEl);
+
+  const chunkStyleEls = new Map();
+  let lastStyleAnchor = styleEl;
+  function injectChunkCss(chunkName, chunkCss) {
+    if (destroyed || !chunkName || !chunkCss) return;
+    let el = chunkStyleEls.get(chunkName);
+    if (!el) {
+      el = document.createElement("style");
+      el.setAttribute("data-rl-chunk-css", chunkName);
+      if (lastStyleAnchor && lastStyleAnchor.parentNode === shadow) {
+        lastStyleAnchor.after(el);
+      } else {
+        shadow.insertBefore(el, shadow.firstChild);
+      }
+      lastStyleAnchor = el;
+      chunkStyleEls.set(chunkName, el);
+    }
+    if (el.textContent !== chunkCss) {
+      el.textContent = chunkCss;
+    }
+  }
+  const overlayRuntime = globalThis.__LR_RUNTIME__;
+  const unsubChunkStyles =
+    overlayRuntime && typeof overlayRuntime.onStyle === "function"
+      ? overlayRuntime.onStyle(injectChunkCss)
+      : () => {};
 
   const root = document.createElement("div");
   root.id = "rl-root";
@@ -237,7 +262,98 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     void chunkLoader.loadModule("repro", "ui/repro-card.js").then(renderInto);
   }
 
-  const pageEnv = createPageEnvController(document);
+  // Lazy Page Environment Simulator ("style" chunk — hydrates on first active env change or reflow scan)
+  let pageEnvInst = null;
+  let pageEnvPromise = null;
+  let desiredEnv = { ...DEFAULT_ENV_SIM };
+  let lastSchemeRulesMatched = 0;
+
+  function mountPageEnv(mod) {
+    if (!mod || destroyed) return null;
+    if (!pageEnvInst) {
+      pageEnvInst = mod.createPageEnvController(document);
+    }
+    return pageEnvInst;
+  }
+
+  function ensurePageEnvSync() {
+    if (pageEnvInst) return pageEnvInst;
+    if (chunkLoader.hasModule("core/state-simulator.js")) {
+      return mountPageEnv(chunkLoader.requireModule("core/state-simulator.js"));
+    }
+    return null;
+  }
+
+  function ensurePageEnv() {
+    const ready = ensurePageEnvSync();
+    if (ready) return Promise.resolve(ready);
+    if (pageEnvPromise) return pageEnvPromise;
+    pageEnvPromise = chunkLoader
+      .loadModule("style", "core/state-simulator.js")
+      .then((mod) => mountPageEnv(mod))
+      .finally(() => {
+        pageEnvPromise = null;
+      });
+    return pageEnvPromise;
+  }
+
+  const pageEnv = {
+    apply(nextEnv) {
+      desiredEnv = normalizeEnvSim(nextEnv);
+      const ready = ensurePageEnvSync();
+      if (ready) {
+        const res = ready.apply(desiredEnv);
+        lastSchemeRulesMatched = res.schemeRulesMatched;
+        return res;
+      }
+      if (!isEnvSimActive(desiredEnv)) {
+        lastSchemeRulesMatched = 0;
+        return { env: { ...desiredEnv }, schemeRulesMatched: 0 };
+      }
+      void ensurePageEnv().then((inst) => {
+        if (!inst || destroyed) return;
+        const res = inst.apply(desiredEnv);
+        lastSchemeRulesMatched = res.schemeRulesMatched;
+        store.setState({
+          envSim: res.env,
+          envSchemeRules: res.schemeRulesMatched,
+        });
+        scheduleReflowScan();
+      });
+      return { env: { ...desiredEnv }, schemeRulesMatched: lastSchemeRulesMatched };
+    },
+    getState() {
+      return pageEnvInst ? pageEnvInst.getState() : { ...desiredEnv };
+    },
+    getSchemeRulesMatched() {
+      return pageEnvInst ? pageEnvInst.getSchemeRulesMatched() : lastSchemeRulesMatched;
+    },
+    scanReflow() {
+      const ready = ensurePageEnvSync();
+      if (ready) return ready.scanReflow();
+      if (isEnvSimActive(desiredEnv) || store.getState().viewportWidth) {
+        void ensurePageEnv().then((inst) => {
+          if (!inst || destroyed) return;
+          const st = store.getState();
+          if (isEnvSimActive(st.envSim) || st.viewportWidth) {
+            store.setState({ envReflow: inst.scanReflow() });
+          }
+        });
+      }
+      return { horizontalOverflowPx: 0, clippedCount: 0, clipped: [] };
+    },
+    reset() {
+      return this.apply(DEFAULT_ENV_SIM);
+    },
+    destroy() {
+      desiredEnv = { ...DEFAULT_ENV_SIM };
+      lastSchemeRulesMatched = 0;
+      if (pageEnvInst) {
+        pageEnvInst.destroy();
+        pageEnvInst = null;
+      }
+    },
+  };
   const errorMonitor = createPassiveErrorMonitor({ windowMs: DEFAULT_ERROR_WINDOW_MS });
   let pendingClickErrors = null;
   let reflowScanRaf = 0;
@@ -1340,10 +1456,144 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     toast: (msg, opts) => toasts.show(msg, opts),
   };
 
-  const pinInspector = createPinInspector(root, { store, t, actions });
+  // Lazy Pin Inspector ("pins" chunk)
+  let pinInspectorInst = null;
+  let pinInspectorPromise = null;
+  let pendingPinOpenId = null;
+
+  function mountPinInspector(mod) {
+    if (!mod || destroyed) return null;
+    if (!pinInspectorInst) {
+      pinInspectorInst = mod.createPinInspector(root, { store, t, actions });
+    }
+    return pinInspectorInst;
+  }
+
+  function ensurePinInspectorSync() {
+    if (pinInspectorInst) return pinInspectorInst;
+    if (chunkLoader.hasModule("ui/pin-inspector.js")) {
+      return mountPinInspector(chunkLoader.requireModule("ui/pin-inspector.js"));
+    }
+    return null;
+  }
+
+  function ensurePinInspector() {
+    const ready = ensurePinInspectorSync();
+    if (ready) return Promise.resolve(ready);
+    if (pinInspectorPromise) return pinInspectorPromise;
+    pinInspectorPromise = chunkLoader
+      .loadModule("pins", "ui/pin-inspector.js")
+      .then((mod) => mountPinInspector(mod))
+      .finally(() => {
+        pinInspectorPromise = null;
+      });
+    return pinInspectorPromise;
+  }
+
+  const pinInspector = {
+    open(pinId) {
+      const ready = ensurePinInspectorSync();
+      if (ready) {
+        pendingPinOpenId = null;
+        ready.open(pinId);
+        return;
+      }
+      pendingPinOpenId = pinId;
+      void ensurePinInspector().then((inst) => {
+        if (!inst || destroyed) return;
+        const targetId = pendingPinOpenId;
+        pendingPinOpenId = null;
+        if (targetId && store.getState().selectedPinId === targetId) {
+          inst.open(targetId);
+        }
+      });
+    },
+    close() {
+      pendingPinOpenId = null;
+      if (pinInspectorInst) pinInspectorInst.close();
+    },
+    refresh() {
+      if (pinInspectorInst) pinInspectorInst.refresh();
+    },
+    isOpen() {
+      return Boolean(pinInspectorInst?.isOpen() || pendingPinOpenId);
+    },
+  };
+
   const dock = createDock(root, { store, t, actions });
   const pinsLayer = createPinsLayer(root, { store, t, actions });
-  const pinLedger = createPinLedger(root, { store, t, actions });
+
+  // Lazy Pin Ledger ("pins" chunk)
+  let pinLedgerInst = null;
+  let pinLedgerPromise = null;
+
+  function mountPinLedger(mod) {
+    if (!mod || destroyed) return null;
+    if (!pinLedgerInst) {
+      pinLedgerInst = mod.createPinLedger(root, { store, t, actions });
+    }
+    return pinLedgerInst;
+  }
+
+  function ensurePinLedgerSync() {
+    if (pinLedgerInst) return pinLedgerInst;
+    if (chunkLoader.hasModule("ui/pin-ledger.js")) {
+      return mountPinLedger(chunkLoader.requireModule("ui/pin-ledger.js"));
+    }
+    return null;
+  }
+
+  function ensurePinLedger() {
+    const ready = ensurePinLedgerSync();
+    if (ready) return Promise.resolve(ready);
+    if (pinLedgerPromise) return pinLedgerPromise;
+    pinLedgerPromise = chunkLoader
+      .loadModule("pins", "ui/pin-ledger.js")
+      .then((mod) => mountPinLedger(mod))
+      .finally(() => {
+        pinLedgerPromise = null;
+      });
+    return pinLedgerPromise;
+  }
+
+  const unsubPinLedgerLazy = store.subscribe((st, changed) => {
+    if (pinLedgerInst) return;
+    if ((changed.includes("ledgerOpen") || changed.includes("minimized")) && st.ledgerOpen && !st.minimized) {
+      void ensurePinLedger().then((inst) => {
+        if (!inst || destroyed) return;
+        const cur = store.getState();
+        if (cur.ledgerOpen && !cur.minimized) {
+          inst.render();
+        }
+      });
+    }
+  });
+
+  const pinLedger = {
+    render() {
+      const ready = ensurePinLedgerSync();
+      if (ready) {
+        ready.render();
+        return;
+      }
+      const st = store.getState();
+      if (st.ledgerOpen && !st.minimized) {
+        void ensurePinLedger().then((inst) => {
+          if (inst && !destroyed) inst.render();
+        });
+      }
+    },
+    close() {
+      if (pinLedgerInst) pinLedgerInst.close();
+    },
+    destroy() {
+      unsubPinLedgerLazy();
+      if (pinLedgerInst) {
+        pinLedgerInst.destroy();
+        pinLedgerInst = null;
+      }
+    },
+  };
 
   // Lazy A11y Audit Drawer ("audit" chunk)
   let auditDrawerInst = null;
@@ -1508,7 +1758,6 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   // Lazy Reference Overlay ("reference" chunk — only loads if saved mockup exists or user opens it)
   let referenceOverlayInst = null;
   let referenceOverlayPromise = null;
-  const referenceProbeStore = createReferenceStore();
 
   function mountReferenceOverlay(mod) {
     if (!mod || destroyed) return null;
@@ -1548,8 +1797,8 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   const referenceOverlay = {
     async hydrate() {
       try {
-        const saved = await referenceProbeStore.load(cfg.pageUrl || window.location.href);
-        if (!saved || !saved.dataUrl || destroyed) return;
+        const hasSaved = await hasSavedReferenceForPage(cfg.pageUrl || window.location.href);
+        if (!hasSaved || destroyed) return;
         const inst = await ensureReferenceOverlay();
         if (inst && !destroyed) await inst.hydrate();
       } catch {
@@ -2267,7 +2516,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     }
   }
 
-  const IDLE_WARM_CHUNKS = ["audit", "reference", "style", "repro", "draw", "diff"];
+  const IDLE_WARM_CHUNKS = ["pins", "audit", "reference", "style", "repro", "draw", "diff"];
   let idleWarmTimer = null;
   let idleWarmHandle = null;
 
@@ -2334,6 +2583,8 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     },
     destroy() {
       destroyed = true;
+      unsubChunkStyles();
+      chunkStyleEls.clear();
       cancelIdleChunkWarm();
       if (reflowScanRaf) {
         cancelAnimationFrame(reflowScanRaf);

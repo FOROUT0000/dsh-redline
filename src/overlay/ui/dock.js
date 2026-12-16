@@ -14,7 +14,7 @@ import {
   ZOOM_PRESETS,
   isEnvSimActive,
   formatSimStateSummary,
-} from "../core/state-simulator.js";
+} from "../core/state-simulator-meta.js";
 
 export function createDock(root, { store, t, actions }) {
   const wrap = el("div", { class: "rl-dock-wrap" });

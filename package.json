@@ -59,11 +59,11 @@
     "start": "node server.js",
     "build": "node build-overlay.mjs",
     "lint": "npm run syntax && node --check server.js && node --check lib/dev-server-helpers.js",
-    "test": "node --test lib/asset-cache.test.mjs lib/handoff-optimizer.test.mjs lib/dsh-harness.test.mjs lib/cdp-capture.test.mjs src/overlay/core/handoff-context.test.mjs src/overlay/core/chunk-loader.test.mjs src/overlay/core/native-capture.test.mjs src/overlay/core/layout-cache.test.mjs src/overlay/core/time-slice.test.mjs src/overlay/core/core.test.mjs src/overlay/core/audit-engine.test.mjs src/overlay/core/draw-snap.test.mjs src/overlay/core/draw-surface.test.mjs src/overlay/core/workbench-engine.test.mjs src/overlay/core/component-source.test.mjs src/overlay/core/baseline-diff.test.mjs src/overlay/core/repro-recorder.test.mjs src/overlay/core/reference-overlay.test.mjs src/overlay/core/state-simulator.test.mjs src/overlay/core/dock-layout.test.mjs src/overlay/ui/magnetic-dock.test.mjs tools/dev-server-helpers.test.mjs && node tools/guest-injection-check.mjs",
+    "test": "node --test lib/asset-cache.test.mjs lib/overlay-minifier.test.mjs lib/handoff-optimizer.test.mjs lib/dsh-harness.test.mjs lib/cdp-capture.test.mjs src/overlay/core/handoff-context.test.mjs src/overlay/core/chunk-loader.test.mjs src/overlay/core/native-capture.test.mjs src/overlay/core/layout-cache.test.mjs src/overlay/core/time-slice.test.mjs src/overlay/core/core.test.mjs src/overlay/core/audit-engine.test.mjs src/overlay/core/draw-snap.test.mjs src/overlay/core/draw-surface.test.mjs src/overlay/core/workbench-engine.test.mjs src/overlay/core/component-source.test.mjs src/overlay/core/baseline-diff.test.mjs src/overlay/core/repro-recorder.test.mjs src/overlay/core/reference-overlay.test.mjs src/overlay/core/state-simulator.test.mjs src/overlay/core/dock-layout.test.mjs src/overlay/ui/magnetic-dock.test.mjs tools/dev-server-helpers.test.mjs && node tools/guest-injection-check.mjs",
     "smoke": "node tools/smoke.mjs",
     "regression": "node tools/regression.mjs",
     "strip-comments": "node tools/strip-comments.mjs",
-    "syntax": "node --check lib/asset-cache.js && node --check lib/handoff-optimizer.js && node --check lib/index.js && node --check lib/cdp-capture.js && node --check lib/client.js && node --check lib/overlay.js && node --check lib/bridge.js && node --check build-overlay.mjs"
+    "syntax": "node --check lib/asset-cache.js && node --check lib/overlay-minifier.mjs && node --check lib/handoff-optimizer.js && node --check lib/index.js && node --check lib/cdp-capture.js && node --check lib/client.js && node --check lib/overlay.js && node --check lib/bridge.js && node --check build-overlay.mjs"
   },
   "dsh": {
     "bundle": {

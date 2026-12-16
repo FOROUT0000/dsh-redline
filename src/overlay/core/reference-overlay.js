@@ -1,43 +1,47 @@
-import { pageKeyOf } from "./baseline-diff.js";
+import { pageKeyOf } from "./baseline-diff-meta.js";
+import {
+  REF_BLEND_MODES,
+  MIN_REF_SCALE,
+  MAX_REF_SCALE,
+  DEFAULT_REF_OPACITY,
+  DEFAULT_REF_SCALE,
+  clampRefOpacity,
+  clampRefScale,
+  normalizeBlendMode,
+  serializeReferenceForTransport,
+  formatReferenceDeltaSummary,
+} from "./reference-overlay-meta.js";
+
+export {
+  REF_BLEND_MODES,
+  MIN_REF_SCALE,
+  MAX_REF_SCALE,
+  DEFAULT_REF_OPACITY,
+  DEFAULT_REF_SCALE,
+  clampRefOpacity,
+  clampRefScale,
+  normalizeBlendMode,
+  serializeReferenceForTransport,
+  formatReferenceDeltaSummary,
+};
 
 export const REF_LAYER_ID = "dsh-redline-ref-layer";
-export const REF_BLEND_MODES = Object.freeze(["normal", "difference", "multiply"]);
 export const REF_SCALE_PRESETS = Object.freeze([
   { id: "0.5", label: "@2x", scale: 0.5 },
   { id: "1", label: "1×", scale: 1 },
   { id: "1.5", label: "1.5×", scale: 1.5 },
 ]);
 
-export const MIN_REF_SCALE = 0.1;
-export const MAX_REF_SCALE = 3;
-export const DEFAULT_REF_OPACITY = 0.5;
-export const DEFAULT_REF_SCALE = 1;
 export const MAX_REF_IMAGE_DIM = 2400;
 
 const DB_NAME = "dsh-redline-references";
 const DB_VERSION = 1;
 const STORE_NAME = "references";
 
-export function clampRefOpacity(value) {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return DEFAULT_REF_OPACITY;
-  return Math.max(0, Math.min(1, Math.round(num * 100) / 100));
-}
-
-export function clampRefScale(value) {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return DEFAULT_REF_SCALE;
-  return Math.max(MIN_REF_SCALE, Math.min(MAX_REF_SCALE, Math.round(num * 1000) / 1000));
-}
-
 export function clampSplitPos(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return 50;
   return Math.max(2, Math.min(98, Math.round(num * 10) / 10));
-}
-
-export function normalizeBlendMode(mode) {
-  return REF_BLEND_MODES.includes(mode) ? mode : "normal";
 }
 
 export function createReferenceState(input = {}) {
@@ -202,43 +206,6 @@ export function buildReferenceAnnotationMeta(ref, elementRect, scroll = { x: 0, 
   };
 }
 
-export function serializeReferenceForTransport(meta) {
-  if (!meta || typeof meta !== "object") return null;
-  const out = {
-    name: String(meta.name || "reference-mockup.png").slice(0, 120),
-    naturalWidth: Math.max(1, Math.round(Number(meta.naturalWidth) || 1)),
-    naturalHeight: Math.max(1, Math.round(Number(meta.naturalHeight) || 1)),
-    displayWidth: Math.max(1, Math.round(Number(meta.displayWidth) || 1)),
-    displayHeight: Math.max(1, Math.round(Number(meta.displayHeight) || 1)),
-    x: Math.round(Number(meta.x) || 0),
-    y: Math.round(Number(meta.y) || 0),
-    scale: clampRefScale(meta.scale),
-    opacity: clampRefOpacity(meta.opacity),
-    blendMode: normalizeBlendMode(meta.blendMode),
-    scrollAnchored: meta.scrollAnchored !== false,
-  };
-  if (meta.delta && typeof meta.delta === "object") {
-    out.delta = {
-      dx: Math.round(Number(meta.delta.dx) || 0),
-      dy: Math.round(Number(meta.delta.dy) || 0),
-      dw: Math.round(Number(meta.delta.dw) || 0),
-      dh: Math.round(Number(meta.delta.dh) || 0),
-    };
-  }
-  return out;
-}
-
-export function formatReferenceDeltaSummary(meta) {
-  if (!meta) return "";
-  const pct = Math.round(clampRefScale(meta.scale) * 100);
-  const op = Math.round(clampRefOpacity(meta.opacity) * 100);
-  const parts = [`${meta.name} (${meta.displayWidth}×${meta.displayHeight} @ ${pct}%, ${op}% ${meta.blendMode})`];
-  if (meta.delta) {
-    const fmt = (n) => (n > 0 ? `+${n}` : `${n}`);
-    parts.push(`Δpos ${fmt(meta.delta.dx)}px, ${fmt(meta.delta.dy)}px · Δsize ${fmt(meta.delta.dw)}px, ${fmt(meta.delta.dh)}px`);
-  }
-  return parts.join(" · ");
-}
 
 export function decodeReferenceImageBlob(fileOrBlob, fallbackName = "pasted-mockup.png") {
   return new Promise((resolve) => {
