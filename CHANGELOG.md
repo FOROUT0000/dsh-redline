@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-16
+
+### Added
+
+- **Captures are now encoded as WebP.** Screenshots, crops and repro keyframes are written as WebP at the quality level already configured in the Redline settings, which produces smaller files than the JPEG it replaces, and the plugin falls back to JPEG on browsers that cannot encode WebP. Attached images now reach the agent with a `.webp` extension. ([`12a2b1c`](https://github.com/klaus-2/dsh-redline/commit/12a2b1c))
+
+### Changed
+
+- **The overlay downloads and parses noticeably less.** The overlay is minified at build time and served pre-compressed with Brotli or Gzip, negotiated automatically by the browser, so the core script dropped from about 666 KB to 463 KB raw and travels as roughly 112 KB when Brotli is used. ([`41e01ef`](https://github.com/klaus-2/dsh-redline/commit/41e01ef))
+
+- **The pin ledger opens without waiting for the rest of the tools.** The pin ledger and the pin inspector moved out of the core bundle into a chunk that is warmed in the background as soon as the overlay boots, so opening the list of pins no longer competes with the heavier audit, draw and style tools for the same connection. ([`41e01ef`](https://github.com/klaus-2/dsh-redline/commit/41e01ef))
+
+- **The same screenshot is no longer uploaded twice.** When one image is attached to several pins, or a pin is submitted again, the plugin sends the image once and the host reuses the copy it already stored, so the later submission no longer carries the full image payload. ([`d673bbe`](https://github.com/klaus-2/dsh-redline/commit/d673bbe))
+
+- **Taking several screenshots in a row no longer reconnects to the browser.** Chrome DevTools sessions are pooled for 20 seconds and the target list is cached, so a burst of captures skips the repeated target queries and WebSocket handshakes and returns sooner. ([`c02a889`](https://github.com/klaus-2/dsh-redline/commit/c02a889))
+
+- **The micro-repro recorder no longer stalls the page while recording.** Keyframes are grabbed straight from the tab's video track, downscaled to 360 px on the longest edge and encoded at a lower quality, and each capture waits for an idle moment instead of blocking the page, so the interaction being recorded stays responsive. ([`cba1700`](https://github.com/klaus-2/dsh-redline/commit/cba1700))
+
+- **The style inspector and the design tokens it lists open faster.** The page's stylesheets are indexed once per document instead of being walked again on every interaction, which makes the token list, the hover, focus and active rules and the variables delivered to the agent available sooner without changing the values they report. ([`7191021`](https://github.com/klaus-2/dsh-redline/commit/7191021))
+
+- **Baseline diffs keep their captures and open faster.** Baselines are stored as binary blobs with cached object URLs instead of long data URLs, and the storage upgrade adds the new indexes while leaving previously captured baselines in place. ([`d87c302`](https://github.com/klaus-2/dsh-redline/commit/d87c302))
+
+- **Console errors and network failures are collected once in the repro trace.** The passive error monitor and the micro-repro recorder now share a single telemetry pass over the console and the network instead of each attaching its own listeners, so the same error is no longer reported twice in a recording. ([`f276dfa`](https://github.com/klaus-2/dsh-redline/commit/f276dfa))
+
 ## [1.15.1] - 2026-12-15
 
 ### Fixed
