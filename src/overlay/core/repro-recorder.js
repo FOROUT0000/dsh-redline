@@ -1,6 +1,6 @@
 import { isOverlayNode, cssPath, quickLabel, captureViewport } from "./dom.js";
 import { inspectElementSource } from "./component-source.js";
-import { loadHtml2Canvas, raceWithTimeout, shrinkShot } from "./capture.js";
+import { loadHtml2Canvas, raceWithTimeout, encodeCanvasSingle } from "./capture.js";
 
 export const MIN_REPRO_MS = 3000;
 export const MAX_REPRO_MS = 8000;
@@ -619,8 +619,7 @@ async function captureKeyframeThumb(apiBase) {
     });
     const out = await raceWithTimeout(task, 550);
     if (out.status !== "ok" || !out.value) return "";
-    const raw = out.value.toDataURL("image/jpeg", 0.58);
-    return await shrinkShot(raw, 360, 0.58);
+    return encodeCanvasSingle(out.value, { maxEdge: 360, quality: 0.58 }).dataUrl;
   } catch {
     return "";
   }

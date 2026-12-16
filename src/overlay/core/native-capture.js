@@ -290,7 +290,10 @@ async function grabFromScreenCapture({ rect = null, viewport = {}, quality = 0.8
       const ctx = canvas.getContext("2d");
       if (!ctx) return null;
       ctx.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
-      const dataUrl = canvas.toDataURL("image/jpeg", quality);
+      let dataUrl = canvas.toDataURL("image/webp", quality);
+      if (typeof dataUrl !== "string" || (!dataUrl.startsWith("data:image/webp;") && !dataUrl.startsWith("data:image/jpeg;"))) {
+        dataUrl = canvas.toDataURL("image/jpeg", quality);
+      }
       lastNativeEngine = "screen-capture";
       return {
         dataUrl,
