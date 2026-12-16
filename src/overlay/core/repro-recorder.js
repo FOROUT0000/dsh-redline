@@ -2,6 +2,14 @@ import { isOverlayNode, cssPath, quickLabel, captureViewport } from "./dom.js";
 import { inspectElementSource } from "./component-source.js";
 import { captureNativeFrame } from "./native-capture.js";
 import { loadHtml2Canvas, raceWithTimeout, encodeCanvasSingle, downscaleDataUrlToThumb } from "./capture.js";
+import {
+  isInternalRedlineRequest,
+  scrubTelemetryUrl,
+  formatConsoleArgs,
+  getTelemetryBus,
+} from "./telemetry-bus.js";
+
+export { isInternalRedlineRequest as isInternalRedlineUrl, formatConsoleArgs };
 
 export const MIN_REPRO_MS = 3000;
 export const MAX_REPRO_MS = 8000;
@@ -10,27 +18,6 @@ export const REPRO_DURATION_PRESETS = Object.freeze([3000, 5000, 8000]);
 export const MAX_REPRO_EVENTS = 120;
 export const MAX_REPRO_KEYFRAMES = 6;
 export const MAX_CLIP_BYTES = 1_200_000;
-
-const SENSITIVE_QUERY_KEYS = new Set([
-  "token",
-  "access_token",
-  "refresh_token",
-  "id_token",
-  "key",
-  "apikey",
-  "api_key",
-  "secret",
-  "auth",
-  "authorization",
-  "password",
-  "passwd",
-  "pwd",
-  "session",
-  "sessionid",
-  "sig",
-  "signature",
-  "code",
-]);
 
 const INTERACTIVE_HOVER_TAGS = new Set([
   "A",
@@ -67,59 +54,8 @@ export function formatReproOffset(tMs) {
   return `+${(safe / 1000).toFixed(2)}s`;
 }
 
-export function isInternalRedlineUrl(rawUrl) {
-  if (typeof rawUrl !== "string" || !rawUrl) return false;
-  return /(?:^|\/)\.lr(?:\/|$|\?)/.test(rawUrl);
-}
-
 export function scrubUrl(rawUrl, baseOrigin = "") {
-  if (typeof rawUrl !== "string" || !rawUrl.trim()) return "";
-  try {
-    const base = baseOrigin || (typeof window !== "undefined" && window.location ? window.location.origin : "http://localhost");
-    const parsed = new URL(rawUrl, base);
-    const params = new URLSearchParams(parsed.search);
-    let mutated = false;
-    for (const key of Array.from(params.keys())) {
-      const lower = key.toLowerCase();
-      if (SENSITIVE_QUERY_KEYS.has(lower) || lower.includes("token") || lower.includes("secret") || lower.includes("password")) {
-        params.set(key, "[redacted]");
-        mutated = true;
-      }
-    }
-    const qs = mutated ? (params.toString() ? `?${params.toString()}` : "") : parsed.search;
-    if (baseOrigin && parsed.origin === baseOrigin) {
-      return `${parsed.pathname}${qs}`.slice(0, 260);
-    }
-    return `${parsed.origin}${parsed.pathname}${qs}`.slice(0, 260);
-  } catch {
-    return String(rawUrl).replace(/([?&](?:token|key|apikey|api_key|secret|auth|password|sig)=)[^&#]+/gi, "$1[redacted]").slice(0, 260);
-  }
-}
-
-export function formatConsoleArgs(args) {
-  const parts = [];
-  for (const item of Array.isArray(args) ? args : [args]) {
-    if (item === null) {
-      parts.push("null");
-    } else if (item === undefined) {
-      parts.push("undefined");
-    } else if (item instanceof Error) {
-      parts.push(`${item.name || "Error"}: ${item.message || ""}`.trim());
-    } else if (typeof item === "string") {
-      parts.push(item);
-    } else if (typeof item === "number" || typeof item === "boolean") {
-      parts.push(String(item));
-    } else if (typeof item === "object") {
-      try {
-        parts.push(JSON.stringify(item));
-      } catch {
-        parts.push(Object.prototype.toString.call(item));
-      }
-    } else {
-      parts.push(String(item));
-    }
-  }
-  return parts.join(" ").replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 280);
+  return scrubTelemetryUrl(rawUrl, baseOrigin, 260);
 }
 
 function eventPriority(ev) {
@@ -797,7 +733,7 @@ export async function captureKeyframeThumb(apiBase, options = {}) {
   }
 }
 
-export function createReproRecorder() {
+export function createReproRecorder(recorderOptions = {}) {
   let active = false;
   let startedAtPerf = 0;
   let startedAtIso = "";
@@ -824,11 +760,7 @@ export function createReproRecorder() {
   let firstClickedElement = null;
 
   // Cleanup handles
-  let restoreConsoleError = null;
-  let restoreConsoleWarn = null;
-  let restoreFetch = null;
-  let restoreXhrOpen = null;
-  let restoreXhrSend = null;
+  let unsubscribeTelemetry = null;
   let mutationObserver = null;
   let mediaStream = null;
   let mediaRecorder = null;
@@ -837,7 +769,9 @@ export function createReproRecorder() {
   let videoClipReady = false;
   let listenersAttached = false;
 
-  const nowOffset = () => Math.max(0, Math.round(performance.now() - startedAtPerf));
+  const perfNow = () =>
+    typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+  const nowOffset = () => Math.max(0, Math.round(perfNow() - startedAtPerf));
 
   function liveCounts() {
     let interactions = 0;
@@ -1033,240 +967,121 @@ export function createReproRecorder() {
     });
   }
 
-  function onWindowError(ev) {
-    if (!active) return;
-    const msg = ev?.error ? formatConsoleArgs([ev.error]) : String(ev?.message || "Uncaught error").slice(0, 260);
-    pushEvent(
-      {
-        kind: "error",
-        level: "error",
-        detail: msg,
-      },
-      { requestFrame: true, frameReason: "error", frameLabel: msg.slice(0, 48) }
-    );
-  }
+  function onTelemetryEvent(ev) {
+    if (!active || !ev) return;
+    if (ev.channel === "runtime") {
+      if (ev.subtype === "unhandledrejection") {
+        const msg = ev.reasonText || "Unhandled promise rejection";
+        pushEvent(
+          {
+            kind: "error",
+            level: "error",
+            detail: `UnhandledRejection: ${msg}`.slice(0, 280),
+          },
+          { requestFrame: true, frameReason: "error", frameLabel: "UnhandledRejection" }
+        );
+      } else {
+        const msg = String(ev.errorMessage || ev.message || "Uncaught error").slice(0, 260);
+        pushEvent(
+          {
+            kind: "error",
+            level: "error",
+            detail: msg,
+          },
+          { requestFrame: true, frameReason: "error", frameLabel: msg.slice(0, 48) }
+        );
+      }
+      return;
+    }
 
-  function onUnhandledRejection(ev) {
-    if (!active) return;
-    const msg = formatConsoleArgs([ev?.reason || "Unhandled promise rejection"]);
-    pushEvent(
-      {
-        kind: "error",
-        level: "error",
-        detail: `UnhandledRejection: ${msg}`.slice(0, 280),
-      },
-      { requestFrame: true, frameReason: "error", frameLabel: "UnhandledRejection" }
-    );
+    if (ev.channel === "console") {
+      if (ev.isInternal || !ev.message) return;
+      if (ev.level === "error") {
+        pushEvent(
+          { kind: "console", level: "error", detail: ev.message },
+          { requestFrame: true, frameReason: "error", frameLabel: ev.message.slice(0, 48) }
+        );
+      } else if (ev.level === "warn") {
+        pushEvent({ kind: "console", level: "warn", detail: ev.message });
+      }
+      return;
+    }
+
+    if (ev.channel === "network") {
+      if (ev.transport === "xhr" && ev.aborted) return;
+      const startMs = Number.isFinite(ev.startPerf) ? Math.max(0, Math.round(ev.startPerf - startedAtPerf)) : nowOffset();
+      const endMs = Number.isFinite(ev.endPerf) ? Math.max(startMs, Math.round(ev.endPerf - startedAtPerf)) : nowOffset();
+      const durationMs = Number.isFinite(ev.durationMs) ? ev.durationMs : Math.max(0, endMs - startMs);
+      if (ev.failed) {
+        const status = Number.isFinite(ev.status) ? ev.status : 0;
+        pushEvent(
+          {
+            tMs: endMs,
+            startMs,
+            endMs,
+            kind: "network",
+            level: status >= 500 || status === 0 ? "error" : "warn",
+            method: ev.method || "GET",
+            url: ev.url || "",
+            status,
+            durationMs,
+            failed: true,
+            detail: ev.detail || ev.message || "",
+          },
+          { requestFrame: true, frameReason: "network", frameLabel: `${status || "ERR"} ${ev.url || ""}` }
+        );
+      } else if (ev.transport === "fetch") {
+        pushEvent({
+          tMs: endMs,
+          startMs,
+          endMs,
+          kind: "network",
+          level: "info",
+          method: ev.method || "GET",
+          url: ev.url || "",
+          status: ev.status,
+          durationMs,
+          failed: false,
+        });
+      }
+    }
   }
 
   function installInterceptors() {
     if (listenersAttached) return;
     listenersAttached = true;
 
-    document.addEventListener("click", onClick, true);
-    document.addEventListener("dblclick", onClick, true);
-    document.addEventListener("pointerover", onPointerOver, true);
-    document.addEventListener("pointerout", onPointerOut, true);
-    document.addEventListener("keydown", onKeyDown, true);
-    document.addEventListener("input", onInput, true);
-    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
-    window.addEventListener("error", onWindowError, true);
-    window.addEventListener("unhandledrejection", onUnhandledRejection, true);
-
-    // Console error / warn interception
-    const origError = console.error;
-    const origWarn = console.warn;
-    restoreConsoleError = () => {
-      if (console.error === wrappedError) console.error = origError;
-    };
-    restoreConsoleWarn = () => {
-      if (console.warn === wrappedWarn) console.warn = origWarn;
-    };
-    function wrappedError(...args) {
-      try {
-        if (active) {
-          const msg = formatConsoleArgs(args);
-          if (msg) {
-            pushEvent(
-              { kind: "console", level: "error", detail: msg },
-              { requestFrame: true, frameReason: "error", frameLabel: msg.slice(0, 48) }
-            );
-          }
-        }
-      } catch {
-      }
-      return origError.apply(console, args);
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("click", onClick, true);
+      document.addEventListener("dblclick", onClick, true);
+      document.addEventListener("pointerover", onPointerOver, true);
+      document.addEventListener("pointerout", onPointerOut, true);
+      document.addEventListener("keydown", onKeyDown, true);
+      document.addEventListener("input", onInput, true);
     }
-    function wrappedWarn(...args) {
-      try {
-        if (active) {
-          const msg = formatConsoleArgs(args);
-          if (msg) {
-            pushEvent({ kind: "console", level: "warn", detail: msg });
-          }
-        }
-      } catch {
-      }
-      return origWarn.apply(console, args);
-    }
-    console.error = wrappedError;
-    console.warn = wrappedWarn;
-
-    // Fetch interception (non-invasive, clones body only on 4xx/5xx)
-    if (typeof window.fetch === "function") {
-      const origFetch = window.fetch;
-      const baseOrigin = window.location?.origin || "";
-      const wrappedFetch = async function patchedFetch(input, init) {
-        const rawUrl = typeof input === "string" ? input : input?.url || "";
-        const method = String(init?.method || (typeof input === "object" && input?.method) || "GET").toUpperCase();
-        if (!active || isInternalRedlineUrl(rawUrl)) {
-          return origFetch.apply(this, arguments);
-        }
-        const startMs = nowOffset();
-        const cleanUrl = scrubUrl(rawUrl, baseOrigin);
-        try {
-          const res = await origFetch.apply(this, arguments);
-          const endMs = nowOffset();
-          if (active && res && res.status >= 400) {
-            let detail = res.statusText || "";
-            try {
-              const cloned = res.clone();
-              const text = await cloned.text();
-              if (text) detail = text.replace(/\s+/g, " ").trim().slice(0, 140);
-            } catch {
-            }
-            pushEvent(
-              {
-                tMs: endMs,
-                startMs,
-                endMs,
-                kind: "network",
-                level: res.status >= 500 ? "error" : "warn",
-                method,
-                url: cleanUrl,
-                status: res.status,
-                durationMs: Math.max(0, endMs - startMs),
-                failed: true,
-                detail,
-              },
-              { requestFrame: true, frameReason: "network", frameLabel: `${res.status} ${cleanUrl}` }
-            );
-          } else if (active && res) {
-            // Track successful slow/overlapping API requests subtly only if we want race detection on non-asset fetches
-            const isApi = /\/api\/|\.json(\?|$)/i.test(cleanUrl) || method !== "GET";
-            if (isApi) {
-              pushEvent({
-                tMs: endMs,
-                startMs,
-                endMs,
-                kind: "network",
-                level: "info",
-                method,
-                url: cleanUrl,
-                status: res.status,
-                durationMs: Math.max(0, endMs - startMs),
-                failed: false,
-              });
-            }
-          }
-          return res;
-        } catch (err) {
-          const endMs = nowOffset();
-          if (active) {
-            pushEvent(
-              {
-                tMs: endMs,
-                startMs,
-                endMs,
-                kind: "network",
-                level: "error",
-                method,
-                url: cleanUrl,
-                status: 0,
-                durationMs: Math.max(0, endMs - startMs),
-                failed: true,
-                detail: String(err?.message || err || "Network error").slice(0, 140),
-              },
-              { requestFrame: true, frameReason: "network", frameLabel: `ERR ${cleanUrl}` }
-            );
-          }
-          throw err;
-        }
-      };
-      restoreFetch = () => {
-        if (window.fetch === wrappedFetch) window.fetch = origFetch;
-      };
-      window.fetch = wrappedFetch;
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("scroll", onScroll, { passive: true, capture: true });
     }
 
-    // XHR interception
-    if (typeof window.XMLHttpRequest === "function") {
-      const proto = window.XMLHttpRequest.prototype;
-      const origOpen = proto.open;
-      const origSend = proto.send;
-      const baseOrigin = window.location?.origin || "";
-      const wrappedOpen = function patchedOpen(method, url) {
-        this.__rlReproMeta = { method: String(method || "GET").toUpperCase(), url: String(url || "") };
-        return origOpen.apply(this, arguments);
-      };
-      const wrappedSend = function patchedSend() {
-        const meta = this.__rlReproMeta;
-        if (active && meta && !isInternalRedlineUrl(meta.url)) {
-          const startMs = nowOffset();
-          const cleanUrl = scrubUrl(meta.url, baseOrigin);
-          const onDone = () => {
-            if (!active) return;
-            const endMs = nowOffset();
-            const status = Number(this.status) || 0;
-            if (status >= 400 || status === 0) {
-              let detail = this.statusText || "";
-              try {
-                if (typeof this.responseText === "string" && this.responseText) {
-                  detail = this.responseText.replace(/\s+/g, " ").trim().slice(0, 140);
-                }
-              } catch {
-              }
-              pushEvent(
-                {
-                  tMs: endMs,
-                  startMs,
-                  endMs,
-                  kind: "network",
-                  level: status >= 500 || status === 0 ? "error" : "warn",
-                  method: meta.method,
-                  url: cleanUrl,
-                  status,
-                  durationMs: Math.max(0, endMs - startMs),
-                  failed: true,
-                  detail,
-                },
-                { requestFrame: true, frameReason: "network", frameLabel: `${status || "ERR"} ${cleanUrl}` }
-              );
-            }
-          };
-          this.addEventListener("load", onDone, { once: true });
-          this.addEventListener("error", onDone, { once: true });
-          this.addEventListener("timeout", onDone, { once: true });
-        }
-        return origSend.apply(this, arguments);
-      };
-      restoreXhrOpen = () => {
-        if (proto.open === wrappedOpen) proto.open = origOpen;
-      };
-      restoreXhrSend = () => {
-        if (proto.send === wrappedSend) proto.send = origSend;
-      };
-      proto.open = wrappedOpen;
-      proto.send = wrappedSend;
-    }
+    // Subscribe to unified telemetry bus (single wrap across passive error monitor + Micro-Repro)
+    const bus = getTelemetryBus(recorderOptions);
+    unsubscribeTelemetry = bus.subscribe({
+      windowError: true,
+      consoleError: true,
+      consoleWarn: true,
+      network: true,
+      networkDetail: true,
+      networkSuccessApi: true,
+      onEvent: onTelemetryEvent,
+    });
 
     // Targeted MutationObserver for modal/animation/state changes
-    if (typeof MutationObserver === "function" && document.body) {
+    if (typeof MutationObserver === "function" && typeof document !== "undefined" && document.body) {
       let mutBurst = 0;
-      let mutWindowStart = performance.now();
+      let mutWindowStart = perfNow();
       mutationObserver = new MutationObserver((records) => {
         if (!active) return;
-        const now = performance.now();
+        const now = perfNow();
         if (now - mutWindowStart > 400) {
           mutWindowStart = now;
           mutBurst = 0;
@@ -1319,35 +1134,21 @@ export function createReproRecorder() {
     }
     if (listenersAttached) {
       listenersAttached = false;
-      document.removeEventListener("click", onClick, true);
-      document.removeEventListener("dblclick", onClick, true);
-      document.removeEventListener("pointerover", onPointerOver, true);
-      document.removeEventListener("pointerout", onPointerOut, true);
-      document.removeEventListener("keydown", onKeyDown, true);
-      document.removeEventListener("input", onInput, true);
-      window.removeEventListener("scroll", onScroll, { capture: true });
-      window.removeEventListener("error", onWindowError, true);
-      window.removeEventListener("unhandledrejection", onUnhandledRejection, true);
+      if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("click", onClick, true);
+        document.removeEventListener("dblclick", onClick, true);
+        document.removeEventListener("pointerover", onPointerOver, true);
+        document.removeEventListener("pointerout", onPointerOut, true);
+        document.removeEventListener("keydown", onKeyDown, true);
+        document.removeEventListener("input", onInput, true);
+      }
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("scroll", onScroll, { capture: true });
+      }
     }
-    if (restoreConsoleError) {
-      restoreConsoleError();
-      restoreConsoleError = null;
-    }
-    if (restoreConsoleWarn) {
-      restoreConsoleWarn();
-      restoreConsoleWarn = null;
-    }
-    if (restoreFetch) {
-      restoreFetch();
-      restoreFetch = null;
-    }
-    if (restoreXhrOpen) {
-      restoreXhrOpen();
-      restoreXhrOpen = null;
-    }
-    if (restoreXhrSend) {
-      restoreXhrSend();
-      restoreXhrSend = null;
+    if (unsubscribeTelemetry) {
+      unsubscribeTelemetry();
+      unsubscribeTelemetry = null;
     }
     if (mutationObserver) {
       try {

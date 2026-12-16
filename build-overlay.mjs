@@ -17,6 +17,7 @@ const CORE_MODULES = [
   "core/component-source.js",
   "core/dom.js",
   "core/cssom-index.js",
+  "core/telemetry-bus.js",
   "core/handoff-context.js",
   "core/geometry.js",
   "core/color-a11y.js",

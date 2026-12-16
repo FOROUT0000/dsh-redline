@@ -1,32 +1,17 @@
 import { isOverlayNode } from "./dom.js";
 import { getCssomIndex, queryMatchingVarTokens } from "./cssom-index.js";
+import {
+  isInternalRedlineRequest,
+  redactSensitiveText,
+  scrubTelemetryUrl,
+  getTelemetryBus,
+} from "./telemetry-bus.js";
+
+export { isInternalRedlineRequest, redactSensitiveText };
 
 export const DEFAULT_ERROR_WINDOW_MS = 10_000;
 export const MAX_RECENT_ERRORS = 8;
 export const MAX_BUFFER_ERRORS = 32;
-
-const SENSITIVE_QUERY_KEYS = new Set([
-  "token",
-  "access_token",
-  "refresh_token",
-  "id_token",
-  "key",
-  "apikey",
-  "api_key",
-  "secret",
-  "client_secret",
-  "auth",
-  "authorization",
-  "password",
-  "passwd",
-  "pwd",
-  "session",
-  "sessionid",
-  "sig",
-  "signature",
-  "jwt",
-  "code",
-]);
 
 const SKIP_HTML_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "IFRAME"]);
 
@@ -87,58 +72,8 @@ const TOKEN_MATCH_PROPS = [
   "border-top-left-radius",
 ];
 
-export function isInternalRedlineRequest(rawUrl) {
-  if (typeof rawUrl !== "string" || !rawUrl) return false;
-  return /(?:^|\/)\.lr(?:\/|$|\?)/.test(rawUrl);
-}
-
-export function redactSensitiveText(input, maxLen = 320) {
-  if (typeof input !== "string" || input.length === 0) return "";
-  let out = input
-    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*/gi, "$1 [redacted]")
-    .replace(/\b(sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{12,}|pk_(?:live|test)_[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z\-_]{20,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|dsh_(?:live|sec)_[A-Za-z0-9_-]{10,})\b/g, "[redacted-key]")
-    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}\b/g, "[redacted-jwt]")
-    .replace(/([?&](?:token|access_token|refresh_token|id_token|key|apikey|api_key|secret|client_secret|auth|authorization|password|passwd|pwd|session|sessionid|sig|signature|jwt)=)[^&#\s]+/gi, "$1[redacted]")
-    .replace(/(\b(?:authorization|api[-_]?key|secret|password|passwd|access[-_]?token|refresh[-_]?token)\b\s*[:=]\s*["']?)([^\s"',;}{]+)/gi, "$1[redacted]");
-  out = out.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
-  if (out.length > maxLen) {
-    return `${out.slice(0, Math.max(0, maxLen - 1))}…`;
-  }
-  return out;
-}
-
 export function scrubHandoffUrl(rawUrl, baseOrigin = "") {
-  if (typeof rawUrl !== "string" || !rawUrl.trim()) return "";
-  try {
-    const fallbackBase =
-      baseOrigin ||
-      (typeof window !== "undefined" && window.location && window.location.origin
-        ? window.location.origin
-        : "http://localhost");
-    const parsed = new URL(rawUrl, fallbackBase);
-    const params = new URLSearchParams(parsed.search);
-    let mutated = false;
-    for (const key of Array.from(params.keys())) {
-      const lower = key.toLowerCase();
-      if (
-        SENSITIVE_QUERY_KEYS.has(lower) ||
-        lower.includes("token") ||
-        lower.includes("secret") ||
-        lower.includes("password") ||
-        lower.includes("apikey")
-      ) {
-        params.set(key, "[redacted]");
-        mutated = true;
-      }
-    }
-    const qs = mutated ? (params.toString() ? `?${params.toString()}` : "") : parsed.search;
-    if (baseOrigin && parsed.origin === baseOrigin) {
-      return `${parsed.pathname}${qs}`.slice(0, 240);
-    }
-    return `${parsed.origin}${parsed.pathname}${qs}`.slice(0, 240);
-  } catch {
-    return redactSensitiveText(rawUrl, 240);
-  }
+  return scrubTelemetryUrl(rawUrl, baseOrigin, 240);
 }
 
 function cleanClassList(el, maxCount = 12) {
@@ -479,27 +414,6 @@ export function extractSmartDomContext(el, options = {}) {
   return result;
 }
 
-function formatConsoleArgList(args) {
-  const parts = [];
-  for (const item of Array.isArray(args) ? args : [args]) {
-    if (item === null) parts.push("null");
-    else if (item === undefined) parts.push("undefined");
-    else if (item instanceof Error) parts.push(`${item.name || "Error"}: ${item.message || ""}`.trim());
-    else if (typeof item === "string") parts.push(item);
-    else if (typeof item === "number" || typeof item === "boolean") parts.push(String(item));
-    else if (typeof item === "object") {
-      try {
-        parts.push(JSON.stringify(item));
-      } catch {
-        parts.push(Object.prototype.toString.call(item));
-      }
-    } else {
-      parts.push(String(item));
-    }
-  }
-  return parts.join(" ");
-}
-
 function errorDedupeKey(entry) {
   return [
     entry.kind || "",
@@ -536,10 +450,6 @@ export function createPassiveErrorMonitor(options = {}) {
   const bufferLimit = Number.isFinite(Number(options.bufferLimit)) ? Math.max(maxEntries, Number(options.bufferLimit)) : MAX_BUFFER_ERRORS;
   const nowFn = typeof options.now === "function" ? options.now : () => Date.now();
   const win = options.targetWindow !== undefined ? options.targetWindow : (typeof window !== "undefined" ? window : null);
-  const cons = options.targetConsole !== undefined ? options.targetConsole : (typeof console !== "undefined" ? console : null);
-  const xhrProto = options.targetXhrProto !== undefined
-    ? options.targetXhrProto
-    : (typeof XMLHttpRequest !== "undefined" ? XMLHttpRequest.prototype : null);
   const baseOrigin =
     typeof options.baseOrigin === "string"
       ? options.baseOrigin
@@ -548,11 +458,19 @@ export function createPassiveErrorMonitor(options = {}) {
   const entries = [];
   let active = true;
 
+  function appendSanitizedItem(item) {
+    if (!active || !item || !item.message) return;
+    if (item.message.includes("[dsh-redline]")) return;
+    entries.push(item);
+    if (entries.length > bufferLimit) {
+      entries.splice(0, entries.length - bufferLimit);
+    }
+  }
+
   function pushEntry(entry) {
     if (!active || !entry) return;
     const cleanMsg = redactSensitiveText(String(entry.message || ""), 280);
     if (!cleanMsg) return;
-    if (cleanMsg.includes("[dsh-redline]")) return;
     const item = {
       kind: entry.kind || "runtime",
       at: Number.isFinite(Number(entry.at)) ? Number(entry.at) : nowFn(),
@@ -562,168 +480,46 @@ export function createPassiveErrorMonitor(options = {}) {
     if (entry.url) item.url = scrubHandoffUrl(String(entry.url), baseOrigin);
     if (Number.isFinite(Number(entry.status))) item.status = Number(entry.status);
     if (entry.source) item.source = redactSensitiveText(String(entry.source), 140);
-    entries.push(item);
-    if (entries.length > bufferLimit) {
-      entries.splice(0, entries.length - bufferLimit);
-    }
+    appendSanitizedItem(item);
   }
 
-  const onWindowError = (ev) => {
-    if (!active || !ev) return;
-    const msg = ev.message || (ev.error && ev.error.message) || "Uncaught runtime error";
-    const loc = ev.filename ? `${scrubHandoffUrl(ev.filename, baseOrigin)}${ev.lineno ? `:${ev.lineno}` : ""}` : "";
-    pushEntry({ kind: "runtime", message: msg, source: loc || "window.error" });
-  };
-
-  const onUnhandledRejection = (ev) => {
-    if (!active || !ev) return;
-    const reason = ev.reason;
-    const msg =
-      reason instanceof Error
-        ? `${reason.name || "Error"}: ${reason.message || ""}`.trim()
-        : typeof reason === "string"
-          ? reason
-          : formatConsoleArgList([reason]);
-    pushEntry({ kind: "runtime", message: `Unhandled rejection: ${msg || "Promise rejected"}`, source: "unhandledrejection" });
-  };
-
-  if (win && typeof win.addEventListener === "function") {
-    win.addEventListener("error", onWindowError, true);
-    win.addEventListener("unhandledrejection", onUnhandledRejection);
-  }
-
-  let origConsoleError = null;
-  let wrappedConsoleError = null;
-  if (cons && typeof cons.error === "function") {
-    origConsoleError = cons.error;
-    wrappedConsoleError = function patchedRedlineConsoleError(...args) {
-      if (active) {
-        try {
-          pushEntry({
-            kind: "console",
-            message: formatConsoleArgList(args),
-            source: "console.error",
-          });
-        } catch {
-        }
-      }
-      return origConsoleError.apply(this, args);
-    };
-    try {
-      cons.error = wrappedConsoleError;
-    } catch {
-      origConsoleError = null;
-      wrappedConsoleError = null;
-    }
-  }
-
-  let origFetch = null;
-  let wrappedFetch = null;
-  if (win && typeof win.fetch === "function") {
-    origFetch = win.fetch;
-    wrappedFetch = function patchedRedlineFetch(input, init) {
-      const rawUrl = typeof input === "string" ? input : (input && typeof input.url === "string" ? input.url : "");
-      const method = (init && init.method) || (input && input.method) || "GET";
-      if (!active || isInternalRedlineRequest(rawUrl)) {
-        return origFetch.apply(this, arguments);
-      }
-      let promise;
-      try {
-        promise = origFetch.apply(this, arguments);
-      } catch (err) {
-        pushEntry({
-          kind: "network",
-          method,
-          url: rawUrl,
-          status: 0,
-          message: err && err.message ? err.message : "Network request failed",
+  const bus = getTelemetryBus(options);
+  const unsubscribe = bus.subscribe({
+    windowError: true,
+    consoleError: true,
+    network: true,
+    onEvent(ev) {
+      if (!active || !ev) return;
+      if (ev.channel === "console") {
+        if (ev.isInternal || !ev.message) return;
+        appendSanitizedItem({
+          kind: "console",
+          at: nowFn(),
+          message: ev.message,
+          source: ev.source || "console.error",
         });
-        throw err;
-      }
-      if (promise && typeof promise.then === "function") {
-        promise.then(
-          (res) => {
-            if (!active || !res) return;
-            const status = Number(res.status);
-            if (Number.isFinite(status) && status >= 400) {
-              pushEntry({
-                kind: "network",
-                method,
-                url: res.url || rawUrl,
-                status,
-                message: `HTTP ${status}${res.statusText ? ` ${res.statusText}` : ""}`,
-              });
-            }
-          },
-          (err) => {
-            if (!active) return;
-            pushEntry({
-              kind: "network",
-              method,
-              url: rawUrl,
-              status: 0,
-              message: err && err.message ? err.message : "Network request failed",
-            });
-          }
-        );
-      }
-      return promise;
-    };
-    try {
-      win.fetch = wrappedFetch;
-    } catch {
-      origFetch = null;
-      wrappedFetch = null;
-    }
-  }
-
-  let origXhrOpen = null;
-  let origXhrSend = null;
-  let wrappedXhrOpen = null;
-  let wrappedXhrSend = null;
-  const xhrMeta = new WeakMap();
-  if (xhrProto && typeof xhrProto.open === "function" && typeof xhrProto.send === "function") {
-    origXhrOpen = xhrProto.open;
-    origXhrSend = xhrProto.send;
-    wrappedXhrOpen = function patchedRedlineXhrOpen(method, url) {
-      if (active) {
-        xhrMeta.set(this, { method: String(method || "GET").toUpperCase(), url: String(url || "") });
-      }
-      return origXhrOpen.apply(this, arguments);
-    };
-    wrappedXhrSend = function patchedRedlineXhrSend() {
-      const meta = xhrMeta.get(this);
-      if (active && meta && !isInternalRedlineRequest(meta.url) && typeof this.addEventListener === "function") {
-        const onLoadEnd = () => {
-          this.removeEventListener("loadend", onLoadEnd);
-          if (!active) return;
-          const status = Number(this.status);
-          if (status === 0 || status >= 400) {
-            pushEntry({
-              kind: "network",
-              method: meta.method,
-              url: this.responseURL || meta.url,
-              status: Number.isFinite(status) ? status : 0,
-              message: status >= 400
-                ? `HTTP ${status}${this.statusText ? ` ${this.statusText}` : ""}`
-                : "XHR network failure",
-            });
-          }
+      } else if (ev.channel === "runtime") {
+        if (!ev.message) return;
+        appendSanitizedItem({
+          kind: "runtime",
+          at: nowFn(),
+          message: ev.message,
+          source: ev.source || (ev.subtype === "unhandledrejection" ? "unhandledrejection" : "window.error"),
+        });
+      } else if (ev.channel === "network" && ev.failed) {
+        if (!ev.message) return;
+        const item = {
+          kind: "network",
+          at: nowFn(),
+          message: ev.message,
         };
-        this.addEventListener("loadend", onLoadEnd);
+        if (ev.method) item.method = ev.method;
+        if (ev.url) item.url = ev.url;
+        if (Number.isFinite(Number(ev.status))) item.status = Number(ev.status);
+        appendSanitizedItem(item);
       }
-      return origXhrSend.apply(this, arguments);
-    };
-    try {
-      xhrProto.open = wrappedXhrOpen;
-      xhrProto.send = wrappedXhrSend;
-    } catch {
-      origXhrOpen = null;
-      origXhrSend = null;
-      wrappedXhrOpen = null;
-      wrappedXhrSend = null;
-    }
-  }
+    },
+  });
 
   function getRecentErrors(nowTs = nowFn(), customWindowMs = windowMs) {
     const cutoff = nowTs - Math.max(0, Number(customWindowMs) || windowMs);
@@ -763,22 +559,7 @@ export function createPassiveErrorMonitor(options = {}) {
   function destroy() {
     if (!active) return;
     active = false;
-    if (win && typeof win.removeEventListener === "function") {
-      win.removeEventListener("error", onWindowError, true);
-      win.removeEventListener("unhandledrejection", onUnhandledRejection);
-    }
-    if (cons && origConsoleError && cons.error === wrappedConsoleError) {
-      try { cons.error = origConsoleError; } catch {}
-    }
-    if (win && origFetch && win.fetch === wrappedFetch) {
-      try { win.fetch = origFetch; } catch {}
-    }
-    if (xhrProto && origXhrOpen && xhrProto.open === wrappedXhrOpen) {
-      try { xhrProto.open = origXhrOpen; } catch {}
-    }
-    if (xhrProto && origXhrSend && xhrProto.send === wrappedXhrSend) {
-      try { xhrProto.send = origXhrSend; } catch {}
-    }
+    unsubscribe();
   }
 
   return {

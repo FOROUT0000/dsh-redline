@@ -205,10 +205,10 @@ test("built overlay bundle separates heavy modules, lazy CSS, and non-English lo
   assert.equal(existsSync(corePath), true, "lib/overlay.js must exist");
   const coreSrc = readFileSync(corePath, "utf8");
 
-  // Core bundle must stay lean (< 460KB raw, down from 683KB pre-optimization)
+  // Core bundle must stay lean (< 475KB raw / ~112KB brotli, down from 683KB pre-optimization, incl. cssom-index & telemetry-bus)
   assert.ok(
-    coreSrc.length < 460 * 1024,
-    `Expected core lib/overlay.js < 460KB, got ${(coreSrc.length / 1024).toFixed(1)}KB`
+    coreSrc.length < 475 * 1024,
+    `Expected core lib/overlay.js < 475KB, got ${(coreSrc.length / 1024).toFixed(1)}KB`
   );
 
   // Heavy modules must NOT be statically embedded in core
