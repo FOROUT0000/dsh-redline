@@ -1,4 +1,5 @@
 import { isOverlayNode } from "./dom.js";
+import { getCssomIndex, queryMatchingVarTokens } from "./cssom-index.js";
 
 export const DEFAULT_ERROR_WINDOW_MS = 10_000;
 export const MAX_RECENT_ERRORS = 8;
@@ -85,9 +86,6 @@ const TOKEN_MATCH_PROPS = [
   "font-family",
   "border-top-left-radius",
 ];
-
-let cachedRootTokenMap = null;
-let cachedRootTokenAt = 0;
 
 export function isInternalRedlineRequest(rawUrl) {
   if (typeof rawUrl !== "string" || !rawUrl) return false;
@@ -352,49 +350,23 @@ export function findSemanticRegionSelector(el) {
 }
 
 function readRootDesignTokens(doc) {
-  const now = Date.now();
-  if (cachedRootTokenMap && now - cachedRootTokenAt < 3000) {
-    return cachedRootTokenMap;
-  }
   const valueToToken = new Map();
   if (!doc || !doc.documentElement || typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
     return valueToToken;
   }
+  const index = getCssomIndex(doc);
+  if (index.rootValueMap) return index.rootValueMap;
   try {
     const rootStyle = window.getComputedStyle(doc.documentElement);
-    const seenNames = new Set();
-    const sheets = doc.styleSheets ? Array.from(doc.styleSheets) : [];
-    for (const sheet of sheets) {
-      let rules;
-      try {
-        rules = sheet.cssRules;
-      } catch {
-        continue;
-      }
-      if (!rules) continue;
-      for (const rule of rules) {
-        if (!rule || !rule.style) continue;
-        const sel = String(rule.selectorText || "");
-        if (!sel.includes(":root") && !sel.includes("html")) continue;
-        for (let i = 0; i < rule.style.length; i += 1) {
-          const prop = rule.style[i];
-          if (typeof prop === "string" && prop.startsWith("--") && !prop.startsWith("--lr-")) {
-            seenNames.add(prop);
-          }
-        }
-      }
-    }
-    for (const name of seenNames) {
+    for (const name of index.rootPropNames) {
       const resolved = rootStyle.getPropertyValue(name).trim();
-      if (!resolved) continue;
-      if (!valueToToken.has(resolved)) {
+      if (resolved && !valueToToken.has(resolved)) {
         valueToToken.set(resolved, name);
       }
     }
   } catch {
   }
-  cachedRootTokenMap = valueToToken;
-  cachedRootTokenAt = now;
+  index.rootValueMap = valueToToken;
   return valueToToken;
 }
 
@@ -431,36 +403,10 @@ export function extractRelevantClassesAndTokens(el, options = {}) {
   }
 
   const doc = el.ownerDocument || (typeof document !== "undefined" ? document : null);
-  if (doc && doc.styleSheets && typeof el.matches === "function") {
+  if (doc && typeof el.matches === "function" && tokenMap.size < maxTokens) {
     try {
-      const sheets = Array.from(doc.styleSheets);
-      for (const sheet of sheets) {
-        let rules;
-        try {
-          rules = sheet.cssRules;
-        } catch {
-          continue;
-        }
-        if (!rules) continue;
-        for (const rule of rules) {
-          if (!rule || !rule.selectorText || !rule.style) continue;
-          let matched = false;
-          try {
-            matched = el.matches(rule.selectorText);
-          } catch {
-            continue;
-          }
-          if (!matched) continue;
-          const cssText = String(rule.style.cssText || "");
-          if (cssText.includes("var(--")) {
-            const varRe = /var\(\s*(--[A-Za-z0-9_-]+)/g;
-            let m;
-            while ((m = varRe.exec(cssText)) !== null) {
-              recordTokenName(m[1]);
-            }
-          }
-          if (tokenMap.size >= maxTokens) break;
-        }
+      for (const name of queryMatchingVarTokens(el, doc, maxTokens)) {
+        recordTokenName(name);
         if (tokenMap.size >= maxTokens) break;
       }
     } catch {

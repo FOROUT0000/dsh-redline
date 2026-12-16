@@ -1,5 +1,6 @@
 import { OVERLAY_HOST_ID, isOverlayNode, locate, cssPath, quickLabel, captureViewport } from "./core/dom.js";
 import { inspectElementSource } from "./core/component-source.js";
+import { disposeCssomIndex } from "./core/cssom-index.js";
 import {
   DEFAULT_ERROR_WINDOW_MS,
   extractSmartDomContext,
@@ -2622,6 +2623,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       releaseReproMedia(store.getState().pins);
       releaseReproMedia(store.getState().pendingRepro);
       baselineStore.dispose();
+      disposeCssomIndex(document);
       applyViewportWidth(null);
       dock.destroy();
       pinsLayer.destroy();

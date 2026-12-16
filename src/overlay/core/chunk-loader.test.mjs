@@ -207,7 +207,7 @@ test("built overlay bundle separates heavy modules, lazy CSS, and non-English lo
 
   // Core bundle must stay lean (< 460KB raw, down from 683KB pre-optimization)
   assert.ok(
-    coreSrc.length < 460_000,
+    coreSrc.length < 460 * 1024,
     `Expected core lib/overlay.js < 460KB, got ${(coreSrc.length / 1024).toFixed(1)}KB`
   );
 

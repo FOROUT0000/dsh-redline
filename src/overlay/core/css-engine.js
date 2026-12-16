@@ -1,5 +1,6 @@
 import { roundPx } from "./geometry.js";
 import { buildCssPatch } from "./css-patch.js";
+import { getCssomIndex, walkDocumentStyleSheets, matchesMediaConds } from "./cssom-index.js";
 export { buildCssPatch };
 
 export const EDITABLE_PROPS = Object.freeze([
@@ -353,39 +354,12 @@ export function collectCustomProps(el, doc = globalThis.document) {
   const colorTokens = [];
   const tokens = [];
   if (!doc) return { colorTokens, tokens };
-  const seen = new Map();
-
-  try {
-    const sheets = Array.from(doc.styleSheets || []);
-    for (const sheet of sheets) {
-      let rules;
-      try {
-        rules = sheet.cssRules;
-      } catch {
-        continue;
-      }
-      if (!rules) continue;
-      for (const rule of Array.from(rules)) {
-        if (!rule || !rule.style) continue;
-        for (let i = 0; i < rule.style.length; i++) {
-          const name = rule.style[i];
-          if (name && name.startsWith("--") && !name.startsWith("--rl-")) {
-            const val = rule.style.getPropertyValue(name).trim();
-            if (val && !seen.has(name)) {
-              seen.set(name, val);
-            }
-          }
-        }
-      }
-    }
-  } catch {
-    // Cross-origin stylesheets are safely skipped
-  }
+  const { customProps } = getCssomIndex(doc);
 
   const target = el || doc.documentElement;
   const cs = target && doc.defaultView ? doc.defaultView.getComputedStyle(target) : null;
 
-  for (const [name, rawVal] of seen.entries()) {
+  for (const [name, rawVal] of customProps.entries()) {
     const resolved = cs ? cs.getPropertyValue(name).trim() || rawVal : rawVal;
     const item = { name, value: resolved, varRef: `var(${name})` };
     tokens.push(item);
@@ -547,46 +521,73 @@ export function createLivePatch(el) {
   };
 }
 
+const FORCE_STATE_MAP = {
+  hover: { pseudo: ":hover", cls: `.${FORCE_STATE_CLASSES.hover}` },
+  focus: { pseudo: ":focus", cls: `.${FORCE_STATE_CLASSES.focus}` },
+  active: { pseudo: ":active", cls: `.${FORCE_STATE_CLASSES.active}` },
+};
+
+function getIndexedForceRules(doc) {
+  const index = getCssomIndex(doc);
+  if (index.pseudoRules) return index.pseudoRules;
+  const byState = { hover: [], focus: [], active: [] };
+  walkDocumentStyleSheets(doc, (rule, mediaConds) => {
+    const cssText = rule.style?.cssText;
+    if (!cssText || !rule.selectorText) return;
+    const selText = rule.selectorText;
+    let hasAny = false;
+    for (const st of ["hover", "focus", "active"]) {
+      if (selText.includes(FORCE_STATE_MAP[st].pseudo)) {
+        hasAny = true;
+        break;
+      }
+    }
+    if (!hasAny) return;
+    const selectors = splitCssList(selText, ",");
+    for (const st of ["hover", "focus", "active"]) {
+      const cfg = FORCE_STATE_MAP[st];
+      if (!selText.includes(cfg.pseudo)) continue;
+      const pairs = [];
+      for (const sel of selectors) {
+        if (!sel.includes(cfg.pseudo)) continue;
+        const base = sel.replaceAll(cfg.pseudo, "").trim();
+        if (!base) continue;
+        pairs.push({ base, rewritten: sel.replaceAll(cfg.pseudo, cfg.cls) });
+      }
+      if (pairs.length) {
+        byState[st].push({ pairs, cssText, mediaConds });
+      }
+    }
+  });
+  index.pseudoRules = byState;
+  return byState;
+}
+
 export function buildForceRules(el, activeStates, doc = globalThis.document) {
   if (!el || !doc || !activeStates || !activeStates.length) return "";
-  const stateMap = {
-    hover: { pseudo: ":hover", cls: `.${FORCE_STATE_CLASSES.hover}` },
-    focus: { pseudo: ":focus", cls: `.${FORCE_STATE_CLASSES.focus}` },
-    active: { pseudo: ":active", cls: `.${FORCE_STATE_CLASSES.active}` },
-  };
+  const byState = getIndexedForceRules(doc);
+  const win = doc.defaultView || (typeof window !== "undefined" ? window : null);
   const cssOut = [];
-  const sheets = Array.from(doc.styleSheets || []);
 
-  for (const sheet of sheets) {
-    let rules;
-    try {
-      rules = sheet.cssRules;
-    } catch {
-      continue;
-    }
-    if (!rules) continue;
-    for (const rule of Array.from(rules)) {
-      if (!rule || rule.type !== 1 || !rule.selectorText) continue;
-      for (const st of activeStates) {
-        const cfg = stateMap[st];
-        if (!cfg || !rule.selectorText.includes(cfg.pseudo)) continue;
-        const selectors = splitCssList(rule.selectorText, ",");
-        const matched = [];
-        for (const sel of selectors) {
-          if (!sel.includes(cfg.pseudo)) continue;
-          const base = sel.replaceAll(cfg.pseudo, "").trim();
-          if (!base) continue;
-          try {
-            if (el.matches(base)) {
-              matched.push(sel.replaceAll(cfg.pseudo, cfg.cls));
-            }
-          } catch {
-            // Invalid compound selector skipped
+  for (const st of activeStates) {
+    const entries = byState[st];
+    if (!entries || !entries.length) continue;
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      if (!matchesMediaConds(entry.mediaConds, win)) continue;
+      const matched = [];
+      for (let j = 0; j < entry.pairs.length; j += 1) {
+        const pair = entry.pairs[j];
+        try {
+          if (el.matches(pair.base)) {
+            matched.push(pair.rewritten);
           }
+        } catch {
+          // Invalid compound selector skipped
         }
-        if (matched.length && rule.style?.cssText) {
-          cssOut.push(`${matched.join(", ")} { ${rule.style.cssText} }`);
-        }
+      }
+      if (matched.length) {
+        cssOut.push(`${matched.join(", ")} { ${entry.cssText} }`);
       }
     }
   }
