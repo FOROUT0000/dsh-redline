@@ -16,6 +16,7 @@ import {
   releasePinShots,
   resolveViewportShotForPins,
 } from "./core/capture.js";
+import { createMediaSyncState } from "./core/media-sync.js";
 import { createBaselineStore, pageKeyOf, findBaselineForPin } from "./core/baseline-diff-meta.js";
 import { applyAuditFixLive } from "./core/color-a11y.js";
 import { createChunkLoader } from "./core/chunk-loader.js";
@@ -166,6 +167,8 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   let baselineSavedInSession = false;
   const inFlightPinIds = new Set();
   const syncedPinIds = new Set();
+  const mediaSync = createMediaSyncState();
+  let persistSeq = 0;
   let reproRecorderInst = null;
   let reproRecorderPromise = null;
   let reproCancelledWhileLoading = false;
@@ -418,7 +421,8 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     };
   }
 
-  async function persistAnnotations(pinsOverride, { cleared = false, viewportShot = null, deferShotEnrich = false } = {}) {
+  async function persistAnnotations(pinsOverride, { cleared = false, viewportShot = null, deferShotEnrich = false, _isDeltaRetry = false } = {}) {
+    const seq = ++persistSeq;
     const pins = pinsOverride || store.getState().pins;
     const shotsEnabled = store.getState().settings.screenshot !== false;
     const activeViewportShot = resolveViewportShotForPins(pins, {
@@ -426,7 +430,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       explicitViewportShot: viewportShot,
     });
     const sentIds = [];
-    const payload = {
+    const rawPayload = {
       pageUrl: cfg.pageUrl || window.location.href,
       pageTitle: typeof document.title === "string" ? document.title : "",
       screenshot: activeViewportShot,
@@ -474,8 +478,18 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         };
       }),
     };
+    const { payload } = mediaSync.encodePayload(rawPayload);
     const res = await bridge.send("annotations.submit", payload);
     if (res && res.ok !== false) {
+      const syncOutcome = mediaSync.reconcileResponse(res);
+      if (syncOutcome.needsRetry && !_isDeltaRetry && seq === persistSeq && !destroyed) {
+        return persistAnnotations(pinsOverride, {
+          cleared,
+          viewportShot,
+          deferShotEnrich,
+          _isDeltaRetry: true,
+        });
+      }
       for (const id of sentIds) syncedPinIds.add(id);
     }
     return res;

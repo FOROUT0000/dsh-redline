@@ -23,6 +23,7 @@ const CORE_MODULES = [
   "core/state-simulator-meta.js",
   "core/native-capture.js",
   "core/capture.js",
+  "core/media-sync.js",
   "core/repro-meta.js",
   "core/baseline-diff-meta.js",
   "core/reference-overlay-meta.js",
