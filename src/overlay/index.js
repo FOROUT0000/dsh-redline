@@ -2621,6 +2621,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       releasePinShots(store.getState().pins);
       releaseReproMedia(store.getState().pins);
       releaseReproMedia(store.getState().pendingRepro);
+      baselineStore.dispose();
       applyViewportWidth(null);
       dock.destroy();
       pinsLayer.destroy();

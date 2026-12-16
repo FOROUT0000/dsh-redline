@@ -1,7 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  BASELINE_STORE_NAME,
+  BASELINE_DB_VERSION,
   pageKeyOf,
+  dataUrlToBlob,
+  serializeBaselineForIdb,
   clampSplitRatio,
   clampOnionOpacity,
   computeDiffStageRect,
@@ -10,6 +14,168 @@ import {
   findBaselineForPin,
   createBaselineStore,
 } from "./baseline-diff.js";
+
+function makeBase64DataUrl(byteLength, mime = "image/webp", seed = 42) {
+  const bytes = new Uint8Array(byteLength);
+  for (let i = 0; i < byteLength; i += 1) {
+    bytes[i] = (seed + i * 31) & 0xff;
+  }
+  return `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
+}
+
+function createMockIndexedDB(initialRows = []) {
+  const rows = new Map();
+  for (const r of initialRows) rows.set(r.id, r);
+  const indexes = new Map();
+  const stats = {
+    openVersion: 0,
+    clearCalls: 0,
+    fullGetAllCalls: 0,
+    putCalls: [],
+    deleteCalls: [],
+    indexGetAllCalls: [],
+    indexGetAllKeysCalls: [],
+    closed: false,
+  };
+
+  function makeReq(resultFn) {
+    const req = { result: undefined, error: null, onsuccess: null, onerror: null };
+    queueMicrotask(() => {
+      try {
+        req.result = resultFn();
+        if (typeof req.onsuccess === "function") req.onsuccess({ target: req });
+      } catch (err) {
+        req.error = err;
+        if (typeof req.onerror === "function") req.onerror({ target: req });
+      }
+    });
+    return req;
+  }
+
+  function makeStore() {
+    return {
+      indexNames: {
+        contains: (name) => indexes.has(name),
+      },
+      createIndex(name, keyPath) {
+        indexes.set(name, keyPath);
+      },
+      clear() {
+        stats.clearCalls += 1;
+        return makeReq(() => {
+          rows.clear();
+        });
+      },
+      get(key) {
+        return makeReq(() => rows.get(key));
+      },
+      getAll() {
+        stats.fullGetAllCalls += 1;
+        return makeReq(() => Array.from(rows.values()));
+      },
+      put(value) {
+        stats.putCalls.push(value.id);
+        return makeReq(() => {
+          rows.set(value.id, value);
+          return value.id;
+        });
+      },
+      delete(key) {
+        stats.deleteCalls.push(key);
+        return makeReq(() => {
+          rows.delete(key);
+        });
+      },
+      index(name) {
+        const keyPath = indexes.get(name);
+        if (!keyPath) throw new Error(`Missing index: ${name}`);
+        return {
+          getAll(queryKey) {
+            stats.indexGetAllCalls.push({ name, queryKey });
+            return makeReq(() => Array.from(rows.values()).filter((r) => r[keyPath] === queryKey));
+          },
+          getAllKeys(queryKey) {
+            stats.indexGetAllKeysCalls.push({ name, queryKey });
+            return makeReq(() => Array.from(rows.values()).filter((r) => r[keyPath] === queryKey).map((r) => r.id));
+          },
+        };
+      },
+    };
+  }
+
+  let hasStore = initialRows.length > 0;
+  if (hasStore) {
+    indexes.set("by_pageKey", "pageKey");
+  }
+
+  const db = {
+    objectStoreNames: {
+      contains: (name) => hasStore && name === BASELINE_STORE_NAME,
+    },
+    createObjectStore(name) {
+      if (name === BASELINE_STORE_NAME) hasStore = true;
+      return makeStore();
+    },
+    transaction() {
+      const store = makeStore();
+      const tx = {
+        objectStore: () => store,
+        oncomplete: null,
+        onerror: null,
+        onabort: null,
+      };
+      // Fire oncomplete after microtasks of requests inside the tx settle
+      setTimeout(() => {
+        if (typeof tx.oncomplete === "function") tx.oncomplete();
+      }, 0);
+      return tx;
+    },
+    close() {
+      stats.closed = true;
+    },
+  };
+
+  const indexedDB = {
+    open(_name, version) {
+      stats.openVersion = version;
+      const req = {
+        result: db,
+        transaction: { objectStore: () => makeStore() },
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null,
+      };
+      queueMicrotask(() => {
+        if (typeof req.onupgradeneeded === "function") req.onupgradeneeded({ target: req });
+        if (typeof req.onsuccess === "function") req.onsuccess({ target: req });
+      });
+      return req;
+    },
+  };
+
+  return { indexedDB, rows, indexes, stats };
+}
+
+function createMockUrlApi() {
+  let seq = 0;
+  const live = new Map();
+  const revoked = [];
+  return {
+    live,
+    revoked,
+    urlApi: {
+      createObjectURL(blob) {
+        const url = `blob:mock/${++seq}`;
+        live.set(url, blob);
+        return url;
+      },
+      revokeObjectURL(url) {
+        live.delete(url);
+        revoked.push(url);
+      },
+    },
+  };
+}
 
 describe("baseline-diff pure engine", () => {
   it("normalizes page keys by stripping query, hash, and trailing slashes", () => {
@@ -159,5 +325,210 @@ describe("baseline-diff pure engine", () => {
 
     await storeAfterReload.remove(second.id);
     assert.equal((await storeAfterReload.listForPage("http://localhost:3000/")).length, 0);
+  });
+
+  it("converts base64 data URLs to binary Blobs (~25% smaller) and avoids duplicate thumbBlob", () => {
+    const fullDataUrl = makeBase64DataUrl(3000, "image/webp", 7);
+    const thumbDataUrl = makeBase64DataUrl(600, "image/webp", 19);
+
+    const blob = dataUrlToBlob(fullDataUrl);
+    assert.ok(blob instanceof Blob);
+    assert.equal(blob.type, "image/webp");
+    assert.equal(blob.size, 3000);
+    assert.ok(blob.size < fullDataUrl.length * 0.76, "binary Blob removes ~33% Base64 overhead");
+
+    // Identical thumbUrl should not duplicate Blob storage
+    const sameThumbRow = serializeBaselineForIdb({
+      id: "b1",
+      pageKey: "http://localhost:3000/",
+      dataUrl: fullDataUrl,
+      thumbUrl: fullDataUrl,
+      capturedAt: 1000,
+    });
+    assert.ok(sameThumbRow.imageBlob instanceof Blob);
+    assert.equal(sameThumbRow.thumbBlob, undefined);
+    assert.equal(sameThumbRow.dataUrl, undefined);
+    assert.equal(sameThumbRow.thumbUrl, undefined);
+
+    // Distinct thumbUrl stores separate compact thumbBlob
+    const distinctThumbRow = serializeBaselineForIdb({
+      id: "b2",
+      pageKey: "http://localhost:3000/",
+      dataUrl: fullDataUrl,
+      thumbUrl: thumbDataUrl,
+      capturedAt: 1000,
+    });
+    assert.ok(distinctThumbRow.imageBlob instanceof Blob);
+    assert.ok(distinctThumbRow.thumbBlob instanceof Blob);
+    assert.equal(distinctThumbRow.thumbBlob.size, 600);
+    assert.equal(distinctThumbRow.dataUrl, undefined);
+    assert.equal(distinctThumbRow.thumbUrl, undefined);
+  });
+
+  it("performs surgical IndexedDB by_pageKey put/delete without store.clear() or touching other pages", async () => {
+    let now = 1_800_000_000_000;
+    const mock = createMockIndexedDB();
+    const urls = createMockUrlApi();
+
+    const store = createBaselineStore({
+      indexedDB: mock.indexedDB,
+      urlApi: urls.urlApi,
+      maxPerPage: 2,
+      maxAgeMs: 60_000,
+      now: () => now,
+    });
+
+    // Seed Page B first
+    const pageB = await store.save({
+      id: "page_b_1",
+      pinId: "pin_b1",
+      pageUrl: "http://localhost:3000/settings",
+      selector: "#settings-panel",
+      dataUrl: makeBase64DataUrl(1200, "image/webp", 1),
+      capturedAt: now,
+    });
+    assert.equal(mock.stats.openVersion, BASELINE_DB_VERSION);
+    assert.ok(mock.indexes.has("by_pageKey"));
+    assert.ok(mock.indexes.has("by_pinId"));
+    assert.ok(pageB.dataUrl.startsWith("blob:mock/"));
+    assert.equal(pageB.thumbUrl, pageB.dataUrl);
+
+    // Raw IDB record must store binary Blob, zero Base64 strings
+    const rawPageB = mock.rows.get("page_b_1");
+    assert.ok(rawPageB.imageBlob instanceof Blob);
+    assert.equal(rawPageB.imageBlob.size, 1200);
+    assert.equal(rawPageB.dataUrl, undefined);
+
+    // Save 3 baselines on Page A (maxPerPage: 2) -> oldest on Page A evicted surgically; Page B untouched!
+    now += 1000;
+    const a1 = await store.save({
+      id: "page_a_1",
+      pinId: "pin_a1",
+      pageUrl: "http://localhost:3000/",
+      selector: "#card-1",
+      dataUrl: makeBase64DataUrl(1500, "image/webp", 2),
+      thumbUrl: makeBase64DataUrl(300, "image/webp", 3),
+      capturedAt: now,
+    });
+    assert.notEqual(a1.thumbUrl, a1.dataUrl);
+
+    now += 1000;
+    const a2 = await store.save({
+      id: "page_a_2",
+      pinId: "pin_a2",
+      pageUrl: "http://localhost:3000/",
+      selector: "#card-2",
+      dataUrl: makeBase64DataUrl(1600, "image/webp", 4),
+      capturedAt: now,
+    });
+
+    now += 1000;
+    const a3 = await store.save({
+      id: "page_a_3",
+      pinId: "pin_a3",
+      pageUrl: "http://localhost:3000/",
+      selector: "#card-3",
+      dataUrl: makeBase64DataUrl(1700, "image/webp", 5),
+      capturedAt: now,
+    });
+
+    // Zero clear() calls and zero full-table scans!
+    assert.equal(mock.stats.clearCalls, 0);
+    assert.equal(mock.stats.fullGetAllCalls, 0);
+    assert.ok(mock.stats.indexGetAllCalls.every((c) => c.name === "by_pageKey"));
+
+    // Page A evicted only page_a_1 and revoked both its full + thumb Object URLs
+    assert.equal(mock.rows.has("page_a_1"), false);
+    assert.equal(mock.rows.has("page_a_2"), true);
+    assert.equal(mock.rows.has("page_a_3"), true);
+    assert.equal(mock.rows.has("page_b_1"), true);
+    assert.ok(urls.revoked.includes(a1.dataUrl));
+    assert.ok(urls.revoked.includes(a1.thumbUrl));
+
+    // Page B was written ONLY ONCE (never rewritten during Page A saves!)
+    assert.deepEqual(
+      mock.stats.putCalls.filter((id) => id === "page_b_1"),
+      ["page_b_1"]
+    );
+
+    // Listing Page A reuses cached Object URLs (no duplicate leak)
+    const liveBeforeList = urls.live.size;
+    const pageAList = await store.listForPage("http://localhost:3000/");
+    assert.deepEqual(
+      pageAList.map((r) => r.id),
+      [a3.id, a2.id]
+    );
+    assert.equal(pageAList[0].dataUrl, a3.dataUrl);
+    assert.equal(urls.live.size, liveBeforeList);
+
+    // Surgical remove by pinId deletes only that record and revokes its URL
+    const removed = await store.remove("pin_a2");
+    assert.equal(removed, true);
+    assert.equal(mock.rows.has("page_a_2"), false);
+    assert.ok(urls.revoked.includes(a2.dataUrl));
+    assert.equal(mock.stats.clearCalls, 0);
+    assert.equal(mock.stats.fullGetAllCalls, 0);
+
+    // Surgical clearPage removes only Page A, leaving Page B untouched
+    await store.clearPage("http://localhost:3000/");
+    assert.equal(mock.rows.has("page_a_3"), false);
+    assert.equal(mock.rows.has("page_b_1"), true);
+    assert.ok(urls.revoked.includes(a3.dataUrl));
+    assert.equal(mock.stats.clearCalls, 0);
+
+    // dispose() revokes remaining Object URLs and closes IDB
+    store.dispose();
+    assert.equal(urls.live.size, 0);
+    assert.ok(urls.revoked.includes(pageB.dataUrl));
+    assert.equal(mock.stats.closed, true);
+  });
+
+  it("hydrates legacy Base64 IDB records transparently and lazily prunes expired page rows", async () => {
+    const now = 1_800_000_000_000;
+    const legacyFresh = {
+      id: "legacy_fresh",
+      pinId: "pin_legacy",
+      pageKey: "http://localhost:3000/",
+      selector: "#hero",
+      dataUrl: "data:image/jpeg;base64,/9j/4AAQ",
+      capturedAt: now - 5_000,
+    };
+    const legacyExpired = {
+      id: "legacy_expired",
+      pinId: "pin_old",
+      pageKey: "http://localhost:3000/",
+      selector: "#old",
+      dataUrl: "data:image/jpeg;base64,/9j/4AAQ",
+      capturedAt: now - 120_000,
+    };
+    const otherPageRow = {
+      id: "other_page",
+      pinId: "pin_other",
+      pageKey: "http://localhost:3000/other",
+      selector: "#other",
+      dataUrl: "data:image/jpeg;base64,/9j/4AAQ",
+      capturedAt: now - 120_000,
+    };
+
+    const mock = createMockIndexedDB([legacyFresh, legacyExpired, otherPageRow]);
+    const urls = createMockUrlApi();
+    const store = createBaselineStore({
+      indexedDB: mock.indexedDB,
+      urlApi: urls.urlApi,
+      maxAgeMs: 60_000,
+      now: () => now,
+    });
+
+    const list = await store.listForPage("http://localhost:3000/");
+    assert.equal(list.length, 1);
+    assert.equal(list[0].id, "legacy_fresh");
+    assert.equal(list[0].dataUrl, "data:image/jpeg;base64,/9j/4AAQ");
+    assert.equal(list[0].thumbUrl, "data:image/jpeg;base64,/9j/4AAQ");
+
+    // Expired row on current page was deleted surgically; other page was never touched
+    assert.equal(mock.rows.has("legacy_expired"), false);
+    assert.equal(mock.rows.has("other_page"), true);
+    assert.equal(mock.stats.clearCalls, 0);
+    assert.equal(mock.stats.fullGetAllCalls, 0);
   });
 });
