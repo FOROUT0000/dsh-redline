@@ -481,6 +481,57 @@ export async function shrinkShot(dataUrl, maxEdge = SHOT_THUMB_EDGE, quality = 0
   }
 }
 
+function dataUrlToBlob(dataUrl) {
+  if (typeof dataUrl !== "string" || typeof globalThis.Blob !== "function") return null;
+  const comma = dataUrl.indexOf(",");
+  if (comma === -1) return null;
+  const header = dataUrl.slice(0, comma);
+  if (!header.includes(";base64")) return null;
+  const mimeMatch = /^data:([^;]+);base64$/i.exec(header);
+  const mime = mimeMatch ? mimeMatch[1] : "image/jpeg";
+  const b64 = dataUrl.slice(comma + 1);
+  try {
+    const binary =
+      typeof globalThis.atob === "function"
+        ? globalThis.atob(b64)
+        : Buffer.from(b64, "base64").toString("binary");
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+export async function downscaleDataUrlToThumb(
+  dataUrl,
+  { maxEdge = 360, quality = 0.58, timeoutMs = 450 } = {}
+) {
+  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) return "";
+  if (canUsePasteWorker()) {
+    const blob = dataUrlToBlob(dataUrl);
+    if (blob) {
+      try {
+        const res = await decodePastedImageInWorker(blob, {
+          maxEdge,
+          quality,
+          thumbEdge: 0,
+          timeoutMs,
+        });
+        if (res && typeof res.dataUrl === "string" && res.dataUrl.startsWith("data:image/")) {
+          return res.dataUrl;
+        }
+      } catch {
+        // Fall through cleanly to main-thread single-pass downscale
+      }
+    }
+  }
+  return shrinkShot(dataUrl, maxEdge, quality);
+}
+
 export async function decodePastedImage(fileOrBlob, maxEdge = 1280, quality = 0.84) {
   if (!fileOrBlob) return null;
 

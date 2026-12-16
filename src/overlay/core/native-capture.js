@@ -207,7 +207,7 @@ export async function enableScreenCapture() {
   }
 }
 
-async function grabFromScreenCapture({ rect = null, viewport = {}, quality = 0.84 } = {}) {
+async function grabFromScreenCapture({ rect = null, viewport = {}, quality = 0.84, maxEdge = 0 } = {}) {
   const external = typeof globalThis.window !== "undefined" ? window.__LR_NATIVE_CAPTURE_STREAM__ : null;
   const activeStream = getActiveVideoTrack(external) ? external : getActiveVideoTrack(screenStream) ? screenStream : null;
   if (!activeStream) return null;
@@ -284,12 +284,22 @@ async function grabFromScreenCapture({ rect = null, viewport = {}, quality = 0.8
         sh = Math.max(1, Math.min(srcH - sy, Math.ceil(clip.height * scaleY)));
       }
 
+      const limit = Number(maxEdge) > 0 ? Number(maxEdge) : 0;
+      const longest = Math.max(sw, sh);
+      const downscale = limit > 0 && longest > limit ? limit / longest : 1;
+      const dw = Math.max(1, Math.round(sw * downscale));
+      const dh = Math.max(1, Math.round(sh * downscale));
+
       const canvas = document.createElement("canvas");
-      canvas.width = sw;
-      canvas.height = sh;
+      canvas.width = dw;
+      canvas.height = dh;
       const ctx = canvas.getContext("2d");
       if (!ctx) return null;
-      ctx.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
+      if (downscale < 1) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+      }
+      ctx.drawImage(source, sx, sy, sw, sh, 0, 0, dw, dh);
       let dataUrl = canvas.toDataURL("image/webp", quality);
       if (typeof dataUrl !== "string" || (!dataUrl.startsWith("data:image/webp;") && !dataUrl.startsWith("data:image/jpeg;"))) {
         dataUrl = canvas.toDataURL("image/jpeg", quality);
@@ -299,8 +309,8 @@ async function grabFromScreenCapture({ rect = null, viewport = {}, quality = 0.8
         dataUrl,
         engine: "screen-capture",
         clipped: Boolean(clip),
-        width: clip ? clip.width : vw,
-        height: clip ? clip.height : vh,
+        width: downscale < 1 ? dw : clip ? clip.width : vw,
+        height: downscale < 1 ? dh : clip ? clip.height : vh,
       };
     } finally {
       if (closeBitmap) closeBitmap();

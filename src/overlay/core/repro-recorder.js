@@ -1,6 +1,7 @@
 import { isOverlayNode, cssPath, quickLabel, captureViewport } from "./dom.js";
 import { inspectElementSource } from "./component-source.js";
-import { loadHtml2Canvas, raceWithTimeout, encodeCanvasSingle } from "./capture.js";
+import { captureNativeFrame } from "./native-capture.js";
+import { loadHtml2Canvas, raceWithTimeout, encodeCanvasSingle, downscaleDataUrlToThumb } from "./capture.js";
 
 export const MIN_REPRO_MS = 3000;
 export const MAX_REPRO_MS = 8000;
@@ -595,10 +596,172 @@ function describeMutation(record) {
   return null;
 }
 
-async function captureKeyframeThumb(apiBase) {
-  if (typeof window === "undefined" || typeof document === "undefined") return "";
+const KEYFRAME_MAX_EDGE = 360;
+const KEYFRAME_QUALITY = 0.58;
+const KEYFRAME_NATIVE_TIMEOUT_MS = 650;
+const KEYFRAME_IDLE_TIMEOUT_MS = 650;
+const KEYFRAME_H2C_TIMEOUT_MS = 550;
+const KEYFRAME_SLOW_H2C_MS = 220;
+const KEYFRAME_BASE_COOLDOWN_MS = 900;
+const KEYFRAME_MAX_FALLBACK_COOLDOWN_MS = 2400;
+
+export function waitForIdleSlice(timeoutMs = KEYFRAME_IDLE_TIMEOUT_MS, isAborted = null) {
+  if (typeof isAborted === "function" && isAborted()) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    let settled = false;
+    let idleId = null;
+    let timerId = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (idleId !== null && typeof globalThis.cancelIdleCallback === "function") {
+        try {
+          globalThis.cancelIdleCallback(idleId);
+        } catch {
+        }
+      }
+      if (timerId !== null) clearTimeout(timerId);
+      resolve(!(typeof isAborted === "function" && isAborted()));
+    };
+    if (typeof globalThis.requestIdleCallback === "function") {
+      idleId = globalThis.requestIdleCallback(finish, { timeout: Math.max(80, Number(timeoutMs) || KEYFRAME_IDLE_TIMEOUT_MS) });
+      // Guard against environments where requestIdleCallback never fires on hidden tabs
+      timerId = setTimeout(finish, Math.max(120, (Number(timeoutMs) || KEYFRAME_IDLE_TIMEOUT_MS) + 60));
+    } else {
+      timerId = setTimeout(finish, Math.min(120, Math.max(40, Number(timeoutMs) || 80)));
+    }
+  });
+}
+
+async function grabTabStreamThumb(stream, { maxEdge = KEYFRAME_MAX_EDGE, quality = KEYFRAME_QUALITY } = {}) {
+  if (!stream || typeof stream.getVideoTracks !== "function") return "";
+  if (typeof globalThis.document === "undefined" || typeof globalThis.ImageCapture !== "function") return "";
+  const track = stream.getVideoTracks().find((tr) => tr && tr.readyState === "live");
+  if (!track) return "";
+  let bmp = null;
   try {
-    const h2c = await raceWithTimeout(loadHtml2Canvas(apiBase), 700);
+    const ic = new globalThis.ImageCapture(track);
+    if (typeof ic.grabFrame !== "function") return "";
+    const grabbed = await raceWithTimeout(ic.grabFrame(), 250);
+    if (grabbed.status !== "ok" || !grabbed.value || grabbed.value.width <= 0 || grabbed.value.height <= 0) {
+      return "";
+    }
+    bmp = grabbed.value;
+    const longest = Math.max(bmp.width, bmp.height);
+    const scale = maxEdge > 0 && longest > maxEdge ? maxEdge / longest : 1;
+    const dw = Math.max(1, Math.round(bmp.width * scale));
+    const dh = Math.max(1, Math.round(bmp.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = dw;
+    canvas.height = dh;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return "";
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(bmp, 0, 0, dw, dh);
+    return encodeCanvasSingle(canvas, { maxEdge: 0, quality }).dataUrl || "";
+  } catch {
+    return "";
+  } finally {
+    if (bmp && typeof bmp.close === "function") {
+      try {
+        bmp.close();
+      } catch {
+      }
+    }
+  }
+}
+
+export async function captureKeyframeThumb(apiBase, options = {}) {
+  const {
+    maxEdge = KEYFRAME_MAX_EDGE,
+    quality = KEYFRAME_QUALITY,
+    immediate = false,
+    allowDomFallback = true,
+    nativeTimeoutMs = KEYFRAME_NATIVE_TIMEOUT_MS,
+    idleTimeoutMs = KEYFRAME_IDLE_TIMEOUT_MS,
+    tabStream = null,
+    isAborted = null,
+    onCaptureMeta = null,
+    // Dependency hooks for deterministic unit testing
+    nativeCapture = captureNativeFrame,
+    downscaleDataUrl = downscaleDataUrlToThumb,
+    html2canvasLoader = loadHtml2Canvas,
+    waitForIdle = waitForIdleSlice,
+  } = options;
+
+  const aborted = () => typeof isAborted === "function" && isAborted();
+  if (aborted()) return "";
+
+  const perfNow = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
+
+  // Tier 0: Grab directly from active Micro-Repro tab MediaStream (zero DOM clone, zero IPC)
+  if (tabStream) {
+    const t0 = perfNow();
+    const streamThumb = await grabTabStreamThumb(tabStream, { maxEdge, quality });
+    if (aborted()) return "";
+    if (streamThumb) {
+      if (typeof onCaptureMeta === "function") {
+        onCaptureMeta({ engine: "tab-stream", durationMs: Math.round(perfNow() - t0), deferred: false });
+      }
+      return streamThumb;
+    }
+  }
+
+  // Tier 1: Native compositor capture (Electron webview.capturePage / CDP / ScreenCapture)
+  if (typeof nativeCapture === "function") {
+    const t0 = perfNow();
+    try {
+      const vp = typeof window !== "undefined"
+        ? { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1 }
+        : { width: 1280, height: 800, dpr: 1 };
+      const nativeOut = await raceWithTimeout(
+        nativeCapture({
+          viewport: vp,
+          quality: Math.max(0.6, quality),
+          timeoutMs: nativeTimeoutMs,
+          maxEdge,
+        }),
+        nativeTimeoutMs + 120
+      );
+      if (aborted()) return "";
+      const frame = nativeOut.status === "ok" ? nativeOut.value : null;
+      if (frame && typeof frame.dataUrl === "string" && frame.dataUrl.startsWith("data:image/")) {
+        const alreadySmall =
+          Number(frame.width) > 0 &&
+          Number(frame.height) > 0 &&
+          Math.max(Number(frame.width), Number(frame.height)) <= maxEdge;
+        const thumbUrl = alreadySmall
+          ? frame.dataUrl
+          : await downscaleDataUrl(frame.dataUrl, { maxEdge, quality, timeoutMs: nativeTimeoutMs });
+        if (aborted()) return "";
+        if (thumbUrl) {
+          if (typeof onCaptureMeta === "function") {
+            onCaptureMeta({
+              engine: frame.engine || "native",
+              durationMs: Math.round(perfNow() - t0),
+              deferred: false,
+            });
+          }
+          return thumbUrl;
+        }
+      }
+    } catch {
+      // Fall through cleanly to idle-deferred html2canvas fallback
+    }
+  }
+
+  // Tier 2: Idle-deferred html2canvas last-resort fallback (never blocks active click/race/animation frame)
+  if (!allowDomFallback || typeof window === "undefined" || typeof document === "undefined") return "";
+  if (!immediate) {
+    const okToProceed = await waitForIdle(idleTimeoutMs, isAborted);
+    if (!okToProceed || aborted()) return "";
+  }
+
+  const tDom = perfNow();
+  try {
+    const h2c = await raceWithTimeout(html2canvasLoader(apiBase), 700);
+    if (aborted()) return "";
     if (h2c.status !== "ok" || typeof h2c.value !== "function") return "";
     const width = window.innerWidth;
     const height = window.innerHeight;
@@ -617,9 +780,18 @@ async function captureKeyframeThumb(apiBase) {
       logging: false,
       ignoreElements: (node) => isOverlayNode(node),
     });
-    const out = await raceWithTimeout(task, 550);
+    const out = await raceWithTimeout(task, KEYFRAME_H2C_TIMEOUT_MS);
+    if (aborted()) return "";
     if (out.status !== "ok" || !out.value) return "";
-    return encodeCanvasSingle(out.value, { maxEdge: 360, quality: 0.58 }).dataUrl;
+    const encoded = encodeCanvasSingle(out.value, { maxEdge, quality }).dataUrl;
+    if (encoded && typeof onCaptureMeta === "function") {
+      onCaptureMeta({
+        engine: "html2canvas",
+        durationMs: Math.round(perfNow() - tDom),
+        deferred: !immediate,
+      });
+    }
+    return encoded;
   } catch {
     return "";
   }
@@ -636,6 +808,9 @@ export function createReproRecorder() {
   let keyframes = [];
   let keyframeBusy = false;
   let lastKeyframeAt = -10000;
+  let fallbackCooldownMs = KEYFRAME_BASE_COOLDOWN_MS;
+  let lastKeyframeWasDomFallback = false;
+  let captureGen = 0;
   let tickTimer = null;
   let autoStopTimer = null;
   let startFrameTimer = null;
@@ -712,12 +887,32 @@ export function createReproRecorder() {
   async function maybeCaptureKeyframe(reason, label, tMs) {
     if (!active || keyframeBusy || keyframes.length >= MAX_REPRO_KEYFRAMES - 1) return;
     const now = performance.now();
-    if (reason !== "start" && now - lastKeyframeAt < 900) return;
+    const minGap = lastKeyframeWasDomFallback ? fallbackCooldownMs : KEYFRAME_BASE_COOLDOWN_MS;
+    if (reason !== "start" && now - lastKeyframeAt < minGap) return;
+    const myGen = captureGen;
     keyframeBusy = true;
     lastKeyframeAt = now;
     try {
-      const thumbUrl = await captureKeyframeThumb(apiBase);
-      if (thumbUrl && (active || reason === "end")) {
+      const thumbUrl = await captureKeyframeThumb(apiBase, {
+        immediate: false,
+        tabStream: mediaStream,
+        isAborted: () => !active || myGen !== captureGen,
+        onCaptureMeta: (meta) => {
+          if (meta && meta.engine === "html2canvas") {
+            lastKeyframeWasDomFallback = true;
+            if (meta.durationMs > KEYFRAME_SLOW_H2C_MS) {
+              fallbackCooldownMs = Math.min(
+                KEYFRAME_MAX_FALLBACK_COOLDOWN_MS,
+                Math.max(fallbackCooldownMs, Math.round(meta.durationMs * 6))
+              );
+            }
+          } else {
+            lastKeyframeWasDomFallback = false;
+            fallbackCooldownMs = KEYFRAME_BASE_COOLDOWN_MS;
+          }
+        },
+      });
+      if (thumbUrl && active && myGen === captureGen) {
         keyframes.push({
           tMs: Math.max(0, Math.round(tMs)),
           reason,
@@ -1276,6 +1471,9 @@ export function createReproRecorder() {
     videoClipReady = false;
     keyframeBusy = false;
     lastKeyframeAt = -10000;
+    fallbackCooldownMs = KEYFRAME_BASE_COOLDOWN_MS;
+    lastKeyframeWasDomFallback = false;
+    captureGen += 1;
 
     recordingId = `repro_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     startedAtPerf = performance.now();
@@ -1321,6 +1519,7 @@ export function createReproRecorder() {
   async function stop({ cancelled = false, autoStopped = false } = {}) {
     if (!active) return null;
     active = false;
+    captureGen += 1;
     const durationMs = Math.max(100, Math.min(maxDurationMs, nowOffset()));
     teardownInterceptors();
 
@@ -1340,7 +1539,7 @@ export function createReproRecorder() {
 
     // Grab an optional quick closing keyframe if we don't have a video clip
     if (!clip && keyframes.length < MAX_REPRO_KEYFRAMES) {
-      const endThumb = await captureKeyframeThumb(apiBase);
+      const endThumb = await captureKeyframeThumb(apiBase, { immediate: true });
       if (endThumb) {
         keyframes.push({
           tMs: Math.round(durationMs),

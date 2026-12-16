@@ -445,3 +445,37 @@ test("captureElementCrop with nativeOnly skips html2canvas fallback when native 
   }
 });
 
+test("captureNativeFrame downscales ScreenCapture directly to maxEdge in a single pass for Micro-Repro keyframes", async () => {
+  resetNativeCaptureState();
+  const env = installMockDom({
+    bridgeSend: async () => ({ ok: true, unavailable: true, engine: null }),
+  });
+
+  try {
+    globalThis.ImageCapture = class MockImageCapture {
+      async grabFrame() {
+        return { width: 1440, height: 900, close() {} };
+      }
+    };
+    const mockTrack = { readyState: "live", addEventListener() {}, stop() { this.readyState = "ended"; } };
+    const mockStream = { getVideoTracks: () => [mockTrack], getTracks: () => [mockTrack] };
+    await attachScreenCaptureStream(mockStream, { owned: true });
+
+    const frame = await captureNativeFrame({
+      viewport: { width: 1440, height: 900 },
+      quality: 0.58,
+      maxEdge: 360,
+    });
+    assert.ok(frame);
+    assert.equal(frame.engine, "screen-capture");
+    assert.equal(frame.width, 360);
+    assert.equal(frame.height, 225);
+    assert.equal(env.createdCanvases.length, 1);
+    assert.equal(env.createdCanvases[0].width, 360);
+    assert.equal(env.createdCanvases[0].height, 225);
+  } finally {
+    env.restore();
+  }
+});
+
+
