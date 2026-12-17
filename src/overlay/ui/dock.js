@@ -12,6 +12,7 @@ import {
 import { REPRO_DURATION_PRESETS, supportsTabVideoCapture } from "../core/repro-meta.js";
 import {
   ZOOM_PRESETS,
+  VISION_LABELS,
   isEnvSimActive,
   formatSimStateSummary,
 } from "../core/state-simulator-meta.js";
@@ -429,6 +430,38 @@ export function createDock(root, { store, t, actions }) {
           ]),
           el("span", { class: "rl-env-switch", text: env.reducedMotion ? t("toggleOn", "On") : t("toggleOff", "Off") }),
         ]),
+      ])
+    );
+
+    // 3b. Color Blindness & Low Vision SVG Filter Simulator
+    const av = env.vision || "none";
+    menu.appendChild(
+      el("div", { class: "rl-env-group" }, [
+        el("div", { class: "rl-env-label-row" }, [
+          el("span", { class: "rl-env-label", text: t("simVisionLabel", "Color Blindness & Vision") }),
+          el("span", { class: "rl-env-meta", text: av !== "none" ? VISION_LABELS[av] || av : "SVG" }),
+        ]),
+        el(
+          "div",
+          { class: "rl-env-seg", role: "group", "aria-label": t("simVisionLabel", "Color Blindness & Vision") },
+          [
+            ["none", "Off"],
+            ["protanopia", "Protan."],
+            ["deuteranopia", "Deuter."],
+            ["tritanopia", "Tritan."],
+            ["achromatopsia", "Achrom."],
+            ["blur", "Blur"],
+          ].map(([id, lbl]) =>
+            el("button", {
+              class: `rl-env-seg-btn${av === id ? " is-active" : ""}`,
+              type: "button",
+              title: VISION_LABELS[id] || lbl,
+              "aria-pressed": String(av === id),
+              text: lbl,
+              onClick: () => actions.updateEnvSim({ vision: id }),
+            })
+          )
+        ),
       ])
     );
 
@@ -1041,15 +1074,17 @@ export function createDock(root, { store, t, actions }) {
     wrap.dataset.dock = settings.dock;
 
     const envActive = isEnvSimActive(state.envSim);
-    const vpShortTag = state.envSim?.zoom > 1
-      ? `${Math.round(state.envSim.zoom * 100)}%`
-      : state.envSim?.textSpacing
-        ? "1.4.12"
-        : state.envSim?.colorScheme && state.envSim.colorScheme !== "auto"
-          ? state.envSim.colorScheme === "dark" ? t("simSchemeDark", "Dark") : t("simSchemeLight", "Light")
-          : viewportWidth
-            ? `${viewportWidth}`
-            : "";
+    const vpShortTag = state.envSim?.vision && state.envSim.vision !== "none"
+      ? (state.envSim.vision === "blur" ? "Blur" : state.envSim.vision.slice(0, 4).toUpperCase())
+      : state.envSim?.zoom > 1
+        ? `${Math.round(state.envSim.zoom * 100)}%`
+        : state.envSim?.textSpacing
+          ? "1.4.12"
+          : state.envSim?.colorScheme && state.envSim.colorScheme !== "auto"
+            ? state.envSim.colorScheme === "dark" ? t("simSchemeDark", "Dark") : t("simSchemeLight", "Light")
+            : viewportWidth
+              ? `${viewportWidth}`
+              : "";
 
     const primaryLabels = [
       t("commentTool", "Comment"),

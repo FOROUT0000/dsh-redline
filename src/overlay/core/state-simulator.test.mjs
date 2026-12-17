@@ -6,6 +6,12 @@ import {
   buildForcedStateStyles,
   collectPrefersColorSchemeRules,
   buildPageEnvCss,
+  buildVisionFilterRule,
+  visionFilterIdFor,
+  createPageEnvController,
+  VISION_MODES,
+  VISION_SVG_MATRICES,
+  VISION_SVG_HOST_ID,
   buildPinSimState,
   serializeSimStateForTransport,
   formatSimStateSummary,
@@ -155,3 +161,110 @@ test("state-simulator: normalizes, serializes, and summarizes pin simulation con
 
   assert.equal(serializeSimStateForTransport({ forcedStates: [], colorScheme: "auto", zoom: 1 }), null);
 });
+
+test("state-simulator: color-blindness & low-vision SVG filters, CSS scoping, and transport serialization", () => {
+  assert.deepEqual(VISION_MODES, ["none", "protanopia", "deuteranopia", "tritanopia", "achromatopsia", "blur"]);
+  assert.ok(VISION_SVG_MATRICES.protanopia && VISION_SVG_MATRICES.deuteranopia && VISION_SVG_MATRICES.tritanopia && VISION_SVG_MATRICES.achromatopsia);
+
+  assert.equal(isEnvSimActive({ vision: "deuteranopia" }), true);
+  assert.equal(isEnvSimActive({ vision: "unknown-mode" }), false);
+  assert.equal(normalizeEnvSim({ vision: "TRITANOPIA" }).vision, "tritanopia");
+
+  // Filter targets body only so #dsh-redline-host stays unfiltered
+  const deutRule = buildVisionFilterRule("deuteranopia");
+  assert.match(deutRule, new RegExp(`body \\{ filter: url\\(#${visionFilterIdFor("deuteranopia")}\\) !important; \\}`));
+  const blurRule = buildVisionFilterRule("blur");
+  assert.match(blurRule, /body \{ filter: blur\(2\.2px\) !important; \}/);
+  assert.equal(buildVisionFilterRule("none"), "");
+
+  const envCss = buildPageEnvCss({ vision: "protanopia" });
+  assert.match(envCss, /body \{ filter: url\(#dsh-rl-vision-protanopia\) !important; \}/);
+
+  const built = buildPinSimState({
+    envSim: { colorScheme: "auto", zoom: 1, textSpacing: false, reducedMotion: false, vision: "deuteranopia" },
+  });
+  const transport = serializeSimStateForTransport(built);
+  assert.deepEqual(transport, { vision: "deuteranopia" });
+  assert.equal(formatSimStateSummary(transport), "Deuteranopia");
+
+  // Verify createPageEnvController mounts and cleans up hidden SVG filter definitions
+  const attrs = new Map();
+  const children = [];
+  const makeNode = (tag) => {
+    const nodeAttrs = new Map();
+    const node = {
+      tagName: tag,
+      id: "",
+      textContent: "",
+      style: {},
+      parentNode: null,
+      children: [],
+      setAttribute(k, v) {
+        nodeAttrs.set(k, String(v));
+        if (k === "id") this.id = String(v);
+      },
+      getAttribute(k) {
+        return nodeAttrs.has(k) ? nodeAttrs.get(k) : null;
+      },
+      appendChild(child) {
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      },
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) this.children.splice(idx, 1);
+        child.parentNode = null;
+      },
+      remove() {
+        if (this.parentNode) this.parentNode.removeChild(this);
+      },
+    };
+    return node;
+  };
+  const clsSet = new Set();
+  const docEl = {
+    style: { colorScheme: "", zoom: "", fontSize: "" },
+    children,
+    classList: {
+      contains: (c) => clsSet.has(c),
+      toggle: (c, f) => (f ? clsSet.add(c) : clsSet.delete(c)),
+    },
+    hasAttribute: (k) => attrs.has(k),
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    removeAttribute: (k) => attrs.delete(k),
+    appendChild(child) {
+      child.parentNode = this;
+      children.push(child);
+      return child;
+    },
+    removeChild(child) {
+      const idx = children.indexOf(child);
+      if (idx >= 0) children.splice(idx, 1);
+      child.parentNode = null;
+    },
+  };
+  const head = makeNode("HEAD");
+  const fakeDoc = {
+    documentElement: docEl,
+    body: { style: { zoom: "" } },
+    head,
+    styleSheets: [],
+    getElementById: (id) =>
+      children.find((c) => c.id === id) || head.children.find((c) => c.id === id) || null,
+    createElement: (tag) => makeNode(tag.toUpperCase()),
+    createElementNS: (_ns, tag) => makeNode(tag),
+  };
+
+  const ctrl = createPageEnvController(fakeDoc);
+  ctrl.apply({ vision: "deuteranopia" });
+  assert.equal(attrs.get("data-lr-vision"), "deuteranopia");
+  assert.ok(children.some((c) => c.id === VISION_SVG_HOST_ID), "SVG filter definitions should be mounted");
+
+  // Reset removes SVG defs & attribute
+  ctrl.reset();
+  assert.equal(attrs.has("data-lr-vision"), false);
+  assert.equal(children.some((c) => c.id === VISION_SVG_HOST_ID), false);
+});
+

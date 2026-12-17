@@ -1,6 +1,7 @@
 import { el, clear, svgIcon } from "./dom-builder.js";
-import { isOverlayNode, quickLabel, cssPath } from "../core/dom.js";
-import { auditElement, groupAuditFindings } from "../core/color-a11y.js";
+import { isOverlayNode, quickLabel, cssPath, getViewportRect } from "../core/dom.js";
+import { inspectElementSource } from "../core/component-source.js";
+import { auditElement, groupAuditFindings, applyAuditFixLive } from "../core/color-a11y.js";
 import {
   BATCH_VIEWPORTS,
   NON_VISUAL_AUDIT_TAGS,
@@ -10,6 +11,12 @@ import {
   auditHeadingHierarchy,
   extractHeadingEntry,
   auditImageClsDescriptor,
+  auditFormLabelDescriptor,
+  auditEmptyLinkDescriptor,
+  auditDuplicateIds,
+  auditAriaDescriptor,
+  selectSafeAutoFixFindings,
+  collectFocusableSequence,
   buildBatchMediaOverrideCss,
   isOverflowContainedByAncestor,
   pruneCascadeOverflowFindings,
@@ -27,6 +34,10 @@ const CHECK_TITLE_KEYS = {
   focusOrder: ["auditCheckFocusOrder", "Broken focus order (tabindex)"],
   focusVisible: ["auditCheckFocusVisible", "Missing :focus-visible indicator"],
   headingOrder: ["auditCheckHeadingOrder", "Heading hierarchy skipped"],
+  inputLabel: ["auditCheckInputLabel", "Input missing <label>"],
+  ariaInvalid: ["auditCheckAriaInvalid", "Invalid ARIA role / attribute"],
+  duplicateId: ["auditCheckDuplicateId", "Duplicate DOM id"],
+  emptyLink: ["auditCheckEmptyLink", "Empty link (no accessible name)"],
   imageCls: ["auditCheckImageCls", "Image missing width/height (CLS)"],
   alt: ["auditCheckAlt", "Missing image alt"],
   name: ["auditCheckName", "Button missing aria-label"],
@@ -34,6 +45,18 @@ const CHECK_TITLE_KEYS = {
   overflow: ["auditCheckOverflow", "Horizontal overflow"],
   textClipping: ["auditCheckClipping", "Text clipped (WCAG 1.4.4 / 1.4.12)"],
 };
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function resolveLabelledByText(node) {
+  const raw = String(node.getAttribute("aria-labelledby") || "").trim();
+  if (!raw || !node.ownerDocument || typeof node.ownerDocument.getElementById !== "function") return "";
+  return raw
+    .split(/\s+/)
+    .map((id) => node.ownerDocument.getElementById(id)?.textContent || "")
+    .join(" ")
+    .trim();
+}
 
 function waitFrames(count = 2) {
   return new Promise((resolve) => {
@@ -65,6 +88,11 @@ export function createAuditDrawer(root, { store, t, actions }) {
   let rescanRaf = 0;
   let activeBatchRestore = null;
   let scanStats = { scanned: 0, total: 0, found: 0 };
+  let tabOrderOn = false;
+  let tabLayerEl = null;
+  let tabOrderRaf = 0;
+  let tabListenersOn = false;
+  let tabSummary = null;
   let scanUi = {
     mounted: false,
     fillEl: null,
@@ -142,8 +170,219 @@ export function createAuditDrawer(root, { store, t, actions }) {
     }
   }
 
+  function scheduleTabOrderSync() {
+    if (!tabOrderOn || tabOrderRaf) return;
+    tabOrderRaf = requestAnimationFrame(() => {
+      tabOrderRaf = 0;
+      renderTabOrderOverlay();
+    });
+  }
+
+  function detachTabOrderListeners() {
+    if (!tabListenersOn) return;
+    tabListenersOn = false;
+    window.removeEventListener("scroll", scheduleTabOrderSync, true);
+    window.removeEventListener("resize", scheduleTabOrderSync);
+  }
+
+  function clearTabOrderOverlay() {
+    if (tabOrderRaf) {
+      cancelAnimationFrame(tabOrderRaf);
+      tabOrderRaf = 0;
+    }
+    detachTabOrderListeners();
+    if (tabLayerEl) {
+      tabLayerEl.remove();
+      tabLayerEl = null;
+    }
+    tabSummary = null;
+  }
+
+  function setTabOrderEnabled(next) {
+    const enabled = Boolean(next);
+    if (enabled === tabOrderOn) return;
+    tabOrderOn = enabled;
+    if (tabOrderOn) {
+      if (!tabListenersOn) {
+        tabListenersOn = true;
+        window.addEventListener("scroll", scheduleTabOrderSync, true);
+        window.addEventListener("resize", scheduleTabOrderSync, { passive: true });
+      }
+      renderTabOrderOverlay();
+    } else {
+      clearTabOrderOverlay();
+    }
+    if (drawerEl) render();
+  }
+
+  function renderTabOrderOverlay() {
+    if (!tabOrderOn) {
+      clearTabOrderOverlay();
+      return;
+    }
+    const vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1024);
+    const vh = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 768);
+    const graph = collectFocusableSequence(document, {
+      isOverlayNode,
+      getRect: (node) => getViewportRect(node) || node.getBoundingClientRect(),
+      quickLabel,
+      cssPath,
+      maxStops: 120,
+    });
+    tabSummary = graph.summary;
+
+    if (!tabLayerEl) {
+      tabLayerEl = el("div", { class: "rl-tab-order-layer", "data-rl-tab-order": "1" });
+      root.appendChild(tabLayerEl);
+    }
+    clear(tabLayerEl);
+
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", "rl-tab-order-svg");
+    svg.setAttribute("width", String(vw));
+    svg.setAttribute("height", String(vh));
+    svg.setAttribute("viewBox", `0 0 ${vw} ${vh}`);
+    svg.setAttribute("aria-hidden", "true");
+
+    const defs = document.createElementNS(SVG_NS, "defs");
+    const markerSpecs = [
+      { id: "rl-tab-arr-norm", color: "#0284c7" },
+      { id: "rl-tab-arr-pos", color: "#d97706" },
+      { id: "rl-tab-arr-warn", color: "#e11d48" },
+    ];
+    for (const spec of markerSpecs) {
+      const marker = document.createElementNS(SVG_NS, "marker");
+      marker.setAttribute("id", spec.id);
+      marker.setAttribute("viewBox", "0 0 10 10");
+      marker.setAttribute("refX", "8");
+      marker.setAttribute("refY", "5");
+      marker.setAttribute("markerWidth", "6.5");
+      marker.setAttribute("markerHeight", "6.5");
+      marker.setAttribute("orient", "auto-start-reverse");
+      const poly = document.createElementNS(SVG_NS, "path");
+      poly.setAttribute("d", "M 0 1.2 L 8.8 5 L 0 8.8 z");
+      poly.setAttribute("fill", spec.color);
+      marker.appendChild(poly);
+      defs.appendChild(marker);
+    }
+    svg.appendChild(defs);
+
+    const clampX = (x) => Math.max(12, Math.min(vw - 12, x));
+    const clampY = (y) => Math.max(12, Math.min(vh - 12, y));
+
+    for (const edge of graph.edges) {
+      const inView =
+        (edge.y1 >= -40 && edge.y1 <= vh + 40) ||
+        (edge.y2 >= -40 && edge.y2 <= vh + 40);
+      if (!inView) continue;
+
+      const x1 = clampX(edge.x1);
+      const y1 = clampY(edge.y1);
+      const x2 = clampX(edge.x2);
+      const y2 = clampY(edge.y2);
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 4) continue;
+
+      // Shorten path ends slightly so arrowheads land right outside the numbered badges
+      const trim = Math.min(13, dist * 0.25);
+      const sx = x1 + (dx / dist) * trim;
+      const sy = y1 + (dy / dist) * trim;
+      const ex = x2 - (dx / dist) * trim;
+      const ey = y2 - (dy / dist) * trim;
+
+      const bend = Math.min(24, dist * 0.14);
+      const mx = (sx + ex) / 2 - (dy / dist) * bend;
+      const my = (sy + ey) / 2 + (dx / dist) * bend;
+
+      const path = document.createElementNS(SVG_NS, "path");
+      path.setAttribute("d", `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`);
+      path.setAttribute("fill", "none");
+      path.setAttribute("stroke-linecap", "round");
+      if (edge.kind === "positive-tabindex") {
+        path.setAttribute("stroke", "#d97706");
+        path.setAttribute("stroke-width", "2.2");
+        path.setAttribute("stroke-dasharray", "5 4");
+        path.setAttribute("marker-end", "url(#rl-tab-arr-pos)");
+      } else if (edge.kind === "backjump" || edge.kind === "focus-trap") {
+        path.setAttribute("stroke", "#e11d48");
+        path.setAttribute("stroke-width", "2.4");
+        path.setAttribute("stroke-dasharray", "4 3");
+        path.setAttribute("marker-end", "url(#rl-tab-arr-warn)");
+      } else {
+        path.setAttribute("stroke", "rgba(2, 132, 199, 0.88)");
+        path.setAttribute("stroke-width", "2");
+        path.setAttribute("marker-end", "url(#rl-tab-arr-norm)");
+      }
+      svg.appendChild(path);
+    }
+    tabLayerEl.appendChild(svg);
+
+    for (const node of graph.nodes) {
+      if (node.by < -24 || node.by > vh + 24 || node.bx < -24 || node.bx > vw + 24) continue;
+      const left = Math.max(12, Math.min(vw - 14, Math.round(node.bx)));
+      const top = Math.max(12, Math.min(vh - 14, Math.round(node.by)));
+      const cls =
+        node.anomaly === "positive-tabindex"
+          ? "rl-tab-badge is-pos"
+          : node.anomaly === "backjump" || node.anomaly === "focus-trap"
+            ? "rl-tab-badge is-anomaly"
+            : "rl-tab-badge";
+      const note =
+        node.anomaly === "positive-tabindex"
+          ? ` · tabindex=${node.tabIndex} (overrides DOM order)`
+          : node.anomaly === "focus-trap"
+            ? " · focus escapes modal boundary"
+            : node.anomaly === "backjump"
+              ? " · visual back-jump"
+              : "";
+      const badge = el("button", {
+        type: "button",
+        class: cls,
+        style: { left: `${left}px`, top: `${top}px` },
+        title: `#${node.order} · ${node.label}${note}`,
+        text: node.tabIndex > 0 ? `${node.order}*` : String(node.order),
+        onMouseenter: () => node.element && actions.highlightElement(node.element),
+        onMouseleave: () => actions.clearHighlight(),
+        onClick: () => {
+          if (node.element) {
+            node.element.scrollIntoView({ behavior: "smooth", block: "center" });
+            actions.pulseElement(node.element);
+          }
+        },
+      });
+      tabLayerEl.appendChild(badge);
+    }
+
+    const s = graph.summary;
+    const legend = el("div", { class: "rl-tab-legend", role: "status" }, [
+      el("span", { class: "rl-tab-legend-dot is-norm" }),
+      el("span", {
+        class: "rl-mono",
+        text: t("auditTabOrderLegend", "Tab Order · {n} stops", { n: s.total }),
+      }),
+      s.anomalies > 0
+        ? el("span", {
+            class: "rl-tab-legend-warn rl-mono",
+            text: t("auditTabOrderAnomalies", "{n} jumps/traps", { n: s.anomalies }),
+          })
+        : null,
+      el("button", {
+        type: "button",
+        class: "rl-tab-legend-close",
+        title: t("close", "Close"),
+        text: "×",
+        onClick: () => setTabOrderEnabled(false),
+      }),
+    ]);
+    tabLayerEl.appendChild(legend);
+  }
+
   function close() {
     stopScan();
+    tabOrderOn = false;
+    clearTabOrderOverlay();
     resetScanUiRefs();
     if (drawerEl) {
       drawerEl.remove();
@@ -185,6 +424,21 @@ export function createAuditDrawer(root, { store, t, actions }) {
     const total = Math.max(1, rawNodes.length);
     const collected = [];
     const headingEntries = [];
+    const idEntries = [];
+
+    // Pre-index non-empty <label for="..."> targets once per pass for O(1) form-label lookup
+    const labelForSet = new Set();
+    if (document.body) {
+      const labels = document.body.querySelectorAll("label[for]");
+      for (let i = 0; i < labels.length; i += 1) {
+        const lbl = labels[i];
+        if (!lbl || isOverlayNode(lbl)) continue;
+        const targetId = String(lbl.getAttribute("for") || "").trim();
+        if (targetId && String(lbl.textContent || "").trim().length > 0) {
+          labelForSet.add(targetId);
+        }
+      }
+    }
 
     // Per-pass WeakMap caches turn repeated ancestor walks & style/rect reads into O(1) lookups
     const styleCache = new WeakMap();
@@ -244,6 +498,88 @@ export function createAuditDrawer(root, { store, t, actions }) {
           cache: overflowContainCache,
         });
 
+        // Track non-empty DOM ids for duplicate-id detection
+        const rawId = typeof node.getAttribute === "function" ? String(node.getAttribute("id") || "").trim() : "";
+        if (rawId) {
+          idEntries.push({
+            id: rawId,
+            element: node,
+            label: quickLabel(node),
+            selector: cssPath(node),
+          });
+        }
+
+        // 0. Specialized form-label & empty-link detectors (supersede generic "name" fail on same element)
+        let hasInputLabelFail = false;
+        if (tag === "input" || tag === "select" || tag === "textarea") {
+          const wrapLbl = typeof node.closest === "function" ? node.closest("label") : null;
+          const hasWrappingLabel = Boolean(wrapLbl && String(wrapLbl.textContent || "").trim().length > 0);
+          const il = auditFormLabelDescriptor({
+            tag,
+            inputType: node.getAttribute("type") || "",
+            id: rawId,
+            nameAttr: node.getAttribute("name") || "",
+            testId: node.getAttribute("data-testid") || "",
+            placeholder: node.getAttribute("placeholder") || "",
+            ariaLabel: node.getAttribute("aria-label") || "",
+            ariaLabelledByText: resolveLabelledByText(node),
+            title: node.getAttribute("title") || "",
+            hasWrappingLabel,
+            hasForLabel: Boolean(rawId && labelForSet.has(rawId)),
+            ariaHidden: node.getAttribute("aria-hidden") === "true",
+          });
+          if (il) {
+            hasInputLabelFail = true;
+            collected.push(formatFinding(il, node));
+          }
+        }
+
+        let hasEmptyLinkFail = false;
+        if (tag === "a") {
+          const imgAlt =
+            typeof node.querySelector === "function"
+              ? String(
+                  node.querySelector("img[alt]")?.getAttribute("alt") ||
+                    node.querySelector("svg > title")?.textContent ||
+                    ""
+                ).trim()
+              : "";
+          const elink = auditEmptyLinkDescriptor({
+            tag,
+            href: node.getAttribute("href") || "",
+            id: rawId,
+            testId: node.getAttribute("data-testid") || "",
+            text: node.innerText || node.textContent || "",
+            ariaLabel: node.getAttribute("aria-label") || "",
+            ariaLabelledByText: resolveLabelledByText(node),
+            title: node.getAttribute("title") || "",
+            imgAlt,
+            ariaHidden: node.getAttribute("aria-hidden") === "true",
+            tabIndex: node.getAttribute("tabindex") ?? 0,
+          });
+          if (elink) {
+            hasEmptyLinkFail = true;
+            collected.push(formatFinding(elink, node));
+          }
+        }
+
+        // 0b. Invalid ARIA role / unknown or misspelled aria-* attributes / invalid enum values
+        const roleAttr = node.getAttribute("role");
+        let ariaAttrs = null;
+        if (node.attributes && node.attributes.length > 0) {
+          for (let ai = 0; ai < node.attributes.length; ai += 1) {
+            const attr = node.attributes[ai];
+            if (attr && attr.name && attr.name.toLowerCase().startsWith("aria-")) {
+              if (!ariaAttrs) ariaAttrs = [];
+              ariaAttrs.push({ name: attr.name, value: attr.value });
+            }
+          }
+        }
+        if (roleAttr !== null || ariaAttrs) {
+          const ariaFinding = auditAriaDescriptor({ role: roleAttr || "", ariaAttrs: ariaAttrs || [] });
+          if (ariaFinding) collected.push(formatFinding(ariaFinding, node));
+        }
+
         // 1. Existing WCAG contrast, alt, accessible name, target size, viewport overflow, text clipping
         const rows = auditElement(node, {
           viewportBounds,
@@ -256,6 +592,7 @@ export function createAuditDrawer(root, { store, t, actions }) {
         });
         for (const r of rows) {
           if (r.status === "pass") continue;
+          if (r.check === "name" && (hasInputLabelFail || hasEmptyLinkFail)) continue;
           const extra =
             r.check === "overflow"
               ? {
@@ -325,8 +662,9 @@ export function createAuditDrawer(root, { store, t, actions }) {
 
     if (result.cancelled || token !== cancelToken) return null;
 
-    // Evaluate document-order heading hierarchy collected during the incremental pass
+    // Evaluate document-order heading hierarchy & duplicate DOM ids collected during the incremental pass
     const headingFindings = auditHeadingHierarchy(headingEntries).map((hf) => formatFinding(hf, hf.element));
+    const dupIdFindings = auditDuplicateIds(idEntries).map((df) => formatFinding(df, df.element));
 
     const rawOverflow = collected.filter((f) => f.check === "overflow");
     const nonOverflow = collected.filter((f) => f.check !== "overflow");
@@ -335,7 +673,7 @@ export function createAuditDrawer(root, { store, t, actions }) {
       delete cleaned._overflowMeta;
       return cleaned;
     });
-    return [...headingFindings, ...nonOverflow, ...prunedOverflow];
+    return [...headingFindings, ...dupIdFindings, ...nonOverflow, ...prunedOverflow];
   }
 
   async function runScan() {
@@ -650,6 +988,12 @@ export function createAuditDrawer(root, { store, t, actions }) {
     const filter = state.auditFilter || "all";
 
     const focusItems = [...(byCheck.focusOrder || []), ...(byCheck.focusVisible || [])];
+    const ariaFormsItems = [
+      ...(byCheck.inputLabel || []),
+      ...(byCheck.ariaInvalid || []),
+      ...(byCheck.duplicateId || []),
+      ...(byCheck.emptyLink || []),
+    ];
     const headingItems = byCheck.headingOrder || [];
     const mediaItems = [...(byCheck.imageCls || []), ...(byCheck.alt || [])];
     const nameItems = byCheck.name || [];
@@ -660,6 +1004,7 @@ export function createAuditDrawer(root, { store, t, actions }) {
       all: bpFiltered,
       contrast: byCheck.contrast || [],
       focus: focusItems,
+      ariaForms: ariaFormsItems,
       headingOrder: headingItems,
       media: mediaItems,
       name: nameItems,
@@ -667,6 +1012,7 @@ export function createAuditDrawer(root, { store, t, actions }) {
       overflow: overflowItems,
     };
     const visible = categoryMap[filter] || bpFiltered;
+    const safeFixes = selectSafeAutoFixFindings(allFindings);
 
     const head = el("div", { class: "rl-drawer-head" }, [
       el("div", { class: "rl-drawer-title" }, [
@@ -724,9 +1070,156 @@ export function createAuditDrawer(root, { store, t, actions }) {
           ])
         : null;
 
+    const toolsBar = !state.auditScanning
+      ? el("div", { class: "rl-audit-tools" }, [
+          el("button", {
+            class: `rl-btn is-sm${tabOrderOn ? " is-primary" : ""}`,
+            type: "button",
+            "aria-pressed": tabOrderOn ? "true" : "false",
+            title: t("auditTabOrderHint", "Show numbered keyboard Tab Order arrows & focus anomalies"),
+            text:
+              tabOrderOn && tabSummary
+                ? t("auditTabOrderBtnOn", "Tab Order ({n})", { n: tabSummary.total })
+                : t("auditTabOrderBtn", "Tab Order"),
+            onClick: () => setTabOrderEnabled(!tabOrderOn),
+          }),
+          el("button", {
+            class: `rl-btn is-sm${safeFixes.length > 0 ? " is-primary" : ""}`,
+            type: "button",
+            disabled: safeFixes.length === 0 ? "disabled" : null,
+            title: t(
+              "auditBatchSafeFixHint",
+              "Fix all safe contrast & image CLS dimensions at once and create one grouped handoff pin"
+            ),
+            text:
+              safeFixes.length > 0
+                ? t("auditBatchSafeFixBtn", "Apply safe fixes ({n})", { n: safeFixes.length })
+                : t("auditBatchSafeFixNone", "Safe fixes (0)"),
+            onClick: async () => {
+              if (!safeFixes.length || typeof actions.commitBatchSafeAuditFixes !== "function") return;
+              const applied = [];
+              const targets = [];
+              const tSet = new Set();
+              const selectors = [];
+              const sSet = new Set();
+              const sources = [];
+              const srcSet = new Set();
+              const changes = [];
+              const fixes = [];
+              const counts = { contrast: 0, imageCls: 0 };
+
+              for (const item of safeFixes) {
+                const target = item.element;
+                if (!target || !item.fix || target.isConnected === false) continue;
+                const res = applyAuditFixLive(target, item.fix);
+                if (!res.changes.length) continue;
+                const sel = item.selector || cssPath(target);
+                applied.push({ target, fix: item.fix, revert: res.revert });
+                if (!tSet.has(target)) {
+                  tSet.add(target);
+                  targets.push(target);
+                }
+                if (sel && !sSet.has(sel)) {
+                  sSet.add(sel);
+                  selectors.push(sel);
+                }
+                const src = inspectElementSource(target, { fresh: true });
+                if (src) {
+                  const key = `${src.component || ""}|${src.file || ""}|${src.line || ""}`;
+                  if (!srcSet.has(key)) {
+                    srcSet.add(key);
+                    sources.push(src);
+                  }
+                }
+                if (item.check === "contrast") counts.contrast += 1;
+                else if (item.check === "imageCls") counts.imageCls += 1;
+                const lbl = item.label || quickLabel(target);
+                for (const ch of res.changes) {
+                  changes.push({
+                    prop: safeFixes.length > 1 && lbl ? `${lbl} · ${ch.prop}` : ch.prop,
+                    before: ch.before,
+                    after: ch.after,
+                  });
+                }
+                fixes.push({
+                  check: String(item.check || item.fix.prop || "a11y"),
+                  prop: typeof item.fix.prop === "string" ? item.fix.prop : "",
+                  before: String(res.changes?.[0]?.before ?? item.fix.before ?? ""),
+                  after: String(item.fix.after ?? ""),
+                  selector: sel,
+                });
+              }
+
+              if (!applied.length) return;
+              const parts = [];
+              if (counts.contrast > 0) parts.push(`${counts.contrast} contrast`);
+              if (counts.imageCls > 0) parts.push(`${counts.imageCls} image CLS`);
+              const summaryLabel = parts.join(" + ") || `${applied.length} fixes`;
+              const primary = targets[0];
+              const rect = getViewportRect(primary) || primary.getBoundingClientRect();
+
+              await actions.commitBatchSafeAuditFixes({
+                targets,
+                summaryLabel,
+                count: applied.length,
+                revert: () => {
+                  for (let i = applied.length - 1; i >= 0; i -= 1) {
+                    try {
+                      applied[i].revert();
+                    } catch {
+                      // ignore
+                    }
+                  }
+                },
+                reapply: () => {
+                  const next = applied.map((it) => {
+                    const re = applyAuditFixLive(it.target, it.fix);
+                    return { target: it.target, fix: it.fix, revert: re.revert };
+                  });
+                  applied.length = 0;
+                  applied.push(...next);
+                },
+                draft: {
+                  kind: "group",
+                  tag: "a11y-batch",
+                  target: primary,
+                  targets,
+                  selector: selectors[0] || "",
+                  selectors,
+                  label: t("auditBatchFixLabel", "A11y Safe Fixes ({n})", { n: applied.length }),
+                  component: sources[0]?.component || null,
+                  source: sources[0] || null,
+                  sources: sources.length > 1 ? sources : undefined,
+                  comment: t(
+                    "auditBatchFixComment",
+                    "Applied {n} safe A11y fixes ({summary}) across {els} element(s). Persist these contrast and explicit image dimension fixes in source.",
+                    { n: applied.length, summary: summaryLabel, els: targets.length }
+                  ),
+                  changes,
+                  fixes,
+                  edits: {},
+                  silentToast: true,
+                  relX: 0.92,
+                  relY: 0.14,
+                  pageX: Math.round(rect.right + (window.scrollX || 0)),
+                  pageY: Math.round(rect.top + (window.scrollY || 0)),
+                },
+              });
+              if (rescanRaf) cancelAnimationFrame(rescanRaf);
+              rescanRaf = requestAnimationFrame(() => {
+                rescanRaf = 0;
+                if (!drawerEl) return;
+                triggerActiveRescan();
+              });
+            },
+          }),
+        ])
+      : null;
+
     const tabs = el("div", { class: "rl-drawer-tabs", role: "tablist" }, [
       catTab("all", t("all", "All"), bpFiltered.length, filter),
       catTab("contrast", t("a11yAuditGroupContrast", "Contrast"), (byCheck.contrast || []).length, filter),
+      catTab("ariaForms", t("auditTabAriaForms", "ARIA & Forms"), ariaFormsItems.length, filter),
       catTab("focus", t("auditTabFocus", "Focus"), focusItems.length, filter),
       catTab("headingOrder", t("auditTabHeadings", "Headings"), headingItems.length, filter),
       catTab("media", t("auditTabMedia", "CLS / Alt"), mediaItems.length, filter),
@@ -828,9 +1321,11 @@ export function createAuditDrawer(root, { store, t, actions }) {
 
     drawerEl.appendChild(head);
     if (progressBar) drawerEl.appendChild(progressBar);
+    if (toolsBar) drawerEl.appendChild(toolsBar);
     if (bpBar) drawerEl.appendChild(bpBar);
     drawerEl.appendChild(tabs);
     drawerEl.appendChild(body);
+    if (tabOrderOn) scheduleTabOrderSync();
   }
 
   function bpPill(id, label, count, current, uniqueCount) {

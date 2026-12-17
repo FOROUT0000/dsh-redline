@@ -921,6 +921,21 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     return applyAuditFixLive(target, finding.fix).revert;
   }
 
+  function registerLiveFixUndo(pin, entry, toastMsg) {
+    if (!pin || !pin.id) return;
+    liveFixReverts.set(pin.id, entry);
+    toasts.show(toastMsg, {
+      actionLabel: t("undo", "Undo"),
+      action: () => {
+        entry.revert();
+        liveFixReverts.delete(pin.id);
+        store.removePin(pin.id);
+        persistAnnotations(undefined, { cleared: true });
+        if (store.getState().mode === "audit") auditDrawer.runScan();
+      },
+    });
+  }
+
   async function commitAuditFix(target, finding) {
     if (!target || !finding || !finding.fix) return null;
     const preFixShot =
@@ -931,9 +946,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     const { prop, after, summary } = finding.fix;
 
     reticle.hide();
-    if (typeof target.scrollIntoView === "function") {
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
+    if (typeof target.scrollIntoView === "function") target.scrollIntoView({ behavior: "smooth", block: "center" });
     reticle.pulseElement(target, "fix");
     setTimeout(() => reticle.pulseElement(target, "fix"), 300);
 
@@ -969,19 +982,29 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       pageY: Math.round(rect.top + (window.scrollY || 0)),
     });
 
-    if (pin && pin.id) {
-      liveFixReverts.set(pin.id, { target, fix: finding.fix, revert: applied.revert });
-      toasts.show(t("liveFixApplied", "Live fix applied ({prop}) · Pin #{n}", { prop, n: pin.index }), {
-        actionLabel: t("undo", "Undo"),
-        action: () => {
-          applied.revert();
-          liveFixReverts.delete(pin.id);
-          store.removePin(pin.id);
-          persistAnnotations(undefined, { cleared: true });
-          if (store.getState().mode === "audit") auditDrawer.runScan();
-        },
-      });
-    }
+    registerLiveFixUndo(
+      pin,
+      { target, fix: finding.fix, revert: applied.revert },
+      t("liveFixApplied", "Live fix applied ({prop}) · Pin #{n}", { prop, n: pin?.index })
+    );
+    return pin;
+  }
+
+  async function commitBatchSafeAuditFixes(prepared) {
+    if (!prepared?.draft || !prepared.count) return null;
+    reticle.hide();
+    const list = prepared.targets || [];
+    for (let i = 0; i < Math.min(8, list.length); i += 1) reticle.pulseElement(list[i], "fix");
+    const pin = await addPinFromDraft(prepared.draft);
+    registerLiveFixUndo(
+      pin,
+      { revert: prepared.revert, reapply: prepared.reapply },
+      t("auditBatchFixAppliedToast", "Applied {n} safe fixes ({summary}) · Pin #{p}", {
+        n: prepared.count,
+        summary: prepared.summaryLabel || `${prepared.count} fixes`,
+        p: pin?.index,
+      })
+    );
     return pin;
   }
 
@@ -1364,7 +1387,10 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       toasts.show(t("deletedPinToast", "Deleted Pin #{n}", { n: removed.pin.index || "" }), {
         actionLabel: t("undo", "Undo"),
         action: () => {
-          if (liveEntry && liveEntry.target && liveEntry.fix) {
+          if (liveEntry?.reapply) {
+            liveEntry.reapply();
+            liveFixReverts.set(id, liveEntry);
+          } else if (liveEntry && liveEntry.target && liveEntry.fix) {
             const reapplied = applyAuditFixLive(liveEntry.target, liveEntry.fix);
             liveFixReverts.set(id, { target: liveEntry.target, fix: liveEntry.fix, revert: reapplied.revert });
           }
@@ -1528,6 +1554,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     },
     previewAuditFix,
     commitAuditFix,
+    commitBatchSafeAuditFixes,
     mountReproCard,
     prefetchChunk: (name) => {
       if (typeof name === "string" && name) {

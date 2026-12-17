@@ -392,7 +392,8 @@ export function applyAuditFixLive(target, fix, getStyle = typeof getComputedStyl
     undoSteps.push(() => {
       if (had && prev !== null && typeof target.setAttribute === "function") target.setAttribute(name, prev);
     });
-  } else if (fix.attrs && typeof fix.attrs === "object") {
+  }
+  if (fix.attrs && typeof fix.attrs === "object") {
     for (const [name, rawVal] of Object.entries(fix.attrs)) {
       const value = String(rawVal);
       const had = typeof target.hasAttribute === "function" ? target.hasAttribute(name) : false;
@@ -629,6 +630,10 @@ export function groupAuditFindings(findings) {
     "focusOrder",
     "focusVisible",
     "headingOrder",
+    "inputLabel",
+    "ariaInvalid",
+    "duplicateId",
+    "emptyLink",
     "imageCls",
     "alt",
     "name",

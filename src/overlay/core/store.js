@@ -222,7 +222,7 @@ export function createStore(initial = {}) {
     referenceLocked: false,
     referenceVisible: true,
     referenceMeta: null,
-    envSim: { colorScheme: "auto", zoom: 1, textSpacing: false, reducedMotion: false },
+    envSim: { colorScheme: "auto", zoom: 1, textSpacing: false, reducedMotion: false, vision: "none" },
     envSchemeRules: 0,
     envReflow: { horizontalOverflowPx: 0, clippedCount: 0, clipped: [] },
     settings: mergedSettings,

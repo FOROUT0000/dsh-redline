@@ -4,6 +4,8 @@ import {
   INTERACTIVE_STATES,
   ZOOM_PRESETS,
   COLOR_SCHEMES,
+  VISION_MODES,
+  VISION_LABELS,
   DEFAULT_ENV_SIM,
   normalizeEnvSim,
   isEnvSimActive,
@@ -17,6 +19,8 @@ export {
   INTERACTIVE_STATES,
   ZOOM_PRESETS,
   COLOR_SCHEMES,
+  VISION_MODES,
+  VISION_LABELS,
   DEFAULT_ENV_SIM,
   normalizeEnvSim,
   isEnvSimActive,
@@ -25,6 +29,30 @@ export {
   serializeSimStateForTransport,
   formatSimStateSummary,
 };
+
+export const VISION_SVG_HOST_ID = "dsh-redline-vision-svg";
+
+// sRGB 5x4 color-vision deficiency matrices (Viénot / Brettel / Rec.709 luminance)
+export const VISION_SVG_MATRICES = Object.freeze({
+  protanopia: "0.567 0.433 0 0 0 0.558 0.442 0 0 0 0 0.242 0.758 0 0 0 0 0 1 0",
+  deuteranopia: "0.625 0.375 0 0 0 0.700 0.300 0 0 0 0 0.300 0.700 0 0 0 0 0 1 0",
+  tritanopia: "0.950 0.050 0 0 0 0 0.433 0.567 0 0 0 0.475 0.525 0 0 0 0 0 1 0",
+  achromatopsia: "0.2126 0.7152 0.0722 0 0 0.2126 0.7152 0.0722 0 0 0.2126 0.7152 0.0722 0 0 0 0 0 1 0",
+});
+
+export function visionFilterIdFor(mode) {
+  return VISION_SVG_MATRICES[mode] ? `dsh-rl-vision-${mode}` : "";
+}
+
+export function buildVisionFilterRule(vision) {
+  if (!vision || vision === "none") return "";
+  if (vision === "blur") {
+    return "/* Simulated Low-Vision Blur */\nbody { filter: blur(2.2px) !important; }";
+  }
+  const fid = visionFilterIdFor(vision);
+  if (!fid) return "";
+  return `/* Simulated Color Vision Deficiency: ${vision} */\nbody { filter: url(#${fid}) !important; }`;
+}
 
 export const FORCE_STATE_CLASSES = Object.freeze({
   hover: "lr-force-hover",
@@ -548,6 +576,11 @@ export function buildPageEnvCss(envInput, options = {}) {
     );
   }
 
+  const visionRule = buildVisionFilterRule(env.vision);
+  if (visionRule) {
+    parts.push(visionRule);
+  }
+
   return parts.join("\n\n");
 }
 
@@ -622,6 +655,7 @@ export function scanReflowAndClipping(doc = globalThis.document, maxItems = 12) 
  */
 export function createPageEnvController(doc = globalThis.document) {
   let styleEl = null;
+  let visionSvgEl = null;
   let current = { ...DEFAULT_ENV_SIM };
   let schemeRulesMatched = 0;
 
@@ -631,6 +665,46 @@ export function createPageEnvController(doc = globalThis.document) {
   let origHadDarkClass = false;
   let origHadLightClass = false;
   let origBodyZoom = "";
+
+  function removeVisionSvg() {
+    if (visionSvgEl) {
+      visionSvgEl.remove();
+      visionSvgEl = null;
+    } else if (doc && typeof doc.getElementById === "function") {
+      const stale = doc.getElementById(VISION_SVG_HOST_ID);
+      if (stale) stale.remove();
+    }
+  }
+
+  function ensureVisionSvg(visionMode) {
+    const matrix = VISION_SVG_MATRICES[visionMode];
+    if (!matrix || !doc?.documentElement || typeof doc.createElementNS !== "function") {
+      removeVisionSvg();
+      return;
+    }
+    const fid = visionFilterIdFor(visionMode);
+    removeVisionSvg();
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = doc.createElementNS(ns, "svg");
+    svg.setAttribute("id", VISION_SVG_HOST_ID);
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("data-dsh-redline-ignore", "1");
+    svg.setAttribute("width", "0");
+    svg.setAttribute("height", "0");
+    svg.style.cssText = "position:fixed;width:0;height:0;pointer-events:none;overflow:hidden;";
+    const defs = doc.createElementNS(ns, "defs");
+    const filter = doc.createElementNS(ns, "filter");
+    filter.setAttribute("id", fid);
+    filter.setAttribute("color-interpolation-filters", "sRGB");
+    const fe = doc.createElementNS(ns, "feColorMatrix");
+    fe.setAttribute("type", "matrix");
+    fe.setAttribute("values", matrix);
+    filter.appendChild(fe);
+    defs.appendChild(filter);
+    svg.appendChild(defs);
+    doc.documentElement.appendChild(svg);
+    visionSvgEl = svg;
+  }
 
   function captureOriginals() {
     if (capturedOriginals || !doc?.documentElement || !doc?.body) return;
@@ -644,6 +718,7 @@ export function createPageEnvController(doc = globalThis.document) {
   }
 
   function restoreOriginals() {
+    removeVisionSvg();
     if (!capturedOriginals || !doc?.documentElement || !doc?.body) return;
     const html = doc.documentElement;
     html.style.colorScheme = origHtmlColorScheme;
@@ -655,6 +730,7 @@ export function createPageEnvController(doc = globalThis.document) {
     html.removeAttribute("data-lr-zoom");
     html.removeAttribute("data-lr-text-spacing");
     html.removeAttribute("data-lr-reduced-motion");
+    html.removeAttribute("data-lr-vision");
     doc.body.style.zoom = origBodyZoom;
     capturedOriginals = false;
   }
@@ -711,12 +787,20 @@ export function createPageEnvController(doc = globalThis.document) {
       html.removeAttribute("data-lr-zoom");
     }
 
-    // 3. Data attributes for styling hooks & testability
+    // 3. Data attributes & lightweight SVG vision filter defs
     if (current.textSpacing) html.setAttribute("data-lr-text-spacing", "1");
     else html.removeAttribute("data-lr-text-spacing");
 
     if (current.reducedMotion) html.setAttribute("data-lr-reduced-motion", "1");
     else html.removeAttribute("data-lr-reduced-motion");
+
+    if (current.vision && current.vision !== "none") {
+      html.setAttribute("data-lr-vision", current.vision);
+      ensureVisionSvg(current.vision);
+    } else {
+      html.removeAttribute("data-lr-vision");
+      removeVisionSvg();
+    }
 
     // 4. Inject scoped CSS sheet
     const cssText = buildPageEnvCss(current, { schemeMediaCss });

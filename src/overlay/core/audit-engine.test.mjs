@@ -9,6 +9,13 @@ import {
   auditHeadingHierarchy,
   extractHeadingEntry,
   auditImageClsDescriptor,
+  auditFormLabelDescriptor,
+  auditEmptyLinkDescriptor,
+  auditDuplicateIds,
+  auditAriaDescriptor,
+  SAFE_AUTO_FIX_CHECKS,
+  selectSafeAutoFixFindings,
+  computeTabOrderGraph,
   evaluateMediaQueryForWidth,
   isOverflowContainedByAncestor,
   pruneCascadeOverflowFindings,
@@ -338,5 +345,162 @@ test("memoized isOverflowContainedByAncestor and effectiveBackgroundColor avoid 
   assert.equal(entry.level, 3);
   assert.equal(entry.selector, "h3");
 });
+
+test("auditFormLabelDescriptor catches unlabeled inputs/selects/textareas and passes labeled or non-labeled types", () => {
+  const placeholderOnly = auditFormLabelDescriptor({
+    tag: "input",
+    inputType: "email",
+    placeholder: "Work email",
+    hasWrappingLabel: false,
+    hasForLabel: false,
+  });
+  assert.equal(placeholderOnly.check, "inputLabel");
+  assert.equal(placeholderOnly.status, "fail");
+  assert.equal(placeholderOnly.value, "placeholder only");
+  assert.equal(placeholderOnly.fix.attr.name, "aria-label");
+  assert.equal(placeholderOnly.fix.attr.value, "Work email");
+
+  const bareSelect = auditFormLabelDescriptor({ tag: "select", id: "country-select" });
+  assert.equal(bareSelect.check, "inputLabel");
+  assert.equal(bareSelect.value, "no <label>");
+  assert.match(bareSelect.fix.summary, /<label for="country-select">/);
+
+  assert.equal(auditFormLabelDescriptor({ tag: "input", inputType: "hidden" }), null);
+  assert.equal(auditFormLabelDescriptor({ tag: "input", inputType: "submit" }), null);
+  assert.equal(auditFormLabelDescriptor({ tag: "input", inputType: "text", hasForLabel: true }), null);
+  assert.equal(auditFormLabelDescriptor({ tag: "textarea", hasWrappingLabel: true }), null);
+  assert.equal(auditFormLabelDescriptor({ tag: "input", ariaLabel: "Search docs" }), null);
+});
+
+test("auditEmptyLinkDescriptor catches empty <a> links and derives suggested aria-label", () => {
+  const empty = auditEmptyLinkDescriptor({
+    tag: "a",
+    href: "/billing/invoices?tab=paid",
+    text: "   ",
+  });
+  assert.equal(empty.check, "emptyLink");
+  assert.equal(empty.status, "fail");
+  assert.equal(empty.fix.attr.name, "aria-label");
+  assert.equal(empty.fix.attr.value, "Open invoices");
+
+  assert.equal(auditEmptyLinkDescriptor({ tag: "a", text: "Pricing" }), null);
+  assert.equal(auditEmptyLinkDescriptor({ tag: "a", imgAlt: "Company logo" }), null);
+  assert.equal(auditEmptyLinkDescriptor({ tag: "a", ariaLabel: "GitHub repository" }), null);
+});
+
+test("auditDuplicateIds flags secondary occurrences and proposes collision-free replacement IDs", () => {
+  const findings = auditDuplicateIds([
+    { id: "modal-title", selector: "h2#modal-title", label: "h2#modal-title" },
+    { id: "modal-title", selector: "div.card > h2#modal-title", label: "h2#modal-title" },
+    { id: "modal-title-2", selector: "h3#modal-title-2", label: "h3#modal-title-2" },
+    { id: "modal-title", selector: "footer #modal-title", label: "h2#modal-title" },
+    { id: "unique-id", selector: "#unique-id", label: "#unique-id" },
+  ]);
+
+  assert.equal(findings.length, 2);
+  assert.equal(findings[0].check, "duplicateId");
+  assert.equal(findings[0].value, "#modal-title (×3)");
+  // modal-title-2 is already taken, so suggestion skips to modal-title-3 then modal-title-4
+  assert.equal(findings[0].fix.attr.value, "modal-title-3");
+  assert.equal(findings[1].fix.attr.value, "modal-title-4");
+});
+
+test("auditAriaDescriptor catches invalid/abstract roles, typo aria-* attrs, and invalid enum values with atomic live fix", () => {
+  const badRole = auditAriaDescriptor({ role: "clickable" });
+  assert.equal(badRole.check, "ariaInvalid");
+  assert.equal(badRole.fix.removeAttr, "role");
+
+  const abstractRole = auditAriaDescriptor({ role: "widget" });
+  assert.equal(abstractRole.check, "ariaInvalid");
+  assert.match(abstractRole.fix.summary, /Abstract ARIA role/);
+
+  const typoAttr = auditAriaDescriptor({
+    role: "button",
+    ariaAttrs: [{ name: "aria-labeledby", value: "hdr-1" }],
+  });
+  assert.equal(typoAttr.check, "ariaInvalid");
+  assert.equal(typoAttr.fix.removeAttr, "aria-labeledby");
+  assert.deepEqual(typoAttr.fix.attr, { name: "aria-labelledby", value: "hdr-1" });
+
+  // Verify applyAuditFixLive removes typo AND sets corrected attr, then reverts cleanly
+  const attrs = new Map([["aria-labeledby", "hdr-1"]]);
+  const mockEl = {
+    hasAttribute: (k) => attrs.has(k),
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    removeAttribute: (k) => attrs.delete(k),
+  };
+  const applied = applyAuditFixLive(mockEl, typoAttr.fix);
+  assert.equal(attrs.has("aria-labeledby"), false);
+  assert.equal(attrs.get("aria-labelledby"), "hdr-1");
+  applied.revert();
+  assert.equal(attrs.get("aria-labeledby"), "hdr-1");
+  assert.equal(attrs.has("aria-labelledby"), false);
+
+  const badEnum = auditAriaDescriptor({
+    ariaAttrs: [{ name: "aria-hidden", value: "yes" }],
+  });
+  assert.equal(badEnum.check, "ariaInvalid");
+  assert.equal(badEnum.fix.attr.value, "false");
+
+  // Valid ARIA passes
+  assert.equal(
+    auditAriaDescriptor({
+      role: "dialog",
+      ariaAttrs: [
+        { name: "aria-modal", value: "true" },
+        { name: "aria-labelledby", value: "dlg-title" },
+      ],
+    }),
+    null
+  );
+});
+
+test("selectSafeAutoFixFindings picks only deduplicated safe contrast and imageCls fixes", () => {
+  assert.deepEqual(SAFE_AUTO_FIX_CHECKS, ["contrast", "imageCls"]);
+  const el1 = { isConnected: true };
+  const el2 = { isConnected: true };
+  const detached = { isConnected: false };
+  const picked = selectSafeAutoFixFindings([
+    { check: "contrast", element: el1, fix: { prop: "color", after: "#111" } },
+    { check: "contrast", element: el1, fix: { prop: "color", after: "#111" } }, // duplicate
+    { check: "imageCls", element: el2, fix: { prop: "width / height", attrs: { width: "320", height: "180" } } },
+    { check: "contrast", element: detached, fix: { prop: "color", after: "#000" } }, // disconnected
+    { check: "inputLabel", element: el1, fix: { prop: "aria-label", after: "Email" } }, // not in safe batch set
+    { check: "overflow", element: el2, fix: { prop: "max-width", after: "100%" } }, // not in safe batch set
+  ]);
+  assert.equal(picked.length, 2);
+  assert.deepEqual(
+    picked.map((f) => f.check),
+    ["contrast", "imageCls"]
+  );
+});
+
+test("computeTabOrderGraph follows HTML tabindex order and flags positive tabindex, back-jumps, and modal escapes", () => {
+  const graph = computeTabOrderGraph([
+    { label: "btn-top", tabIndex: 0, domIndex: 0, inModal: false, rect: { left: 40, top: 80, width: 100, height: 32 } },
+    { label: "btn-bottom", tabIndex: 0, domIndex: 1, inModal: false, rect: { left: 40, top: 460, width: 100, height: 32 } },
+    { label: "btn-back-top", tabIndex: 0, domIndex: 2, inModal: false, rect: { left: 200, top: 120, width: 100, height: 32 } },
+    { label: "btn-pos-5", tabIndex: 5, domIndex: 3, inModal: false, rect: { left: 360, top: 320, width: 100, height: 32 } },
+    { label: "btn-modal", tabIndex: 0, domIndex: 4, inModal: true, rect: { left: 400, top: 200, width: 100, height: 32 } },
+    { label: "btn-neg", tabIndex: -1, domIndex: 5, inModal: false, rect: { left: 10, top: 10, width: 50, height: 20 } },
+  ]);
+
+  // Negative tabindex excluded; positive tabindex=5 jumps to order #1
+  assert.equal(graph.nodes.length, 5);
+  assert.deepEqual(
+    graph.nodes.map((n) => n.label),
+    ["btn-pos-5", "btn-top", "btn-bottom", "btn-back-top", "btn-modal"]
+  );
+  assert.equal(graph.nodes[0].anomaly, "positive-tabindex");
+  assert.equal(graph.edges[0].kind, "positive-tabindex");
+  assert.equal(graph.edges[2].kind, "backjump");
+  assert.equal(graph.edges[3].kind, "focus-trap");
+  assert.equal(graph.summary.positiveTabCount, 1);
+  assert.equal(graph.summary.backJumpCount, 1);
+  assert.equal(graph.summary.modalEscapeCount, 1);
+  assert.equal(graph.summary.anomalies, 3);
+});
+
 
 
