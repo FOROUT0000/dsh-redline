@@ -4846,7 +4846,7 @@
 
 /* @rl-chunk:reference */
 .rl-ref-panel {
-  width: min(340px, calc(100vw - 24px));
+  width: min(352px, calc(100vw - 24px));
   z-index: 66;
 }
 
@@ -4897,6 +4897,11 @@
   font-size: 11px;
   color: var(--rl-text-muted);
   line-height: 1.4;
+}
+
+.rl-ref-paste-btn {
+  width: 100%;
+  justify-content: center;
 }
 
 .rl-ref-samples {
@@ -4972,6 +4977,84 @@
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+}
+
+.rl-ref-fidelity-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 2px 1px 4px;
+}
+
+.rl-ref-fidelity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rl-ref-fidelity-text {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--rl-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.rl-ref-fidelity-strip[data-tier="high"] .rl-ref-fidelity-text {
+  color: var(--rl-emerald);
+}
+
+.rl-ref-fidelity-strip[data-tier="medium"] .rl-ref-fidelity-text {
+  color: var(--rl-amber);
+}
+
+.rl-ref-fidelity-strip[data-tier="low"] .rl-ref-fidelity-text {
+  color: var(--rl-ink);
+}
+
+.rl-ref-fidelity-strip[data-tier="loading"] .rl-ref-fidelity-text,
+.rl-ref-fidelity-strip[data-tier="idle"] .rl-ref-fidelity-text {
+  color: var(--rl-text-muted);
+}
+
+.rl-ref-rescan-btn {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+.rl-ref-fidelity-bar {
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--rl-recessed);
+  overflow: hidden;
+}
+
+.rl-ref-fidelity-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 2px;
+  background: var(--rl-text-muted);
+  transition: width 180ms var(--rl-ease), background-color 180ms var(--rl-ease);
+}
+
+.rl-ref-fidelity-strip[data-tier="high"] .rl-ref-fidelity-fill {
+  background: var(--rl-emerald);
+}
+
+.rl-ref-fidelity-strip[data-tier="medium"] .rl-ref-fidelity-fill {
+  background: var(--rl-amber);
+}
+
+.rl-ref-fidelity-strip[data-tier="low"] .rl-ref-fidelity-fill {
+  background: var(--rl-ink);
 }
 
 .rl-ref-primary-row {
@@ -5061,7 +5144,20 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 5px;
+}
+
+.rl-ref-blend-seg {
+  min-width: 0;
+  flex: 1;
+}
+
+.rl-ref-blend-seg .rl-seg-btn {
+  padding: 0 6px;
+  font-size: 11px;
+  flex: 1;
+  min-width: 0;
+  justify-content: center;
 }
 
 .rl-ref-split-btn.is-active,

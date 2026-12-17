@@ -83,6 +83,7 @@ const FEATURE_CHUNKS = {
     "ui/visual-diff.js",
   ],
   reference: [
+    "core/baseline-diff.js",
     "core/reference-overlay.js",
     "ui/reference-overlay.js",
   ],

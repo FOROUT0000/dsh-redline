@@ -1,17 +1,27 @@
 import { el, clear, svgIcon, makeDraggable } from "./dom-builder.js";
+import { pageKeyOf } from "../core/baseline-diff-meta.js";
+import { captureViewportShot, loadImageElement } from "../core/capture.js";
 import {
   REF_LAYER_ID,
   REF_SCALE_PRESETS,
+  REF_FIDELITY_SAMPLE_MAX_EDGE,
   clampRefOpacity,
   clampRefScale,
   clampSplitPos,
   normalizeBlendMode,
   createReferenceState,
+  applySavedCalibration,
   referenceDisplaySize,
   referenceViewportRect,
   convertAnchorMode,
   nudgeReference,
   alignReferenceToRect,
+  computeAlignmentDelta,
+  computeRefToViewportCrop,
+  computeReferenceFidelity,
+  estimateVisualOffsetDelta,
+  formatFidelitySummary,
+  extractClipboardImageSource,
   buildReferenceAnnotationMeta,
   decodeReferenceImageBlob,
   decodeReferenceDataUrl,
@@ -20,6 +30,7 @@ import {
 import { isEditableEventTarget } from "../core/hotkeys.js";
 
 const REF_CHROME_ID = `${REF_LAYER_ID}-chrome`;
+const LIVE_CACHE_TTL_MS = 30000;
 
 const LIGHT_LAYER_CSS = `
 #${REF_LAYER_ID} {
@@ -42,6 +53,16 @@ const LIGHT_LAYER_CSS = `
   pointer-events: none;
   user-select: none;
   -webkit-user-drag: none;
+  will-change: opacity, clip-path;
+}
+#${REF_LAYER_ID} .dsh-ref-heatmap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: none;
+  pointer-events: none;
+  user-select: none;
   will-change: opacity, clip-path;
 }
 #${REF_CHROME_ID} {
@@ -133,7 +154,56 @@ function currentScroll() {
   };
 }
 
-export function createReferenceOverlay(root, { store, t, actions, toasts, pageUrl }) {
+function nextAnimationFrame() {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => resolve());
+    } else {
+      setTimeout(resolve, 16);
+    }
+  });
+}
+
+function rectIoU(a, b) {
+  const x1 = Math.max(a.left, b.left);
+  const y1 = Math.max(a.top, b.top);
+  const x2 = Math.min(a.left + a.width, b.left + b.width);
+  const y2 = Math.min(a.top + a.height, b.top + b.height);
+  if (x2 <= x1 || y2 <= y1) return 0;
+  const inter = (x2 - x1) * (y2 - y1);
+  const union = a.width * a.height + b.width * b.height - inter;
+  return union > 0 ? inter / union : 0;
+}
+
+function findBestOverlappingPageElement(refRect) {
+  if (typeof document === "undefined" || typeof document.elementsFromPoint !== "function") return null;
+  const cx = Math.max(1, Math.min(window.innerWidth - 2, Math.round(refRect.left + refRect.width / 2)));
+  const cy = Math.max(1, Math.min(window.innerHeight - 2, Math.round(refRect.top + refRect.height / 2)));
+  let stack = [];
+  try {
+    stack = document.elementsFromPoint(cx, cy) || [];
+  } catch {
+    return null;
+  }
+  let best = null;
+  let bestScore = 0.45;
+  for (const node of stack) {
+    if (!node || node === document.documentElement || node === document.body) continue;
+    if (node.id === "dsh-redline-host" || node.id === REF_LAYER_ID || node.id === REF_CHROME_ID) continue;
+    if (node.dataset?.dshRedlineIgnore === "1") continue;
+    if (typeof node.closest === "function" && node.closest("[data-dsh-redline-ignore='1']")) continue;
+    const r = node.getBoundingClientRect();
+    if (r.width < 12 || r.height < 12) continue;
+    const score = rectIoU(refRect, r);
+    if (score > bestScore) {
+      bestScore = score;
+      best = r;
+    }
+  }
+  return best;
+}
+
+export function createReferenceOverlay(root, { store, t, actions, toasts, apiBase = "", pageUrl }) {
   const persistence = createReferenceStore();
   let ref = null;
   let panel = null;
@@ -143,14 +213,32 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
   let panelRefs = null;
   let persistTimer = null;
   let rafScrollId = 0;
+  let lastRouteKey = pageKeyOf(pageUrl());
+
+  // Live pixel-fidelity scoring & heatmap state
+  let liveShotCache = null; // { img, vw, vh, scrollX, scrollY, capturedAt }
+  let liveShotInFlight = null; // { promise, vw, vh, scrollX, scrollY }
+  let captureHideDepth = 0;
+  let refDecodedCache = null; // { src, img }
+  let fidelityRunSeq = 0;
+  let fidelityTimer = null;
+  let scrollSettleTimer = null;
+  let heatmapReady = false;
+  let fidelityState = {
+    status: "idle", // "idle" | "loading" | "ready" | "offscreen" | "error"
+    fidelity: null,
+    delta: null,
+    summary: "",
+  };
 
   // Dual Light-DOM layers directly under <html>:
-  // 1) layerEl holds the mockup image + direct CSS mix-blend-mode (difference/multiply) so it blends against real page pixels
-  // 2) frameEl (chrome) holds the outline, coordinate badge, resize handles, and split wipe knob un-inverted
+  // 1) layerEl holds the mockup image + heatmap canvas + CSS mix-blend-mode against real page pixels
+  // 2) frameEl (chrome) holds the outline, coordinate/fidelity badge, resize handles, and split wipe knob
   let layerStyleEl = null;
   let layerEl = null;
   let frameEl = null;
   let imgEl = null;
+  let heatmapCanvas = null;
   let coordEl = null;
   let splitLineEl = null;
   let handleEls = [];
@@ -195,9 +283,28 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
       layerStyleEl = null;
     }
     imgEl = null;
+    heatmapCanvas = null;
+    heatmapReady = false;
     coordEl = null;
     splitLineEl = null;
     handleEls = [];
+  }
+
+  function resetFidelityState({ clearLiveCache = false } = {}) {
+    fidelityRunSeq += 1;
+    if (fidelityTimer) {
+      clearTimeout(fidelityTimer);
+      fidelityTimer = null;
+    }
+    if (clearLiveCache) liveShotCache = null;
+    heatmapReady = false;
+    fidelityState = { status: "idle", fidelity: null, delta: null, summary: "" };
+    if (heatmapCanvas) {
+      const ctx = heatmapCanvas.getContext("2d");
+      if (ctx) ctx.clearRect(0, 0, heatmapCanvas.width, heatmapCanvas.height);
+      heatmapCanvas.style.display = "none";
+    }
+    syncFidelityUi();
   }
 
   function syncStoreMeta() {
@@ -215,6 +322,13 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
             blendMode: ref.blendMode,
             locked: ref.locked,
             visible: ref.visible,
+            fidelity: fidelityState.fidelity
+              ? {
+                  matchPercent: fidelityState.fidelity.matchPercent,
+                  changedPercent: fidelityState.fidelity.changedPercent,
+                  threshold: fidelityState.fidelity.threshold,
+                }
+              : null,
           }
         : null,
     });
@@ -223,11 +337,50 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
   function schedulePersist() {
     if (persistTimer) clearTimeout(persistTimer);
     if (!ref) return;
+    const url = pageUrl();
     const snapshot = { ...ref };
     persistTimer = setTimeout(() => {
       persistTimer = null;
-      void persistence.save(pageUrl(), snapshot);
+      void persistence.save(url, snapshot);
     }, 180);
+  }
+
+  function syncFidelityUi() {
+    if (!panelRefs || !panelRefs.fidelityStrip) return;
+    const { fidelityText, fidelityFill, fidelityStrip, rescanBtn } = panelRefs;
+    const status = fidelityState.status;
+
+    if (status === "ready" && fidelityState.fidelity) {
+      const tier = fidelityState.fidelity.tier || "medium";
+      fidelityStrip.dataset.tier = tier;
+      const text =
+        fidelityState.summary ||
+        formatFidelitySummary(fidelityState.fidelity, fidelityState.delta, {
+          alignedTemplate: t("refAlignedPct", "{pct}% aligned"),
+        });
+      fidelityText.textContent = text;
+      fidelityText.title = text;
+      fidelityFill.style.width = `${Math.max(0, Math.min(100, fidelityState.fidelity.matchPercent))}%`;
+      if (rescanBtn) rescanBtn.disabled = false;
+    } else if (status === "loading") {
+      fidelityStrip.dataset.tier = "loading";
+      fidelityText.textContent = fidelityState.summary || t("refAnalyzing", "Analyzing pixel match…");
+      fidelityText.title = fidelityText.textContent;
+      if (!fidelityState.fidelity) fidelityFill.style.width = "18%";
+      if (rescanBtn) rescanBtn.disabled = true;
+    } else if (status === "offscreen") {
+      fidelityStrip.dataset.tier = "idle";
+      fidelityText.textContent = "—";
+      fidelityText.title = "";
+      fidelityFill.style.width = "0%";
+      if (rescanBtn) rescanBtn.disabled = false;
+    } else {
+      fidelityStrip.dataset.tier = "idle";
+      fidelityText.textContent = t("refAnalyzing", "Analyzing pixel match…");
+      fidelityText.title = fidelityText.textContent;
+      fidelityFill.style.width = "0%";
+      if (rescanBtn) rescanBtn.disabled = false;
+    }
   }
 
   function updateStageTransform() {
@@ -237,28 +390,46 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
     const display = ref.visible ? "block" : "none";
     const xform = `translate3d(${rect.left}px, ${rect.top}px, 0)`;
     const blend = normalizeBlendMode(ref.blendMode);
+    const isHeatmap = blend === "heatmap";
+    const clipPath = ref.splitEnabled
+      ? `inset(0 ${Math.max(0, 100 - clampSplitPos(ref.splitPos))}% 0 0)`
+      : "";
+    const opacityStr = String(clampRefOpacity(ref.opacity));
 
     layerEl.style.display = display;
+    layerEl.style.visibility = captureHideDepth > 0 ? "hidden" : "";
     layerEl.style.transform = xform;
     layerEl.style.width = `${rect.width}px`;
     layerEl.style.height = `${rect.height}px`;
-    layerEl.style.mixBlendMode = blend;
+    layerEl.style.mixBlendMode = isHeatmap ? "normal" : blend;
 
     frameEl.style.display = display;
+    frameEl.style.visibility = captureHideDepth > 0 ? "hidden" : "";
     frameEl.style.transform = xform;
     frameEl.style.width = `${rect.width}px`;
     frameEl.style.height = `${rect.height}px`;
     frameEl.classList.toggle("is-unlocked", !ref.locked && ref.visible);
 
-    imgEl.style.opacity = String(clampRefOpacity(ref.opacity));
-    imgEl.style.filter = ref.invert ? "invert(1)" : "";
-    imgEl.style.clipPath = ref.splitEnabled
-      ? `inset(0 ${Math.max(0, 100 - clampSplitPos(ref.splitPos))}% 0 0)`
-      : "";
+    if (isHeatmap && heatmapCanvas && heatmapReady) {
+      imgEl.style.display = "none";
+      heatmapCanvas.style.display = "block";
+      heatmapCanvas.style.opacity = opacityStr;
+      heatmapCanvas.style.clipPath = clipPath;
+    } else {
+      imgEl.style.display = "block";
+      imgEl.style.opacity = opacityStr;
+      imgEl.style.filter = ref.invert ? "invert(1)" : "";
+      imgEl.style.clipPath = clipPath;
+      if (heatmapCanvas) heatmapCanvas.style.display = "none";
+    }
 
     if (coordEl) {
       coordEl.style.display = !ref.locked && ref.visible ? "block" : "none";
-      coordEl.textContent = `X ${Math.round(ref.x)} · Y ${Math.round(ref.y)} · ${Math.round(ref.scale * 100)}%`;
+      const pctPrefix =
+        fidelityState.status === "ready" && fidelityState.fidelity
+          ? `${fidelityState.fidelity.matchPercent.toFixed(1)}% · `
+          : "";
+      coordEl.textContent = `${pctPrefix}X ${Math.round(ref.x)} · Y ${Math.round(ref.y)} · ${Math.round(ref.scale * 100)}%`;
     }
 
     for (const h of handleEls) {
@@ -283,22 +454,30 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
         frameEl.classList.remove("is-unlocked", "is-dragging");
       }
       imgEl = null;
+      heatmapCanvas = null;
+      heatmapReady = false;
       coordEl = null;
       splitLineEl = null;
       handleEls = [];
       return;
     }
     ensureLightLayer();
-    if (!imgEl || imgEl.src !== ref.dataUrl) {
+    if (!imgEl || imgEl.dataset.srcKey !== ref.dataUrl) {
       layerEl.innerHTML = "";
       frameEl.innerHTML = "";
+      heatmapReady = false;
 
       imgEl = document.createElement("img");
       imgEl.className = "dsh-ref-img";
       imgEl.alt = ref.name || "Reference mockup";
       imgEl.draggable = false;
+      imgEl.dataset.srcKey = ref.dataUrl;
       imgEl.src = ref.dataUrl;
       layerEl.appendChild(imgEl);
+
+      heatmapCanvas = document.createElement("canvas");
+      heatmapCanvas.className = "dsh-ref-heatmap";
+      layerEl.appendChild(heatmapCanvas);
 
       coordEl = document.createElement("div");
       coordEl.className = "dsh-ref-coord";
@@ -323,6 +502,283 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
       frameEl.appendChild(splitLineEl);
     }
     updateStageTransform();
+  }
+
+  async function ensureRefDecodedImage(src) {
+    if (!src) return null;
+    if (refDecodedCache && refDecodedCache.src === src && refDecodedCache.img) {
+      return refDecodedCache.img;
+    }
+    const img = await loadImageElement(src);
+    refDecodedCache = { src, img };
+    return img;
+  }
+
+  async function captureLiveViewportForFidelity(forceFresh = false) {
+    const scroll = currentScroll();
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    if (
+      !forceFresh &&
+      liveShotCache &&
+      Date.now() - liveShotCache.capturedAt < LIVE_CACHE_TTL_MS &&
+      liveShotCache.vw === vw &&
+      liveShotCache.vh === vh &&
+      Math.abs(liveShotCache.scrollX - scroll.x) <= 2 &&
+      Math.abs(liveShotCache.scrollY - scroll.y) <= 2
+    ) {
+      return liveShotCache;
+    }
+    if (
+      liveShotInFlight &&
+      liveShotInFlight.vw === vw &&
+      liveShotInFlight.vh === vh &&
+      Math.abs(liveShotInFlight.scrollX - scroll.x) <= 2 &&
+      Math.abs(liveShotInFlight.scrollY - scroll.y) <= 2
+    ) {
+      return liveShotInFlight.promise;
+    }
+
+    const run = (async () => {
+      captureHideDepth += 1;
+      if (layerEl) layerEl.style.visibility = "hidden";
+      if (frameEl) frameEl.style.visibility = "hidden";
+      try {
+        await nextAnimationFrame();
+        const shot = await captureViewportShot({
+          apiBase,
+          preset: "fast",
+          timeoutMs: 6000,
+        });
+        if (!shot || !shot.dataUrl) return null;
+        const img = await loadImageElement(shot.dataUrl);
+        liveShotCache = {
+          img,
+          vw,
+          vh,
+          scrollX: scroll.x,
+          scrollY: scroll.y,
+          capturedAt: Date.now(),
+        };
+        return liveShotCache;
+      } catch {
+        return null;
+      } finally {
+        captureHideDepth = Math.max(0, captureHideDepth - 1);
+        if (captureHideDepth === 0) {
+          if (layerEl) layerEl.style.visibility = "";
+          if (frameEl) frameEl.style.visibility = "";
+        }
+      }
+    })();
+
+    const entry = { promise: run, vw, vh, scrollX: scroll.x, scrollY: scroll.y };
+    liveShotInFlight = entry;
+    try {
+      return await run;
+    } finally {
+      if (liveShotInFlight === entry) liveShotInFlight = null;
+    }
+  }
+
+  function resolveGeometricDelta(refState, refRect, scroll, refData, liveData, sampleW, sampleH, crop) {
+    if (refState.targetSelector && typeof document !== "undefined") {
+      try {
+        const elTarget = document.querySelector(refState.targetSelector);
+        if (elTarget && elTarget.isConnected) {
+          const r = elTarget.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {
+            return computeAlignmentDelta(refState, r, scroll);
+          }
+        }
+      } catch {
+      }
+    }
+    const overlapRect = findBestOverlappingPageElement(refRect);
+    if (overlapRect) {
+      return computeAlignmentDelta(refState, overlapRect, scroll);
+    }
+    const est = estimateVisualOffsetDelta(
+      refData,
+      liveData,
+      sampleW,
+      sampleH,
+      crop.viewportClip.width,
+      crop.viewportClip.height,
+      20
+    );
+    return { dx: est.dx, dy: est.dy };
+  }
+
+  function paintHeatmapOverlay(diffRgba, sampleW, sampleH, crop) {
+    if (!heatmapCanvas || typeof document === "undefined") return false;
+    try {
+      const patchCanvas = document.createElement("canvas");
+      patchCanvas.width = sampleW;
+      patchCanvas.height = sampleH;
+      const pCtx = patchCanvas.getContext("2d");
+      if (!pCtx) return false;
+      const imgData =
+        typeof ImageData === "function"
+          ? new ImageData(new Uint8ClampedArray(diffRgba), sampleW, sampleH)
+          : (() => {
+              const d = pCtx.createImageData(sampleW, sampleH);
+              d.data.set(diffRgba);
+              return d;
+            })();
+      pCtx.putImageData(imgData, 0, 0);
+
+      const maxFull = 960;
+      const rawFullW = Math.max(sampleW, Math.round(sampleW / Math.max(0.05, crop.refNorm.w)));
+      const rawFullH = Math.max(sampleH, Math.round(sampleH / Math.max(0.05, crop.refNorm.h)));
+      const down = Math.min(1, maxFull / Math.max(rawFullW, rawFullH, 1));
+      const fullW = Math.max(4, Math.round(rawFullW * down));
+      const fullH = Math.max(4, Math.round(rawFullH * down));
+
+      heatmapCanvas.width = fullW;
+      heatmapCanvas.height = fullH;
+      const hCtx = heatmapCanvas.getContext("2d");
+      if (!hCtx) return false;
+      hCtx.clearRect(0, 0, fullW, fullH);
+      hCtx.drawImage(
+        patchCanvas,
+        Math.round(crop.refNorm.x * fullW),
+        Math.round(crop.refNorm.y * fullH),
+        Math.max(1, Math.round(crop.refNorm.w * fullW)),
+        Math.max(1, Math.round(crop.refNorm.h * fullH))
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function computeLiveFidelity({ forceCapture = false } = {}) {
+    if (!ref || !ref.visible || typeof document === "undefined") return null;
+    const runId = ++fidelityRunSeq;
+    const snapRef = ref;
+    const scroll = currentScroll();
+    const viewport = { width: window.innerWidth || 1280, height: window.innerHeight || 800 };
+    const refRect = referenceViewportRect(snapRef, scroll);
+    const crop = computeRefToViewportCrop(refRect, viewport);
+
+    if (!crop) {
+      fidelityState = { status: "offscreen", fidelity: null, delta: null, summary: "" };
+      heatmapReady = false;
+      syncFidelityUi();
+      updateStageTransform();
+      return null;
+    }
+
+    if (forceCapture || !fidelityState.fidelity) {
+      fidelityState = { ...fidelityState, status: "loading" };
+      syncFidelityUi();
+    }
+
+    const [liveShot, refImg] = await Promise.all([
+      captureLiveViewportForFidelity(forceCapture),
+      ensureRefDecodedImage(snapRef.dataUrl).catch(() => null),
+    ]);
+
+    if (runId !== fidelityRunSeq || !ref || ref.id !== snapRef.id) return null;
+    if (!liveShot || !liveShot.img || !refImg) {
+      fidelityState = { ...fidelityState, status: "error" };
+      syncFidelityUi();
+      return null;
+    }
+
+    const clipW = crop.viewportClip.width;
+    const clipH = crop.viewportClip.height;
+    const sampleScale = Math.min(1, REF_FIDELITY_SAMPLE_MAX_EDGE / Math.max(clipW, clipH, 1));
+    const sampleW = Math.max(4, Math.round(clipW * sampleScale));
+    const sampleH = Math.max(4, Math.round(clipH * sampleScale));
+
+    try {
+      const refCanvas = document.createElement("canvas");
+      refCanvas.width = sampleW;
+      refCanvas.height = sampleH;
+      const refCtx = refCanvas.getContext("2d", { willReadFrequently: true });
+
+      const liveCanvas = document.createElement("canvas");
+      liveCanvas.width = sampleW;
+      liveCanvas.height = sampleH;
+      const liveCtx = liveCanvas.getContext("2d", { willReadFrequently: true });
+
+      if (!refCtx || !liveCtx) return null;
+
+      const rNatW = refImg.naturalWidth || refImg.width || snapRef.naturalWidth || 1;
+      const rNatH = refImg.naturalHeight || refImg.height || snapRef.naturalHeight || 1;
+      refCtx.clearRect(0, 0, sampleW, sampleH);
+      refCtx.drawImage(
+        refImg,
+        crop.refNorm.x * rNatW,
+        crop.refNorm.y * rNatH,
+        Math.max(1, crop.refNorm.w * rNatW),
+        Math.max(1, crop.refNorm.h * rNatH),
+        0,
+        0,
+        sampleW,
+        sampleH
+      );
+
+      const lNatW = liveShot.img.naturalWidth || liveShot.img.width || 1;
+      const lNatH = liveShot.img.naturalHeight || liveShot.img.height || 1;
+      liveCtx.clearRect(0, 0, sampleW, sampleH);
+      liveCtx.drawImage(
+        liveShot.img,
+        crop.vpNorm.x * lNatW,
+        crop.vpNorm.y * lNatH,
+        Math.max(1, crop.vpNorm.w * lNatW),
+        Math.max(1, crop.vpNorm.h * lNatH),
+        0,
+        0,
+        sampleW,
+        sampleH
+      );
+
+      const refData = refCtx.getImageData(0, 0, sampleW, sampleH).data;
+      const liveData = liveCtx.getImageData(0, 0, sampleW, sampleH).data;
+      const result = computeReferenceFidelity(refData, liveData, { threshold: 22 });
+
+      if (runId !== fidelityRunSeq || !ref || ref.id !== snapRef.id) return null;
+
+      const geomDelta = resolveGeometricDelta(snapRef, refRect, scroll, refData, liveData, sampleW, sampleH, crop);
+      const summary = formatFidelitySummary(result, geomDelta, {
+        alignedTemplate: t("refAlignedPct", "{pct}% aligned"),
+      });
+
+      heatmapReady = paintHeatmapOverlay(result.diffRgba, sampleW, sampleH, crop);
+      fidelityState = {
+        status: "ready",
+        fidelity: result,
+        delta: geomDelta,
+        summary,
+      };
+      syncFidelityUi();
+      updateStageTransform();
+      syncStoreMeta();
+      return fidelityState;
+    } catch {
+      fidelityState = { ...fidelityState, status: "error" };
+      syncFidelityUi();
+      return null;
+    }
+  }
+
+  function scheduleFidelityCompute({ forceCapture = false, immediate = false } = {}) {
+    if (!ref || !ref.visible) return;
+    if (fidelityTimer) {
+      clearTimeout(fidelityTimer);
+      fidelityTimer = null;
+    }
+    if (immediate) {
+      void computeLiveFidelity({ forceCapture });
+      return;
+    }
+    fidelityTimer = setTimeout(() => {
+      fidelityTimer = null;
+      void computeLiveFidelity({ forceCapture });
+    }, forceCapture ? 180 : 80);
   }
 
   function startMoveDrag(ev) {
@@ -416,16 +872,21 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
 
   function onStagePointerUp() {
     if (!activeDrag) return;
+    const finishedType = activeDrag.type;
     activeDrag = null;
     frameEl?.classList.remove("is-dragging");
     window.removeEventListener("pointermove", onStagePointerMove, true);
     window.removeEventListener("pointerup", onStagePointerUp, true);
     syncStoreMeta();
     schedulePersist();
+    if (finishedType === "move" || finishedType === "resize") {
+      scheduleFidelityCompute({ forceCapture: false });
+    }
   }
 
   function applyPatch(patch, { rebuildPanel = false } = {}) {
     if (!ref) return;
+    const prev = ref;
     ref = createReferenceState({ ...ref, ...patch });
     mountStage();
     syncStoreMeta();
@@ -435,16 +896,33 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
     } else {
       syncPanelInPlace();
     }
+    const geometryChanged =
+      prev.x !== ref.x ||
+      prev.y !== ref.y ||
+      prev.scale !== ref.scale ||
+      prev.scrollAnchored !== ref.scrollAnchored ||
+      prev.targetSelector !== ref.targetSelector;
+    const switchedToHeatmap = prev.blendMode !== "heatmap" && ref.blendMode === "heatmap";
+    const becameVisible = !prev.visible && ref.visible;
+    if (geometryChanged) {
+      scheduleFidelityCompute({ forceCapture: false });
+    } else if ((switchedToHeatmap && !heatmapReady) || becameVisible) {
+      scheduleFidelityCompute({ forceCapture: !liveShotCache, immediate: switchedToHeatmap });
+    }
   }
 
-  async function loadImageObject(decoded, { alignTarget = null, alignMode = "match-width", selector = "" } = {}) {
+  async function loadImageObject(
+    decoded,
+    { alignTarget = null, alignMode = "match-width", selector = "", preserveCalibration = true } = {}
+  ) {
     if (!decoded || !decoded.dataUrl) {
       toasts?.show(t("refInvalidImage", "Could not read image — paste or drop a PNG, JPEG, WebP, or SVG"));
       return null;
     }
+    const url = pageUrl();
+    lastRouteKey = pageKeyOf(url);
     const scroll = currentScroll();
     let initialScale = 1;
-    // Smart auto-fit if mockup is wider than viewport on first drop
     if (!alignTarget && decoded.naturalWidth > window.innerWidth * 0.92) {
       initialScale = clampRefScale((window.innerWidth * 0.85) / decoded.naturalWidth);
     }
@@ -470,6 +948,7 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
       splitPos: 50,
     });
 
+    let restoredCal = false;
     if (alignTarget && typeof alignTarget.getBoundingClientRect === "function") {
       const rect = alignTarget.getBoundingClientRect();
       nextRef = alignReferenceToRect(nextRef, rect, {
@@ -477,19 +956,33 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
         scroll,
         selector,
       });
+    } else if (preserveCalibration) {
+      const savedCal = ref || (await persistence.loadCalibration(url));
+      if (savedCal) {
+        nextRef = applySavedCalibration(nextRef, savedCal);
+        restoredCal = true;
+      }
     }
 
+    refDecodedCache = null;
+    resetFidelityState({ clearLiveCache: false });
     ref = nextRef;
     mountStage();
     syncStoreMeta();
-    void persistence.save(pageUrl(), ref);
+    void persistence.save(url, ref);
     store.setState({ referenceOpen: true });
     renderPanel();
+    scheduleFidelityCompute({ forceCapture: !liveShotCache, immediate: true });
     toasts?.show(
-      t("refLoaded", "Reference loaded ({w}×{h}) · Drag or nudge with arrows", {
-        w: ref.naturalWidth,
-        h: ref.naturalHeight,
-      })
+      restoredCal
+        ? t("refPasteCalibrated", "Frame loaded ({w}×{h}) · route calibration restored", {
+            w: ref.naturalWidth,
+            h: ref.naturalHeight,
+          })
+        : t("refLoaded", "Reference loaded ({w}×{h}) · Drag or nudge with arrows", {
+            w: ref.naturalWidth,
+            h: ref.naturalHeight,
+          })
     );
     return ref;
   }
@@ -500,7 +993,10 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
     return loadImageObject(decoded, opts);
   }
 
-  async function loadFromDataUrl(dataUrl, { name = "figma-spec.svg", targetSelector = "", alignMode = "match-width" } = {}) {
+  async function loadFromDataUrl(
+    dataUrl,
+    { name = "figma-spec.svg", targetSelector = "", alignMode = "match-width", preserveCalibration = false } = {}
+  ) {
     const decoded = await decodeReferenceDataUrl(dataUrl, name);
     let alignTarget = null;
     if (targetSelector && typeof document !== "undefined") {
@@ -515,7 +1011,46 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
         alignTarget.scrollIntoView({ behavior: "instant", block: "center" });
       }
     }
-    return loadImageObject(decoded, { alignTarget, alignMode, selector: targetSelector });
+    return loadImageObject(decoded, {
+      alignTarget,
+      alignMode,
+      selector: targetSelector,
+      preserveCalibration: preserveCalibration && !alignTarget,
+    });
+  }
+
+  async function pasteFromClipboardApi() {
+    if (typeof navigator === "undefined" || !navigator.clipboard || typeof navigator.clipboard.read !== "function") {
+      toasts?.show(t("refDropTitle", "Paste (Ctrl+V), drop, or choose mockup"));
+      return null;
+    }
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imgType = (item.types || []).find((mime) => mime.startsWith("image/"));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          if (blob) {
+            return await loadFromFile(blob, { preserveCalibration: true });
+          }
+        }
+        if (Array.isArray(item.types) && item.types.includes("text/plain")) {
+          const textBlob = await item.getType("text/plain");
+          const text = (await textBlob.text()).trim();
+          if (/^<svg[\s>]/i.test(text) && /<\/svg>\s*$/i.test(text)) {
+            return await loadFromDataUrl(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`, {
+              name: "figma-frame.svg",
+              preserveCalibration: true,
+            });
+          }
+        }
+      }
+      toasts?.show(t("refInvalidImage", "Could not read image — paste or drop a PNG, JPEG, WebP, or SVG"));
+      return null;
+    } catch {
+      toasts?.show(t("refDropTitle", "Paste (Ctrl+V), drop, or choose mockup"));
+      return null;
+    }
   }
 
   function alignToElement(targetEl, selector = "", mode = "match-width") {
@@ -530,14 +1065,17 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
     syncStoreMeta();
     schedulePersist();
     syncPanelInPlace();
+    scheduleFidelityCompute({ forceCapture: false });
     toasts?.show(t("refAligned", "Mockup aligned to element"));
   }
 
   function clearReference() {
     ref = null;
+    refDecodedCache = null;
+    resetFidelityState({ clearLiveCache: false });
     mountStage();
     syncStoreMeta();
-    void persistence.remove(pageUrl());
+    void persistence.remove(pageUrl(), { keepCalibration: true });
     renderPanel();
     toasts?.show(t("refRemoved", "Reference overlay cleared"));
   }
@@ -589,6 +1127,8 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
     panelRefs.anchorBtn.textContent = ref.scrollAnchored
       ? t("refAnchorScroll", "Scroll-Anchored")
       : t("refAnchorFixed", "Viewport-Fixed");
+
+    syncFidelityUi();
   }
 
   function closePanel() {
@@ -613,7 +1153,7 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
       fileInput.addEventListener("change", () => {
         const file = fileInput.files?.[0];
         fileInput.value = "";
-        if (file) void loadFromFile(file);
+        if (file) void loadFromFile(file, { preserveCalibration: true });
       });
       root.appendChild(fileInput);
     }
@@ -683,6 +1223,17 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
       );
       body.appendChild(dropZone);
 
+      const pasteActionBtn = el(
+        "button",
+        {
+          class: "rl-btn is-sm rl-ref-paste-btn",
+          type: "button",
+          onClick: () => void pasteFromClipboardApi(),
+        },
+        [svgIcon("copy", 13), el("span", { text: t("refPasteBtn", "Paste PNG (Ctrl+V)") })]
+      );
+      body.appendChild(pasteActionBtn);
+
       const hostSamples = Array.isArray(window.__LR_REFERENCE_SAMPLES__) ? window.__LR_REFERENCE_SAMPLES__ : [];
       if (hostSamples.length > 0) {
         const samplesWrap = el("div", { class: "rl-ref-samples" }, [
@@ -724,6 +1275,18 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
         [svgIcon(ref.visible ? "eye" : "eyeOff", 14)]
       );
 
+      const pasteIconBtn = el(
+        "button",
+        {
+          class: "rl-icon-btn",
+          type: "button",
+          title: t("refPasteBtn", "Paste PNG (Ctrl+V)"),
+          "aria-label": t("refPasteBtn", "Paste PNG (Ctrl+V)"),
+          onClick: () => void pasteFromClipboardApi(),
+        },
+        [svgIcon("copy", 13)]
+      );
+
       const replaceBtn = el(
         "button",
         {
@@ -761,7 +1324,26 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
           el("div", { class: "rl-ref-asset-name", title: ref.name, text: ref.name }),
           sizeReadout,
         ]),
-        el("div", { class: "rl-ref-asset-actions" }, [visBtn, replaceBtn, removeBtn]),
+        el("div", { class: "rl-ref-asset-actions" }, [visBtn, pasteIconBtn, replaceBtn, removeBtn]),
+      ]);
+
+      // Quantitative Pixel-Match Fidelity Strip (unboxed tabular numerals + precision hairline meter)
+      const fidelityText = el("span", { class: "rl-mono rl-ref-fidelity-text" });
+      const rescanBtn = el(
+        "button",
+        {
+          class: "rl-icon-btn rl-ref-rescan-btn",
+          type: "button",
+          title: t("refRescan", "Recalculate pixel match"),
+          "aria-label": t("refRescan", "Recalculate pixel match"),
+          onClick: () => scheduleFidelityCompute({ forceCapture: true, immediate: true }),
+        },
+        [svgIcon("refresh", 12)]
+      );
+      const fidelityFill = el("div", { class: "rl-ref-fidelity-fill" });
+      const fidelityStrip = el("div", { class: "rl-ref-fidelity-strip", "data-tier": "idle" }, [
+        el("div", { class: "rl-ref-fidelity-head" }, [fidelityText, rescanBtn]),
+        el("div", { class: "rl-ref-fidelity-bar" }, [fidelityFill]),
       ]);
 
       const lockIconSlot = el("span", { class: "rl-ref-btn-icon" });
@@ -865,11 +1447,12 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
         scaleRange,
       ]);
 
-      // Compare Blend Mode & Split Curtain
+      // Compare Blend Mode (Onion | Diff | Multiply | Heatmap) & Split Curtain
       const blendDefs = [
         { mode: "normal", label: t("refModeOnion", "Onion") },
         { mode: "difference", label: t("refModeDiff", "Diff") },
         { mode: "multiply", label: t("refModeMultiply", "Multiply") },
+        { mode: "heatmap", label: t("refModeHeatmap", "Heatmap") },
       ];
       const blendBtns = blendDefs.map((def) => {
         const btn = el("button", {
@@ -913,7 +1496,7 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
         el("div", { class: "rl-ref-compare-row" }, [
           el(
             "div",
-            { class: "rl-seg-sm", role: "group", "aria-label": t("refBlendAria", "Comparison blend mode") },
+            { class: "rl-seg-sm rl-ref-blend-seg", role: "group", "aria-label": t("refBlendAria", "Comparison blend mode") },
             blendBtns.map((b) => b.btn)
           ),
           splitToggle,
@@ -952,6 +1535,7 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
           syncStoreMeta();
           schedulePersist();
           syncPanelInPlace();
+          scheduleFidelityCompute({ forceCapture: false });
         },
       });
 
@@ -982,6 +1566,7 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
             splitPos: 50,
             locked: false,
             visible: true,
+            targetSelector: "",
           });
         },
       });
@@ -1000,6 +1585,7 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
       ]);
 
       body.appendChild(assetBar);
+      body.appendChild(fidelityStrip);
       body.appendChild(primaryActions);
       body.appendChild(opacityBlock);
       body.appendChild(scaleBlock);
@@ -1008,6 +1594,10 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
 
       panelRefs = {
         sizeReadout,
+        fidelityStrip,
+        fidelityText,
+        fidelityFill,
+        rescanBtn,
         opacityVal,
         opacityRange,
         scaleVal,
@@ -1031,9 +1621,9 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
     panel.appendChild(body);
     root.appendChild(panel);
 
-    const panelW = Math.min(340, Math.max(280, window.innerWidth - 24));
+    const panelW = Math.min(352, Math.max(280, window.innerWidth - 24));
     const defaultTop = window.innerWidth <= 520 ? 14 : 72;
-    const maxH = Math.min(580, Math.max(280, window.innerHeight - defaultTop - 92));
+    const maxH = Math.min(620, Math.max(280, window.innerHeight - defaultTop - 92));
     panel.style.maxHeight = `${Math.round(maxH)}px`;
     if (prevLeft && prevTop) {
       panel.style.left = prevLeft;
@@ -1066,27 +1656,37 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
 
   function onScrollOrResize() {
     if (!ref || !ref.visible) return;
-    if (rafScrollId) return;
-    rafScrollId = requestAnimationFrame(() => {
-      rafScrollId = 0;
-      updateStageTransform();
-    });
+    if (!rafScrollId) {
+      rafScrollId = requestAnimationFrame(() => {
+        rafScrollId = 0;
+        updateStageTransform();
+      });
+    }
+    if (scrollSettleTimer) clearTimeout(scrollSettleTimer);
+    scrollSettleTimer = setTimeout(() => {
+      scrollSettleTimer = null;
+      if (ref && ref.visible) {
+        scheduleFidelityCompute({ forceCapture: true });
+      }
+    }, 240);
   }
 
   function onPaste(ev) {
     const state = store.getState();
     if (!state.referenceOpen || state.minimized) return;
-    if (isEditableEventTarget(ev)) return;
-    const items = ev.clipboardData?.items;
-    if (!items) return;
-    for (const item of Array.from(items)) {
-      if (item.type && item.type.startsWith("image/")) {
-        const blob = item.getAsFile();
-        if (!blob) continue;
-        ev.preventDefault();
-        void loadFromFile(blob);
-        return;
-      }
+    const source = extractClipboardImageSource(ev.clipboardData);
+    if (!source) return;
+    const insidePanel = Boolean(panel && typeof ev.composedPath === "function" && ev.composedPath().includes(panel));
+    if (!insidePanel && isEditableEventTarget(ev)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (source.kind === "blob") {
+      void loadFromFile(source.blob, { preserveCalibration: true });
+    } else if (source.kind === "dataUrl") {
+      void loadFromDataUrl(source.dataUrl, {
+        name: source.name || "figma-frame.svg",
+        preserveCalibration: true,
+      });
     }
   }
 
@@ -1126,7 +1726,7 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
     const imageFile = Array.from(files).find((f) => f.type && f.type.startsWith("image/"));
     if (!imageFile) return;
     ev.preventDefault();
-    void loadFromFile(imageFile);
+    void loadFromFile(imageFile, { preserveCalibration: true });
   }
 
   function onKeyDown(ev) {
@@ -1147,15 +1747,38 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
     updateStageTransform();
     syncPanelInPlace();
     schedulePersist();
+    scheduleFidelityCompute({ forceCapture: false });
+  }
+
+  async function syncRouteIfChanged() {
+    const nextKey = pageKeyOf(pageUrl());
+    if (nextKey === lastRouteKey) return;
+    lastRouteKey = nextKey;
+    ref = null;
+    refDecodedCache = null;
+    resetFidelityState({ clearLiveCache: true });
+    await hydrate();
+    if (!ref) {
+      mountStage();
+      syncStoreMeta();
+      if (store.getState().referenceOpen) renderPanel();
+    }
+  }
+
+  function onPopState() {
+    void syncRouteIfChanged();
   }
 
   async function hydrate() {
-    const saved = await persistence.load(pageUrl());
+    const url = pageUrl();
+    lastRouteKey = pageKeyOf(url);
+    const saved = await persistence.load(url);
     if (saved && saved.dataUrl) {
       ref = saved;
       mountStage();
       syncStoreMeta();
       if (store.getState().referenceOpen) renderPanel();
+      scheduleFidelityCompute({ forceCapture: true });
     }
   }
 
@@ -1166,13 +1789,20 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
       } else if (layerEl) {
         layerEl.style.display = "";
       }
+      if (state.referenceOpen && !state.minimized) {
+        void syncRouteIfChanged();
+        if (ref && ref.visible && fidelityState.status === "idle") {
+          scheduleFidelityCompute({ forceCapture: !liveShotCache });
+        }
+      }
       renderPanel();
     }
   });
 
   window.addEventListener("scroll", onScrollOrResize, { passive: true });
   window.addEventListener("resize", onScrollOrResize, { passive: true });
-  window.addEventListener("paste", onPaste);
+  window.addEventListener("popstate", onPopState);
+  window.addEventListener("paste", onPaste, true);
   window.addEventListener("dragenter", onDragEnter);
   window.addEventListener("dragover", onDragOver);
   window.addEventListener("dragleave", onDragLeave);
@@ -1186,6 +1816,7 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
   return {
     hydrate,
     open: () => {
+      void syncRouteIfChanged();
       if (store.getState().referenceOpen) {
         if (!panel && !store.getState().minimized) renderPanel();
       } else {
@@ -1197,15 +1828,18 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
     isOpen: () => Boolean(panel),
     hasReference: () => Boolean(ref),
     getReference: () => ref,
+    getFidelity: () => fidelityState,
+    recomputeFidelity: (opts = {}) => computeLiveFidelity({ forceCapture: Boolean(opts.forceCapture) }),
     getAnnotationMetaForElement: (targetEl) => {
       if (!ref || !ref.visible) return null;
       const rect = targetEl && typeof targetEl.getBoundingClientRect === "function"
         ? targetEl.getBoundingClientRect()
         : null;
-      return buildReferenceAnnotationMeta(ref, rect, currentScroll());
+      return buildReferenceAnnotationMeta(ref, rect, currentScroll(), fidelityState.fidelity);
     },
     loadFromFile,
     loadFromDataUrl,
+    pasteFromClipboard: pasteFromClipboardApi,
     alignToElement,
     setLocked: (locked) => applyPatch({ locked: Boolean(locked) }),
     setOpacity: (opacity) => applyPatch({ opacity }),
@@ -1224,6 +1858,8 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
     destroy() {
       unsub();
       if (persistTimer) clearTimeout(persistTimer);
+      if (fidelityTimer) clearTimeout(fidelityTimer);
+      if (scrollSettleTimer) clearTimeout(scrollSettleTimer);
       if (rafScrollId) cancelAnimationFrame(rafScrollId);
       onStagePointerUp();
       closePanel();
@@ -1233,9 +1869,11 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, pageUr
         fileInput = null;
       }
       removeLightLayer();
+      persistence.dispose();
       window.removeEventListener("scroll", onScrollOrResize);
       window.removeEventListener("resize", onScrollOrResize);
-      window.removeEventListener("paste", onPaste);
+      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("paste", onPaste, true);
       window.removeEventListener("dragenter", onDragEnter);
       window.removeEventListener("dragover", onDragOver);
       window.removeEventListener("dragleave", onDragLeave);

@@ -1898,6 +1898,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         t,
         actions,
         toasts,
+        apiBase: cfg.apiBase || "",
         pageUrl: () => cfg.pageUrl || window.location.href,
       });
     }
