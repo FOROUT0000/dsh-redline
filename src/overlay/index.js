@@ -471,6 +471,9 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
           repro: p.repro ? serializeReproIfLoaded(p.repro) : null,
           reference: p.reference ? serializeReferenceForTransport(p.reference) : null,
           simState: p.simState ? serializeSimStateForTransport(p.simState) : null,
+          viewportWidth: Number.isFinite(Number(p.viewportWidth)) && Number(p.viewportWidth) > 0 ? Math.round(Number(p.viewportWidth)) : null,
+          responsive: p.responsive || null,
+          utilityDiff: p.utilityDiff || null,
           domContext: p.domContext || null,
           recentErrors: Array.isArray(p.recentErrors) && p.recentErrors.length ? p.recentErrors : undefined,
           stepNotes: Array.isArray(p.stepNotes) && p.stepNotes.length ? p.stepNotes : undefined,
@@ -646,6 +649,14 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
               envSim: store.getState().envSim,
               reflow: store.getState().envReflow,
             }),
+      viewportWidth:
+        Number.isFinite(Number(draft.viewportWidth)) && Number(draft.viewportWidth) > 0
+          ? Math.round(Number(draft.viewportWidth))
+          : Number.isFinite(Number(store.getState().viewportWidth)) && Number(store.getState().viewportWidth) > 0
+            ? Math.round(Number(store.getState().viewportWidth))
+            : null,
+      responsive: draft.responsive || null,
+      utilityDiff: draft.utilityDiff || null,
       resolved: false,
       relX: draft.relX ?? 0.92,
       relY: draft.relY ?? 0.14,
@@ -750,6 +761,9 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       document.documentElement.style.boxShadow = "";
     }
     scheduleReflowScan();
+    if (styleInspectorInst && typeof styleInspectorInst.refreshContext === "function") {
+      styleInspectorInst.refreshContext();
+    }
   }
 
   const composer = createComposer(root, {
@@ -797,6 +811,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         t,
         onToast: (msg) => toasts.show(msg),
         getEnvSim: () => store.getState().envSim,
+        getViewportWidth: () => store.getState().viewportWidth,
         onUpdateEnvSim: (patch) => applyEnvSim(patch),
         onLayoutOverlay: (target, enabled) => {
           if (enabled && target) {

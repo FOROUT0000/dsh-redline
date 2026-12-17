@@ -10,7 +10,18 @@ import {
   computeGridTrackOverlay,
   computeFlexOverlay,
   extractVarTokenName,
+  parseBackdropFilter,
+  serializeBackdropFilter,
+  parseShadowLayers,
+  serializeShadowLayers,
+  parseGridColumnTracks,
+  serializeGridColumnTracks,
 } from "./workbench-engine.js";
+import {
+  detectUtilityFramework,
+  buildUtilityClassDiff,
+  buildResponsiveStyleContext,
+} from "./tailwind-diff.js";
 
 describe("Style Workbench: Real Page Design Token Engine", () => {
   const sampleCatalog = buildTokenCatalog(
@@ -177,3 +188,104 @@ describe("Style Workbench: Real-Time WCAG Contrast Evaluation", () => {
     assert.equal(faded.aaPass, false);
   });
 });
+
+describe("Style Workbench: Tailwind / UnoCSS Utility-First Diff & Responsive Context", () => {
+  it("detects Tailwind and UnoCSS classes while ignoring plain semantic classes and internal redline classes", () => {
+    const tw = detectUtilityFramework(["flex", "items-center", "px-3", "py-2", "gap-2", "rounded-md", "dsh-redline-foo"]);
+    assert.equal(tw.detected, true);
+    assert.equal(tw.framework, "tailwind");
+    assert.equal(tw.matchedClasses.length, 6);
+
+    const uno = detectUtilityFramework(["uno-card", "i-lucide:sparkles", "px-4"]);
+    assert.equal(uno.detected, true);
+    assert.equal(uno.framework, "unocss");
+
+    const plain = detectUtilityFramework(["pricing-card", "featured", "dsh-redline-selected"]);
+    assert.equal(plain.detected, false);
+    assert.equal(plain.framework, null);
+  });
+
+  it("maps CSS changes into Tailwind utility replacements (px-3 -> px-5, gap-2 -> gap-4) and additions", () => {
+    const diff = buildUtilityClassDiff(
+      [
+        { prop: "padding-left", before: "12px", after: "20px" },
+        { prop: "padding-right", before: "12px", after: "20px" },
+        { prop: "gap", before: "8px", after: "16px" },
+        { prop: "border-radius", before: "6px", after: "12px" },
+        { prop: "backdrop-filter", before: "none", after: "blur(12px) saturate(150%)" },
+      ],
+      ["flex", "items-center", "px-3", "gap-2", "rounded-md"]
+    );
+    assert.equal(diff.hasUtilities, true);
+    assert.deepEqual(
+      diff.replacements.map((r) => `${r.from} -> ${r.to}`),
+      ["px-3 -> px-5", "gap-2 -> gap-4", "rounded-md -> rounded-xl"]
+    );
+    assert.deepEqual(diff.added, ["backdrop-blur-md", "backdrop-saturate-150"]);
+  });
+
+  it("scopes responsive edits with max-[<W>px]: variant and @media (max-width: <W>px) without overwriting desktop base classes", () => {
+    const resp = buildResponsiveStyleContext(390);
+    assert.equal(resp.mediaQuery, "@media (max-width: 390px)");
+    assert.equal(resp.tailwindVariant, "max-[390px]:");
+
+    const diff = buildUtilityClassDiff(
+      [
+        { prop: "padding-left", before: "20px", after: "12px" },
+        { prop: "padding-right", before: "20px", after: "12px" },
+        { prop: "grid-template-columns", before: "repeat(3, minmax(0, 1fr))", after: "1fr" },
+      ],
+      ["grid", "grid-cols-3", "px-5"],
+      { viewportWidth: 390 }
+    );
+    assert.equal(diff.replacements.length, 0, "must preserve desktop base classes");
+    assert.deepEqual(diff.added, ["max-[390px]:px-3", "max-[390px]:grid-cols-1"]);
+  });
+});
+
+describe("Style Workbench: Glassmorphism, Multi-Layer Box-Shadow & Visual Grid Track Parsers", () => {
+  it("parses and serializes backdrop-filter glassmorphism settings cleanly", () => {
+    const parsed = parseBackdropFilter("blur(12px) saturate(160%) brightness(106%)");
+    assert.deepEqual(parsed, { enabled: true, blur: 12, saturate: 160, brightness: 106 });
+    assert.equal(serializeBackdropFilter(parsed), "blur(12px) saturate(160%) brightness(106%)");
+    assert.equal(serializeBackdropFilter({ enabled: false, blur: 12, saturate: 160, brightness: 100 }), "none");
+  });
+
+  it("parses and serializes multi-layer box-shadow including inset and rgba alpha", () => {
+    const raw =
+      "0px 10px 28px -8px rgba(15, 23, 42, 0.18), inset 0px 1px 0px 0px rgba(255, 255, 255, 0.25)";
+    const layers = parseShadowLayers(raw);
+    assert.equal(layers.length, 2);
+    assert.equal(layers[0].inset, false);
+    assert.equal(layers[0].y, 10);
+    assert.equal(layers[0].blur, 28);
+    assert.equal(layers[0].spread, -8);
+    assert.equal(layers[0].opacity, 0.18);
+    assert.equal(layers[1].inset, true);
+    assert.equal(layers[1].color, "#ffffff");
+    assert.equal(layers[1].opacity, 0.25);
+
+    const out = serializeShadowLayers(layers);
+    assert.equal(
+      out,
+      "0px 10px 28px -8px rgba(15, 23, 42, 0.18), inset 0px 1px 0px 0px rgba(255, 255, 255, 0.25)"
+    );
+  });
+
+  it("parses and serializes explicit tracks, repeat(N, minmax(0, 1fr)), and auto-fit fluid grids", () => {
+    const rep = parseGridColumnTracks("repeat(3, minmax(0, 1fr))");
+    assert.equal(rep.mode, "tracks");
+    assert.equal(rep.tracks.length, 3);
+    assert.equal(serializeGridColumnTracks(rep), "repeat(3, minmax(0, 1fr))");
+
+    rep.tracks[0] = { value: 240, unit: "px" };
+    assert.equal(serializeGridColumnTracks(rep), "240px 1fr 1fr");
+
+    const fluid = parseGridColumnTracks("repeat(auto-fit, minmax(220px, 1fr))");
+    assert.equal(fluid.mode, "auto-fit");
+    assert.equal(fluid.minWidth, 220);
+    fluid.minWidth = 260;
+    assert.equal(serializeGridColumnTracks(fluid), "repeat(auto-fit, minmax(260px, 1fr))");
+  });
+});
+

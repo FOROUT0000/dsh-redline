@@ -1,5 +1,5 @@
 import { parseColor, hexOf, colorDistanceRgb, contrastRatio } from "./color-a11y.js";
-import { parseNumeric, remToPx, rootFontSizePx } from "./css-engine.js";
+import { parseNumeric, formatNumeric, remToPx, rootFontSizePx, splitCssList } from "./css-engine.js";
 
 export const GRID_COLUMN_PRESETS = Object.freeze([
   { id: "1col", label: "1 col", value: "1fr" },
@@ -655,3 +655,245 @@ export function computeFlexOverlay(containerRect, childRects = [], styles = {}) 
     summary: `FLEX ${directionArrow} ${flexDirection} · ${Math.round(mainGapPx)}px gap`,
   };
 }
+
+// ─── Glassmorphism (backdrop-filter) Builder ───
+export const GLASSMORPHISM_PRESETS = Object.freeze([
+  { id: "off", label: "Off", value: "none" },
+  { id: "subtle", label: "Subtle", value: "blur(6px) saturate(120%)" },
+  { id: "frosted", label: "Frosted", value: "blur(12px) saturate(160%)" },
+  { id: "liquid", label: "Liquid", value: "blur(20px) saturate(180%) brightness(106%)" },
+  { id: "smoked", label: "Smoked", value: "blur(16px) saturate(135%) brightness(88%)" },
+]);
+
+export function parseBackdropFilter(raw) {
+  const s = String(raw || "").trim();
+  const base = { enabled: false, blur: 0, saturate: 100, brightness: 100 };
+  if (!s || s === "none") return base;
+
+  const blurM = /blur\(\s*(-?\d+(?:\.\d+)?)\s*(px|rem)?\s*\)/i.exec(s);
+  const satM = /saturate\(\s*(-?\d+(?:\.\d+)?)\s*(%)?\s*\)/i.exec(s);
+  const brM = /brightness\(\s*(-?\d+(?:\.\d+)?)\s*(%)?\s*\)/i.exec(s);
+
+  let blur = 0;
+  if (blurM) {
+    const n = Number(blurM[1]);
+    blur = Number.isFinite(n) ? Math.max(0, Math.round(blurM[2] === "rem" ? n * 16 : n)) : 0;
+  }
+  let saturate = 100;
+  if (satM) {
+    const n = Number(satM[1]);
+    if (Number.isFinite(n)) {
+      saturate = Math.max(0, Math.min(300, Math.round(satM[2] === "%" ? n : n * 100)));
+    }
+  }
+  let brightness = 100;
+  if (brM) {
+    const n = Number(brM[1]);
+    if (Number.isFinite(n)) {
+      brightness = Math.max(20, Math.min(200, Math.round(brM[2] === "%" ? n : n * 100)));
+    }
+  }
+
+  const enabled = blur > 0 || saturate !== 100 || brightness !== 100;
+  return { enabled, blur, saturate, brightness };
+}
+
+export function serializeBackdropFilter(cfg) {
+  if (!cfg || cfg.enabled === false) return "none";
+  const blur = Math.max(0, Math.round(Number(cfg.blur) || 0));
+  const saturate = Number.isFinite(Number(cfg.saturate)) ? Math.max(0, Math.min(300, Math.round(Number(cfg.saturate)))) : 100;
+  const brightness = Number.isFinite(Number(cfg.brightness)) ? Math.max(20, Math.min(200, Math.round(Number(cfg.brightness)))) : 100;
+  const parts = [];
+  if (blur > 0) parts.push(`blur(${blur}px)`);
+  if (saturate !== 100) parts.push(`saturate(${saturate}%)`);
+  if (brightness !== 100) parts.push(`brightness(${brightness}%)`);
+  return parts.length ? parts.join(" ") : "none";
+}
+
+// ─── Multi-Layer Box-Shadow Builder ───
+export const SHADOW_LAYER_PRESETS = Object.freeze([
+  { id: "none", label: "None", value: "none" },
+  {
+    id: "soft",
+    label: "Soft",
+    value: "0px 4px 12px -2px rgba(15, 23, 42, 0.12), 0px 2px 4px -2px rgba(15, 23, 42, 0.08)",
+  },
+  {
+    id: "card",
+    label: "Card",
+    value: "0px 10px 28px -8px rgba(15, 23, 42, 0.18), 0px 2px 6px -2px rgba(15, 23, 42, 0.08)",
+  },
+  {
+    id: "floating",
+    label: "Floating",
+    value:
+      "0px 24px 48px -12px rgba(15, 23, 42, 0.28), 0px 8px 18px -6px rgba(15, 23, 42, 0.14), 0px 0px 0px 1px rgba(15, 23, 42, 0.06)",
+  },
+  {
+    id: "ring",
+    label: "Crisp Ring",
+    value: "0px 0px 0px 1px rgba(15, 23, 42, 0.12), 0px 4px 10px -2px rgba(15, 23, 42, 0.08)",
+  },
+  {
+    id: "glow",
+    label: "Glass Glow",
+    value: "0px 12px 32px -6px rgba(200, 20, 36, 0.26), inset 0px 1px 0px 0px rgba(255, 255, 255, 0.24)",
+  },
+]);
+
+export function parseShadowLayers(raw) {
+  const s = String(raw || "").trim();
+  if (!s || s === "none") return [];
+  const items = splitCssList(s, ",");
+  const layers = [];
+  for (const item of items) {
+    const tokens = splitCssList(item, " ");
+    if (!tokens.length) continue;
+    let inset = false;
+    let colorToken = "rgba(15, 23, 42, 0.2)";
+    const nums = [];
+    for (const tok of tokens) {
+      if (tok.toLowerCase() === "inset") {
+        inset = true;
+      } else if (/^-?(?:\d+|\.\d)/.test(tok)) {
+        const p = parseNumeric(tok);
+        nums.push(p ? p.num : 0);
+      } else {
+        colorToken = tok;
+      }
+    }
+    const parsedColor = parseColor(colorToken);
+    const hex = parsedColor ? hexOf(parsedColor) : "#0f172a";
+    const opacity = parsedColor ? Math.round(parsedColor.a * 100) / 100 : 0.2;
+    layers.push({
+      enabled: true,
+      inset,
+      x: Math.round((nums[0] ?? 0) * 100) / 100,
+      y: Math.round((nums[1] ?? 0) * 100) / 100,
+      blur: Math.max(0, Math.round((nums[2] ?? 0) * 100) / 100),
+      spread: Math.round((nums[3] ?? 0) * 100) / 100,
+      color: hex,
+      opacity,
+    });
+  }
+  return layers;
+}
+
+export function serializeShadowLayers(layers) {
+  if (!Array.isArray(layers) || layers.length === 0) return "none";
+  const parts = [];
+  for (const layer of layers) {
+    if (!layer || layer.enabled === false) continue;
+    const parsed = parseColor(layer.color || "#0f172a") || { r: 15, g: 23, b: 42, a: 1 };
+    const alpha = Number.isFinite(Number(layer.opacity))
+      ? Math.max(0, Math.min(1, Math.round(Number(layer.opacity) * 100) / 100))
+      : parsed.a;
+    const colorOut =
+      alpha >= 0.995
+        ? hexOf({ r: parsed.r, g: parsed.g, b: parsed.b, a: 1 })
+        : `rgba(${parsed.r}, ${parsed.g}, ${parsed.b}, ${alpha})`;
+    const segs = [];
+    if (layer.inset) segs.push("inset");
+    segs.push(formatNumeric(Number(layer.x) || 0, "px"));
+    segs.push(formatNumeric(Number(layer.y) || 0, "px"));
+    segs.push(formatNumeric(Math.max(0, Number(layer.blur) || 0), "px"));
+    segs.push(formatNumeric(Number(layer.spread) || 0, "px"));
+    segs.push(colorOut);
+    parts.push(segs.join(" "));
+  }
+  return parts.length ? parts.join(", ") : "none";
+}
+
+// ─── Visual grid-template-columns Track Builder ───
+function parseSingleTrackToken(tok) {
+  const s = String(tok || "").trim();
+  if (!s) return null;
+  if (s === "auto" || s === "min-content" || s === "max-content") {
+    return { value: 1, unit: "auto" };
+  }
+  const mm = /^minmax\(\s*0(?:px)?\s*,\s*(-?\d+(?:\.\d+)?)(fr|px|%)\s*\)$/i.exec(s);
+  if (mm) {
+    return { value: Number(mm[1]) || 1, unit: mm[2].toLowerCase() };
+  }
+  const p = parseNumeric(s);
+  if (p && (p.unit === "fr" || p.unit === "px" || p.unit === "%")) {
+    return { value: p.num, unit: p.unit };
+  }
+  return null;
+}
+
+export function parseGridColumnTracks(raw) {
+  const s = String(raw || "").trim();
+  if (!s || s === "none") {
+    return {
+      mode: "tracks",
+      tracks: [
+        { value: 1, unit: "fr" },
+        { value: 1, unit: "fr" },
+      ],
+      minWidth: 220,
+      raw: s,
+    };
+  }
+
+  // Fluid responsive repeat(auto-fit|auto-fill, minmax(220px, 1fr))
+  const autoRepeat = /^repeat\(\s*(auto-fit|auto-fill)\s*,\s*minmax\(\s*(\d+(?:\.\d+)?)\s*px\s*,\s*1fr\s*\)\s*\)$/i.exec(s);
+  if (autoRepeat) {
+    return {
+      mode: autoRepeat[1].toLowerCase(),
+      tracks: [],
+      minWidth: Math.max(60, Math.round(Number(autoRepeat[2]) || 220)),
+      raw: s,
+    };
+  }
+
+  // Fixed repeat(N, minmax(0, 1fr)) or repeat(N, 1fr) or repeat(N, 200px)
+  const fixedRepeat = /^repeat\(\s*(\d+)\s*,\s*([^)]+\)?)\s*\)$/i.exec(s);
+  if (fixedRepeat) {
+    const count = Math.max(1, Math.min(12, parseInt(fixedRepeat[1], 10) || 1));
+    const single = parseSingleTrackToken(fixedRepeat[2]);
+    if (single) {
+      const tracks = [];
+      for (let i = 0; i < count; i += 1) tracks.push({ ...single });
+      return { mode: "tracks", tracks, minWidth: 220, raw: s };
+    }
+  }
+
+  // Explicit space-separated track list
+  const tokens = splitCssList(s, " ");
+  if (tokens.length > 0 && tokens.length <= 12) {
+    const parsed = tokens.map(parseSingleTrackToken);
+    if (parsed.every(Boolean)) {
+      return { mode: "tracks", tracks: parsed, minWidth: 220, raw: s };
+    }
+  }
+
+  return { mode: "custom", tracks: [], minWidth: 220, raw: s };
+}
+
+export function serializeGridColumnTracks(model) {
+  if (!model || typeof model !== "object") return "none";
+  if (model.mode === "auto-fit" || model.mode === "auto-fill") {
+    const minW = Math.max(60, Math.min(800, Math.round(Number(model.minWidth) || 220)));
+    return `repeat(${model.mode}, minmax(${minW}px, 1fr))`;
+  }
+  if (model.mode === "custom") {
+    return String(model.raw || "").trim() || "none";
+  }
+  const tracks = Array.isArray(model.tracks) ? model.tracks.filter(Boolean) : [];
+  if (!tracks.length) return "none";
+  const allEqual1Fr = tracks.length >= 2 && tracks.every((t) => t.unit === "fr" && Math.abs((Number(t.value) || 0) - 1) < 0.001);
+  if (allEqual1Fr) {
+    return `repeat(${tracks.length}, minmax(0, 1fr))`;
+  }
+  return tracks
+    .map((t) => {
+      if (t.unit === "auto") return "auto";
+      const val = Number(t.value);
+      const safeVal = Number.isFinite(val) && val > 0 ? Math.round(val * 100) / 100 : 1;
+      const unit = t.unit === "px" || t.unit === "%" ? t.unit : "fr";
+      return `${safeVal}${unit}`;
+    })
+    .join(" ");
+}
+

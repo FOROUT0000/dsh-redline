@@ -53,6 +53,7 @@ export const EDITABLE_PROPS = Object.freeze([
   "border-bottom-right-radius",
   "border-bottom-left-radius",
   "box-shadow",
+  "backdrop-filter",
   "transform",
 ]);
 

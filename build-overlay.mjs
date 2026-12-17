@@ -69,6 +69,7 @@ const FEATURE_CHUNKS = {
     "core/css-engine.js",
     "core/state-simulator.js",
     "core/workbench-engine.js",
+    "core/tailwind-diff.js",
     "ui/style-inspector.js",
   ],
   repro: [
