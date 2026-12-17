@@ -2,6 +2,11 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createLivePatch } from "./css-engine.js";
+import { applyAuditFixLive } from "./color-a11y.js";
+import {
+  hasOriginalStateMutations,
+  withOriginalElementState,
+} from "./baseline-diff-meta.js";
 import {
   BASELINE_STORE_NAME,
   BASELINE_DB_VERSION,
@@ -600,5 +605,151 @@ describe("before/after capture integrity", () => {
     assert.ok(/revertPreview\(\);\s*await actions\.commitAuditFix\(target, f\);/.test(pinInspSrc), "pin-inspector must revert live preview before committing audit fix");
     assert.ok(auditSrc.includes("const preFixShot =") && auditSrc.includes("baselineShot: primary === firstTarget ? preFixShot : null"), "audit-drawer batch fix must capture pre-fix baseline");
     assert.ok(diffSrc.includes("preserveBaseline: true") && diffSrc.includes("convertBlobUrlToDataUrl"), "visual-diff must preserve baseline on follow-up note and fall back from blob URLs");
+  });
+
+  it("preserves true original source-code state across sequential edits and audit fixes on the same element", async () => {
+    const inlineProps = new Map();
+    const attrs = new Map();
+    const textNode = { nodeType: 3, nodeValue: "Deploy Now" };
+    const fakeEl = {
+      nodeType: 1,
+      isConnected: true,
+      tagName: "BUTTON",
+      childNodes: [textNode],
+      offsetWidth: 120,
+      hasAttribute: (name) => attrs.has(name),
+      getAttribute: (name) => (attrs.has(name) ? attrs.get(name) : null),
+      setAttribute: (name, val) => attrs.set(name, String(val)),
+      removeAttribute: (name) => attrs.delete(name),
+      style: {
+        getPropertyValue: (p) => inlineProps.get(p)?.value || "",
+        getPropertyPriority: (p) => inlineProps.get(p)?.priority || "",
+        setProperty: (p, v, pri = "") => inlineProps.set(p, { value: String(v), priority: String(pri) }),
+        removeProperty: (p) => inlineProps.delete(p),
+      },
+      ownerDocument: {
+        defaultView: {
+          getComputedStyle: () => ({
+            getPropertyValue: (p) => {
+              if (inlineProps.has(p)) return inlineProps.get(p).value;
+              if (p === "color") return "rgb(255, 255, 255)";
+              if (p === "background-color") return "rgb(200, 20, 36)";
+              return "";
+            },
+          }),
+        },
+      },
+    };
+
+    assert.equal(hasOriginalStateMutations(fakeEl), false);
+
+    // Edit #1: change button text color and confirm (left applied on DOM)
+    const patch1 = createLivePatch(fakeEl);
+    patch1.set("color", "rgb(0, 255, 0)");
+    assert.equal(hasOriginalStateMutations(fakeEl), true);
+
+    // Edit #2 (new session on SAME button): change background-color and text
+    const patch2 = createLivePatch(fakeEl);
+    patch2.set("background-color", "rgb(29, 78, 216)");
+    patch2.setText("Ship Today");
+
+    // Edit #3: A11y live fix adds an attribute & overrides min-height
+    applyAuditFixLive(fakeEl, {
+      prop: "min-height",
+      before: "32px",
+      after: "40px",
+      attrs: { "aria-label": "Deploy project" },
+      css: { "min-height": "40px" },
+    });
+
+    let observedDuringCapture = null;
+    await withOriginalElementState(
+      fakeEl,
+      async () => {
+        observedDuringCapture = {
+          color: inlineProps.get("color")?.value || "",
+          bg: inlineProps.get("background-color")?.value || "",
+          minHeight: inlineProps.get("min-height")?.value || "",
+          text: textNode.nodeValue,
+          ariaLabel: fakeEl.getAttribute("aria-label"),
+          transition: inlineProps.get("transition")?.value || "",
+        };
+        return "before-frame";
+      },
+      { waitPaint: () => Promise.resolve() }
+    );
+
+    // During Before capture, EVERY edit (#1, #2, #3) must be reverted to true original source state
+    assert.deepEqual(observedDuringCapture, {
+      color: "",
+      bg: "",
+      minHeight: "",
+      text: "Deploy Now",
+      ariaLabel: null,
+      transition: "none",
+    });
+
+    // After capture finishes, ALL edits (#1, #2, #3) must be restored intact
+    assert.equal(inlineProps.get("color")?.value, "rgb(0, 255, 0)");
+    assert.equal(inlineProps.get("background-color")?.value, "rgb(29, 78, 216)");
+    assert.equal(inlineProps.get("min-height")?.value, "40px");
+    assert.equal(textNode.nodeValue, "Ship Today");
+    assert.equal(fakeEl.getAttribute("aria-label"), "Deploy project");
+    assert.equal(inlineProps.has("transition"), false, "temporary transition:none must be cleaned up");
+  });
+
+  it("clears original mutation flag when a single edit is cancelled and reverted", () => {
+    const inlineProps = new Map();
+    const fakeEl = {
+      nodeType: 1,
+      tagName: "BUTTON",
+      childNodes: [],
+      style: {
+        getPropertyValue: (p) => inlineProps.get(p)?.value || "",
+        getPropertyPriority: (p) => inlineProps.get(p)?.priority || "",
+        setProperty: (p, v, pri = "") => inlineProps.set(p, { value: String(v), priority: String(pri) }),
+        removeProperty: (p) => inlineProps.delete(p),
+      },
+      ownerDocument: {
+        defaultView: {
+          getComputedStyle: () => ({ getPropertyValue: () => "" }),
+        },
+      },
+    };
+    const patch = createLivePatch(fakeEl);
+    patch.set("color", "#22c55e");
+    assert.equal(hasOriginalStateMutations(fakeEl), true);
+    patch.revert();
+    assert.equal(hasOriginalStateMutations(fakeEl), false);
+  });
+
+  it("attaches non-enumerable _imageBlob on hydrated IDB records and keeps built bundles & DeepSeek Harness client in sync", async () => {
+    const mock = createMockIndexedDB();
+    const urls = createMockUrlApi();
+    const store = createBaselineStore({
+      indexedDB: mock.indexedDB,
+      urlApi: urls.urlApi,
+      now: () => 1_750_000_000_000,
+    });
+    const saved = await store.save({
+      id: "csp_1",
+      pinId: "pin_csp",
+      pageUrl: "http://localhost:3000/",
+      selector: "#csp-btn",
+      dataUrl: makeBase64DataUrl(512, "image/webp", 9),
+    });
+    assert.ok(saved._imageBlob instanceof Blob, "hydrated baseline must retain non-enumerable _imageBlob for CSP fallback");
+    assert.equal(Object.keys(saved).includes("_imageBlob"), false, "_imageBlob must remain non-enumerable");
+
+    const builtOverlay = readFileSync(new URL("../../../lib/overlay.js", import.meta.url), "utf8");
+    const builtStyleChunk = readFileSync(new URL("../../../lib/chunks/style.js", import.meta.url), "utf8");
+    const builtDiffChunk = readFileSync(new URL("../../../lib/chunks/diff.js", import.meta.url), "utf8");
+    const clientSrc = readFileSync(new URL("../../../lib/client.js", import.meta.url), "utf8");
+
+    assert.ok(builtOverlay.includes("withOriginalElementState"), "built lib/overlay.js must include original-state tracker");
+    assert.ok(builtOverlay.includes("flushPaint"), "built lib/overlay.js must forward flushPaint for Electron compositor sync");
+    assert.ok(builtStyleChunk.includes("captureBefore") && builtStyleChunk.includes("withOriginalElementState"), "built lib/chunks/style.js must include original-state captureBefore");
+    assert.ok(builtDiffChunk.includes("preserveBaseline") && builtDiffChunk.includes("blobToDataUrl"), "built lib/chunks/diff.js must include preserveBaseline and CSP-safe blobToDataUrl");
+    assert.ok(clientSrc.includes("rl-diff-layer") && clientSrc.includes("options.flushPaint"), "lib/client.js must hide rl-diff-layer and honor options.flushPaint");
   });
 });

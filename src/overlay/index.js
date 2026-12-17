@@ -18,7 +18,14 @@ import {
   resolveViewportShotForPins,
 } from "./core/capture.js";
 import { createMediaSyncState } from "./core/media-sync.js";
-import { createBaselineStore, pageKeyOf, findBaselineForPin } from "./core/baseline-diff-meta.js";
+import {
+  createBaselineStore,
+  pageKeyOf,
+  findBaselineForPin,
+  hasOriginalStateMutations,
+  withOriginalElementState,
+  resolveBaselineDataUrl,
+} from "./core/baseline-diff-meta.js";
 import { applyAuditFixLive } from "./core/color-a11y.js";
 import { createChunkLoader } from "./core/chunk-loader.js";
 import {
@@ -584,9 +591,38 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     return record;
   }
 
+  function findExistingBaselineForTarget(target, selectorHint = "") {
+    const selector = (typeof selectorHint === "string" && selectorHint.trim()) || (target ? cssPath(target) : "");
+    if (!selector || selector === "canvas:drawing") return null;
+    return findBaselineForPin(store.getState().baselines, { selector });
+  }
+
+  async function baselineRecordToShot(record) {
+    if (!record) return null;
+    const dataUrl = await resolveBaselineDataUrl(record).catch(() => "");
+    if (!dataUrl) return null;
+    return {
+      dataUrl,
+      thumbUrl: typeof record.thumbUrl === "string" && record.thumbUrl.startsWith("data:") ? record.thumbUrl : dataUrl,
+      width: record.width,
+      height: record.height,
+      offsetX: record.offsetX,
+      offsetY: record.offsetY,
+      elWidth: record.elWidth,
+      elHeight: record.elHeight,
+    };
+  }
+
   function primePreEditBaseline(target) {
-    styleBase = target && store.getState().settings.screenshot !== false ? { t: target, s: null, d: false, p: null } : null;
-    if (!styleBase) return;
+    if (!target || store.getState().settings.screenshot === false) {
+      styleBase = null;
+      return;
+    }
+    if (hasOriginalStateMutations(target) || findExistingBaselineForTarget(target)) {
+      styleBase = null;
+      return;
+    }
+    styleBase = { t: target, s: null, d: false, p: null };
     const sb = styleBase;
     sb.p = captureElementCrop(target, getCaptureOptions({ timeoutMs: 1400, nativeOnly: true }))
       .then((s) => (styleBase === sb && !sb.d ? (sb.s = s) : s))
@@ -738,7 +774,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         }
       }, 900);
       const hasBaselineBefore = Boolean(draft.baselineShot && draft.baselineShot.dataUrl);
-      const cropOpts = hasBaselineBefore ? { ...capOpts, matchBaseline: draft.baselineShot } : capOpts;
+      const cropOpts = hasBaselineBefore ? { ...capOpts, matchBaseline: draft.baselineShot, flushPaint: true } : capOpts;
       const capturedShot = await captureElementCrop(captureTargets, rawFallback ? { ...cropOpts, fallbackRect: rawFallback } : cropOpts)
         .catch(() => null)
         .finally(() => clearTimeout(optTimer));
@@ -761,9 +797,10 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         store.updatePin(id, shotPatch);
       }
 
+      const existingBaseline = findBaselineForPin(store.getState().baselines, pin);
       const baselineShot = draft.baselineShot || (draft.changes?.length ? null : capturedShot);
-      if (baselineShot && draft.target && !(draft.preserveBaseline && findBaselineForPin(store.getState().baselines, pin))) {
-        void saveBaselineSnapshot(draft.target, pin, baselineShot);
+      if (baselineShot && draft.target && (!existingBaseline || draft.replaceBaseline === true)) {
+        await saveBaselineSnapshot(draft.target, pin, baselineShot).catch(() => null);
       }
 
       if (store.getState().pins.some((p) => p.id === id)) {
@@ -885,17 +922,26 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
           reticle.hide();
           const sb = styleBase?.t === payload.target ? styleBase : null;
           styleBase = null;
-          let baselineShot = sb?.s || null;
+          const existingBaseline = findExistingBaselineForTarget(payload.target, payload.selector);
+          let baselineShot = null;
+          let preserveBaseline = false;
+          if (existingBaseline) {
+            preserveBaseline = true;
+            baselineShot = await baselineRecordToShot(existingBaseline);
+          }
+          if (!baselineShot && payload.changes?.length > 0 && payload.captureBefore && store.getState().settings.screenshot !== false) {
+            baselineShot = await payload
+              .captureBefore(() => captureElementCrop(payload.target, getCaptureOptions({ flushPaint: true })).catch(() => null))
+              .catch(() => null);
+          }
+          if (!baselineShot && sb?.s) {
+            baselineShot = sb.s;
+          }
           if (!baselineShot && sb?.p && !sb.d) {
             const r = await Promise.race([sb.p, new Promise((ok) => setTimeout(() => ok(null), 350))]);
             if (!sb.d) baselineShot = r;
           }
-          if (!baselineShot && payload.captureBefore && store.getState().settings.screenshot !== false) {
-            baselineShot = await payload
-              .captureBefore(() => captureElementCrop(payload.target, getCaptureOptions()).catch(() => null))
-              .catch(() => null);
-          }
-          await addPinFromDraft({ ...payload, baselineShot });
+          await addPinFromDraft({ ...payload, baselineShot, preserveBaseline });
         },
         onCancel: () => {
           pendingClickErrors = null;
@@ -981,10 +1027,13 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
 
   async function commitAuditFix(target, finding) {
     if (!target || !finding || !finding.fix) return null;
-    const preFixShot =
-      store.getState().settings.screenshot !== false
-        ? await captureElementCrop(target, getCaptureOptions()).catch(() => null)
-        : null;
+    const existingBaseline = findExistingBaselineForTarget(target);
+    let preFixShot = existingBaseline ? await baselineRecordToShot(existingBaseline) : null;
+    if (!preFixShot && store.getState().settings.screenshot !== false) {
+      preFixShot = await withOriginalElementState(target, () =>
+        captureElementCrop(target, getCaptureOptions({ flushPaint: true })).catch(() => null)
+      ).catch(() => null);
+    }
     const applied = applyAuditFixLive(target, finding.fix);
     const { prop, after, summary } = finding.fix;
 
@@ -1120,7 +1169,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       // Fast-path: if the feature chunk is already warm, instantiate before setState
       // so the drawer/studio mounts and renders synchronously on the same click frame.
       if (mode === "audit") {
-        ensureAuditDrawerSync();
+        auditMod.sync();
       } else if (mode === "draw") {
         ensureDrawStudioSync();
       }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // WCAG 2.1 contrast math, binary-search minimal color auto-fix, image telemetry, and element accessibility auditor.
 
+import { recordOriginalAttr, recordOriginalStyleProp } from "./baseline-diff-meta.js";
+
 export function parseColor(value) {
   if (!value || typeof value !== "string") return null;
   const str = value.trim().toLowerCase();
@@ -385,6 +387,7 @@ export function applyAuditFixLive(target, fix, getStyle = typeof getComputedStyl
 
   if (fix.removeAttr && typeof fix.removeAttr === "string") {
     const name = fix.removeAttr;
+    recordOriginalAttr(target, name);
     const had = typeof target.hasAttribute === "function" ? target.hasAttribute(name) : false;
     const prev = typeof target.getAttribute === "function" ? target.getAttribute(name) : null;
     if (typeof target.removeAttribute === "function") target.removeAttribute(name);
@@ -395,6 +398,7 @@ export function applyAuditFixLive(target, fix, getStyle = typeof getComputedStyl
   }
   if (fix.attrs && typeof fix.attrs === "object") {
     for (const [name, rawVal] of Object.entries(fix.attrs)) {
+      recordOriginalAttr(target, name);
       const value = String(rawVal);
       const had = typeof target.hasAttribute === "function" ? target.hasAttribute(name) : false;
       const prev = typeof target.getAttribute === "function" ? target.getAttribute(name) : null;
@@ -407,6 +411,7 @@ export function applyAuditFixLive(target, fix, getStyle = typeof getComputedStyl
     }
   } else if (fix.attr && typeof fix.attr.name === "string") {
     const { name, value } = fix.attr;
+    recordOriginalAttr(target, name);
     const had = typeof target.hasAttribute === "function" ? target.hasAttribute(name) : false;
     const prev = typeof target.getAttribute === "function" ? target.getAttribute(name) : null;
     target.setAttribute(name, value);
@@ -417,6 +422,7 @@ export function applyAuditFixLive(target, fix, getStyle = typeof getComputedStyl
     });
   } else if (fix.prop === "alt" || fix.prop === "aria-label") {
     const name = fix.prop;
+    recordOriginalAttr(target, name);
     const had = typeof target.hasAttribute === "function" ? target.hasAttribute(name) : false;
     const prev = typeof target.getAttribute === "function" ? target.getAttribute(name) : null;
     target.setAttribute(name, fix.after);
@@ -435,6 +441,7 @@ export function applyAuditFixLive(target, fix, getStyle = typeof getComputedStyl
   if (cssMap && target.style) {
     const cs = getStyle ? getStyle(target) : null;
     for (const [prop, afterVal] of Object.entries(cssMap)) {
+      recordOriginalStyleProp(target, prop);
       const prevInline = target.style.getPropertyValue(prop);
       const prevPrio = target.style.getPropertyPriority(prop);
       const computedBefore =

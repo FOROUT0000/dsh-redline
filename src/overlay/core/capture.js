@@ -1022,6 +1022,7 @@ export async function captureElementCrop(elOrElements, options = {}) {
         quality: preset.quality,
         timeoutMs: nativeBudget,
         ignoreBackoff: options.ignoreBackoff === true || globalThis.window?.__LR_BRIDGE__?.mode === "client",
+        flushPaint: options.flushPaint === true,
       });
       if (native && native.dataUrl) {
         try {

@@ -8,10 +8,15 @@ import {
   computeDiffStageRect,
   computePixelDelta,
 } from "../core/baseline-diff.js";
+import { blobToDataUrl } from "../core/baseline-diff-meta.js";
 
 const DIFF_SAMPLE_MAX_EDGE = 420;
 
-async function convertBlobUrlToDataUrl(url) {
+async function convertBlobUrlToDataUrl(url, imageBlob = null) {
+  if (imageBlob) {
+    const direct = await blobToDataUrl(imageBlob);
+    if (direct) return direct;
+  }
   if (typeof url !== "string" || !url.startsWith("blob:") || typeof fetch !== "function" || typeof FileReader !== "function") {
     return "";
   }
@@ -19,12 +24,7 @@ async function convertBlobUrlToDataUrl(url) {
     const res = await fetch(url);
     if (!res.ok) return "";
     const blob = await res.blob();
-    return await new Promise((resolve) => {
-      const fr = new FileReader();
-      fr.onload = () => resolve(typeof fr.result === "string" ? fr.result : "");
-      fr.onerror = () => resolve("");
-      fr.readAsDataURL(blob);
-    });
+    return await blobToDataUrl(blob);
   } catch {
     return "";
   }
@@ -190,7 +190,7 @@ export function createVisualDiff(root, { store, t, actions, apiBase = "" }) {
         try {
           return await loadImageElement(activeBaseline.dataUrl);
         } catch (err) {
-          const fallbackUrl = await convertBlobUrlToDataUrl(activeBaseline.dataUrl);
+          const fallbackUrl = await convertBlobUrlToDataUrl(activeBaseline.dataUrl, activeBaseline._imageBlob || activeBaseline.imageBlob || null);
           if (!fallbackUrl) throw err;
           activeBaseline = { ...activeBaseline, dataUrl: fallbackUrl };
           if (beforeImg) beforeImg.src = fallbackUrl;
@@ -576,7 +576,7 @@ export function createVisualDiff(root, { store, t, actions, apiBase = "" }) {
       if (beforeFallbackTried || !activeBaseline?.dataUrl?.startsWith("blob:")) return;
       beforeFallbackTried = true;
       const failedUrl = activeBaseline.dataUrl;
-      void convertBlobUrlToDataUrl(failedUrl).then((dataUrl) => {
+      void convertBlobUrlToDataUrl(failedUrl, activeBaseline._imageBlob || activeBaseline.imageBlob || null).then((dataUrl) => {
         if (dataUrl && isOpen() && activeBaseline && activeBaseline.dataUrl === failedUrl) {
           activeBaseline = { ...activeBaseline, dataUrl };
           if (beforeImg) beforeImg.src = dataUrl;

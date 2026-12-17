@@ -1,6 +1,7 @@
 import { roundPx } from "./geometry.js";
 import { buildCssPatch } from "./css-patch.js";
 import { getCssomIndex, walkDocumentStyleSheets, matchesMediaConds } from "./cssom-index.js";
+import { recordOriginalStyleProp, recordOriginalText } from "./baseline-diff-meta.js";
 export { buildCssPatch };
 
 export const EDITABLE_PROPS = Object.freeze([
@@ -401,6 +402,7 @@ export function createLivePatch(el) {
   let reverted = false;
 
   function snapshotProp(prop) {
+    recordOriginalStyleProp(el, prop);
     if (!initialInline.has(prop)) {
       initialInline.set(prop, {
         value: el.style.getPropertyValue(prop),
@@ -447,6 +449,7 @@ export function createLivePatch(el) {
     },
     setText(next) {
       if (!textNode) return false;
+      recordOriginalText(el, textNode);
       currentText = String(next ?? "");
       textNode.nodeValue = currentText;
       reverted = false;

@@ -58,7 +58,12 @@ async function withOverlayHidden(task, { clip = null } = {}) {
       for (const child of Array.from(rlRoot.children)) {
         if (!child || !child.style) continue;
         const cls = typeof child.className === "string" ? child.className : "";
-        const alwaysHide = cls.includes("rl-reticle-layer") || cls.includes("rl-pins-layer");
+        const alwaysHide =
+          cls.includes("rl-reticle-layer") ||
+          cls.includes("rl-pins-layer") ||
+          cls.includes("rl-draw-canvas") ||
+          cls.includes("rl-ref-overlay") ||
+          cls.includes("rl-diff-layer");
         let shouldHide = alwaysHide;
         if (!shouldHide && typeof child.getBoundingClientRect === "function") {
           const r = child.getBoundingClientRect();
@@ -318,7 +323,7 @@ async function grabFromScreenCapture({ rect = null, viewport = {}, quality = 0.8
   });
 }
 
-async function grabFromBridge({ rect = null, viewport = {}, quality = 0.84, timeoutMs = 2200, pageUrl = "", ignoreBackoff = false } = {}) {
+async function grabFromBridge({ rect = null, viewport = {}, quality = 0.84, timeoutMs = 2200, pageUrl = "", ignoreBackoff = false, flushPaint = false } = {}) {
   const bridge = typeof globalThis.window !== "undefined" ? window.__LR_BRIDGE__ : null;
   if (!bridge || typeof bridge.send !== "function") return null;
 
@@ -344,6 +349,7 @@ async function grabFromBridge({ rect = null, viewport = {}, quality = 0.84, time
           quality: jpegQ,
           timeoutMs: effectiveTimeoutMs,
           hostManagesVisibility: clientManagedVisibility,
+          flushPaint: Boolean(flushPaint),
         }),
         effectiveTimeoutMs + 600
       );

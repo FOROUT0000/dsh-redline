@@ -2,6 +2,7 @@ import { el, clear, svgIcon, makeDraggable, installScrub, installInputScrub } fr
 import { quickLabel, cssPath } from "../core/dom.js";
 import { inspectElementSource, formatSourceSummary } from "../core/component-source.js";
 import { placePopover, roundPx } from "../core/geometry.js";
+import { withOriginalElementState } from "../core/baseline-diff-meta.js";
 import {
   parseColor,
   hexOf,
@@ -605,39 +606,22 @@ export function createStyleInspector(
           : null;
         const patchRef = livePatch;
         const afterSnap = patchRef && changes.length > 0 ? patchRef.snapshot() : null;
-        const initText = patchRef ? patchRef.getInitialText() : null;
         const captureBefore = afterSnap
           ? async (captureFn) => {
               const targetEl = patchRef.element;
               if (!targetEl || targetEl.isConnected === false) return null;
-              const prevTrVal = targetEl.style.getPropertyValue("transition");
-              const prevTrPri = targetEl.style.getPropertyPriority("transition");
-              const editedTransition = Object.prototype.hasOwnProperty.call(afterSnap.styles || {}, "transition");
               const waitPaint = () =>
                 typeof requestAnimationFrame === "function"
                   ? new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
                   : Promise.resolve();
-              targetEl.style.setProperty("transition", "none", "important");
-              try {
-                patchRef.applySnapshot({ styles: {}, text: initText });
-                void targetEl.offsetWidth;
-                await waitPaint();
-                return await captureFn();
-              } finally {
-                patchRef.applySnapshot(afterSnap);
-                if (editedTransition) {
+              return await withOriginalElementState(
+                targetEl,
+                async () => {
                   targetEl.style.setProperty("transition", "none", "important");
-                }
-                void targetEl.offsetWidth;
-                await waitPaint();
-                if (editedTransition) {
-                  targetEl.style.setProperty("transition", afterSnap.styles.transition, "important");
-                } else if (prevTrVal) {
-                  targetEl.style.setProperty("transition", prevTrVal, prevTrPri);
-                } else {
-                  targetEl.style.removeProperty("transition");
-                }
-              }
+                  return await captureFn();
+                },
+                { waitPaint }
+              );
             }
           : null;
         const rect = activeTarget.getBoundingClientRect();

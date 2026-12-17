@@ -48,6 +48,128 @@ export function dataUrlToBlob(dataUrl) {
   }
 }
 
+export function blobToDataUrl(blob) {
+  if (!isBlobLike(blob) || typeof FileReader !== "function") return Promise.resolve("");
+  return new Promise((res) => {
+    try {
+      const fr = new FileReader();
+      fr.onload = () => res(typeof fr.result === "string" ? fr.result : "");
+      fr.onerror = () => res("");
+      fr.readAsDataURL(blob);
+    } catch { res(""); }
+  });
+}
+
+export async function resolveBaselineDataUrl(rec) {
+  if (!rec || typeof rec !== "object") return "";
+  const u = typeof rec.dataUrl === "string" ? rec.dataUrl : "";
+  if (u.startsWith("data:")) return u;
+  const b = isBlobLike(rec._imageBlob) ? rec._imageBlob : isBlobLike(rec.imageBlob) ? rec.imageBlob : null;
+  if (b) { const d = await blobToDataUrl(b); if (d) return d; }
+  if (u.startsWith("blob:") && typeof fetch === "function") {
+    try { const r = await fetch(u); if (r.ok) { const d = await blobToDataUrl(await r.blob()); if (d) return d; } } catch {}
+  }
+  return u;
+}
+
+const origStates = new WeakMap();
+const ORIG_ATTR = "data-rl-orig-snap";
+const ORIG_CSS_ID = "dsh-redline-orig-snap-style";
+const readProp = (s, p) => ({ value: s?.getPropertyValue?.(p) || "", priority: s?.getPropertyPriority?.(p) || "" });
+const writeProp = (s, p, v) => { if (v?.value) s.setProperty(p, v.value, v.priority || ""); else s.removeProperty(p); };
+const readAttr = (el, n) => ({ had: Boolean(el?.hasAttribute?.(n)), value: el?.getAttribute ? el.getAttribute(n) : null });
+const writeAttr = (el, n, v) => { if (v?.had && v.value !== null) el?.setAttribute?.(n, v.value); else el?.removeAttribute?.(n); };
+const origEntry = (el) => {
+  if (!el || typeof el !== "object") return null;
+  let e = origStates.get(el);
+  if (!e) origStates.set(el, (e = { styles: new Map(), attrs: new Map(), text: null }));
+  return e;
+};
+
+export function recordOriginalStyleProp(el, prop) {
+  if (!el?.style || typeof prop !== "string" || !prop) return;
+  const e = origEntry(el);
+  if (e && !e.styles.has(prop)) e.styles.set(prop, readProp(el.style, prop));
+}
+
+export function recordOriginalText(el, node) {
+  if (!el || !node || typeof node !== "object") return;
+  const e = origEntry(el);
+  if (e && !e.text) e.text = { node, value: node.nodeValue };
+}
+
+export function recordOriginalAttr(el, name) {
+  if (!el || typeof name !== "string" || !name) return;
+  const e = origEntry(el);
+  if (e && !e.attrs.has(name)) e.attrs.set(name, readAttr(el, name));
+}
+
+export function hasOriginalStateMutations(el) {
+  const e = el && typeof el === "object" ? origStates.get(el) : null;
+  if (!e) return false;
+  if (el.style) {
+    for (const [p, o] of e.styles) {
+      const c = readProp(el.style, p);
+      if (c.value !== o.value || c.priority !== o.priority) return true;
+    }
+  }
+  if (e.text?.node && e.text.node.nodeValue !== e.text.value) return true;
+  for (const [n, o] of e.attrs) {
+    const c = readAttr(el, n);
+    if (c.had !== o.had || c.value !== o.value) return true;
+  }
+  return false;
+}
+
+const wait2Raf = () =>
+  typeof requestAnimationFrame === "function"
+    ? new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    : Promise.resolve();
+
+export async function withOriginalElementState(el, fn, opt = {}) {
+  if (typeof fn !== "function" || !el || el.isConnected === false) return null;
+  const e = origStates.get(el);
+  if (!e || !hasOriginalStateMutations(el)) return await fn();
+  const wait = typeof opt.waitPaint === "function" ? opt.waitPaint : wait2Raf;
+  const curStyles = new Map();
+  if (el.style) for (const p of e.styles.keys()) curStyles.set(p, readProp(el.style, p));
+  const curText = e.text?.node ? e.text.node.nodeValue : null;
+  const curAttrs = new Map();
+  for (const n of e.attrs.keys()) curAttrs.set(n, readAttr(el, n));
+  const prevTr = readProp(el.style, "transition");
+  const doc = el.ownerDocument || (typeof document !== "undefined" ? document : null);
+  let marked = false;
+  if (el.setAttribute && doc?.createElement && (doc.head || doc.documentElement)) {
+    try {
+      if (!doc.getElementById?.(ORIG_CSS_ID)) {
+        const st = doc.createElement("style");
+        st.id = ORIG_CSS_ID;
+        st.textContent = `[${ORIG_ATTR}="1"],[${ORIG_ATTR}="1"] *{transition:none!important;animation:none!important;}`;
+        (doc.head || doc.documentElement).appendChild(st);
+      }
+      el.setAttribute(ORIG_ATTR, "1");
+      marked = true;
+    } catch {}
+  }
+  el.style?.setProperty?.("transition", "none", "important");
+  try {
+    if (el.style) for (const [p, o] of e.styles) if (p !== "transition") writeProp(el.style, p, o);
+    if (e.text?.node) e.text.node.nodeValue = e.text.value;
+    for (const [n, o] of e.attrs) writeAttr(el, n, o);
+    void el.offsetWidth;
+    await wait();
+    return await fn();
+  } finally {
+    if (el.style) for (const [p, c] of curStyles) if (p !== "transition") writeProp(el.style, p, c);
+    if (e.text?.node && curText !== null) e.text.node.nodeValue = curText;
+    for (const [n, c] of curAttrs) writeAttr(el, n, c);
+    void el.offsetWidth;
+    await wait();
+    if (el.style) writeProp(el.style, "transition", e.styles.has("transition") ? curStyles.get("transition") : prevTr);
+    if (marked) try { el.removeAttribute(ORIG_ATTR); } catch {}
+  }
+}
+
 export function serializeBaselineForIdb(rec) {
   if (!rec || typeof rec !== "object") return null;
   const { dataUrl, thumbUrl, imageBlob: curBlob, thumbBlob: curThumb, ...meta } = rec;
@@ -200,16 +322,22 @@ export function createBaselineStore(options = {}) {
       return { ...rest, dataUrl, thumbUrl: (typeof rest.thumbUrl === "string" && rest.thumbUrl) || dataUrl };
     }
     const { imageBlob, thumbBlob, ...meta } = row;
-    if (typeof urlApi?.createObjectURL !== "function") return { ...meta, dataUrl: meta.dataUrl || "", thumbUrl: meta.thumbUrl || "" };
+    const attachBlob = (rec) => {
+      try {
+        Object.defineProperty(rec, "_imageBlob", { value: imageBlob, enumerable: false, configurable: true });
+      } catch {}
+      return rec;
+    };
+    if (typeof urlApi?.createObjectURL !== "function") return attachBlob({ ...meta, dataUrl: meta.dataUrl || "", thumbUrl: meta.thumbUrl || "" });
     const sig = `${Number(meta.capturedAt) || 0}:${imageBlob.size}:${isBlobLike(thumbBlob) ? thumbBlob.size : 0}`;
     const prev = urls.get(meta.id);
-    if (prev?.sig === sig) return { ...meta, dataUrl: prev.dataUrl, thumbUrl: prev.thumbUrl };
+    if (prev?.sig === sig) return attachBlob({ ...meta, dataUrl: prev.dataUrl, thumbUrl: prev.thumbUrl });
     if (prev) revoke(meta.id);
     const dataUrl = urlApi.createObjectURL(imageBlob);
     const thumbOwned = isBlobLike(thumbBlob);
     const thumbUrl = thumbOwned ? urlApi.createObjectURL(thumbBlob) : (meta.thumbUrl || dataUrl);
     urls.set(meta.id, { dataUrl, thumbUrl, thumbOwned, sig });
-    return { ...meta, dataUrl, thumbUrl };
+    return attachBlob({ ...meta, dataUrl, thumbUrl });
   }
 
   function getFallback() {
