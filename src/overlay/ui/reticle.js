@@ -1,5 +1,5 @@
 import { el, clear } from "./dom-builder.js";
-import { quickLabel } from "../core/dom.js";
+import { quickLabel, getElementWindow, getViewportRect } from "../core/dom.js";
 import { inspectElementSource } from "../core/component-source.js";
 import {
   roundPx,
@@ -443,7 +443,8 @@ export function createReticle(root) {
     const source = inspectElementSource(target);
     const comp = source?.component || "";
     const shortLoc = source?.shortLocation || "";
-    const cs = window.getComputedStyle(target);
+    const elWin = getElementWindow(target, window);
+    const cs = elWin && typeof elWin.getComputedStyle === "function" ? elWin.getComputedStyle(target) : null;
     const fontSize = cs ? cs.fontSize : "";
     const dims = `${roundPx(r.width)} × ${roundPx(r.height)} px`;
 
@@ -701,7 +702,8 @@ export function createReticle(root) {
 
   function pulseElement(target, variant = "") {
     if (!target || typeof target.getBoundingClientRect !== "function") return;
-    const r = target.getBoundingClientRect();
+    const r = getViewportRect(target);
+    if (!r) return;
     const ring = el("div", {
       class: variant === "fix" ? "rl-radar-ring is-fix" : "rl-radar-ring",
       style: {

@@ -171,17 +171,17 @@ function transformModule(id, source) {
   });
 
   const seenExports = new Set();
-  const exportLines = [];
+  const exportProps = [];
   for (const item of exported) {
     if (seenExports.has(item.exported)) continue;
     seenExports.add(item.exported);
-    exportLines.push(`  exports.${item.exported} = ${item.local};`);
+    exportProps.push(item.exported === item.local ? item.local : `${item.exported}:${item.local}`);
   }
-  const exportFooter = exportLines.join("\n");
+  const exportFooter = exportProps.length ? `Object.assign(exports,{${exportProps.join(",")}});` : "";
   return {
     id,
     deps,
-    body: `  __mods[${JSON.stringify(id)}] = function(__req, exports) {\n${code}\n${exportFooter}\n  };`,
+    body: `__mods[${JSON.stringify(id)}]=function(__req,exports){\n${code}\n${exportFooter}\n};`,
   };
 }
 

@@ -1,5 +1,5 @@
 import { el, clear } from "./dom-builder.js";
-import { locate, quickLabel, cssPath } from "../core/dom.js";
+import { locate, quickLabel, cssPath, getViewportRect } from "../core/dom.js";
 import { pickPointAt } from "../core/capture.js";
 import { clusterEdgePins } from "../core/geometry.js";
 import {
@@ -146,7 +146,7 @@ export function createPinsLayer(root, { store, t, actions }) {
       }
       const nextTarget = pickPointAt(uEv.clientX, uEv.clientY);
       if (nextTarget) {
-        const r = nextTarget.getBoundingClientRect();
+        const r = getViewportRect(nextTarget) || nextTarget.getBoundingClientRect();
         const relX = r.width > 0 ? Math.max(0.05, Math.min(0.98, (uEv.clientX - r.left) / r.width)) : 0.5;
         const relY = r.height > 0 ? Math.max(0.05, Math.min(0.95, (uEv.clientY - r.top) / r.height)) : 0.5;
         const nextSelector = cssPath(nextTarget);

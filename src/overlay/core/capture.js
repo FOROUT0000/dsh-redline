@@ -1,4 +1,4 @@
-import { isOverlayNode } from "./dom.js";
+import { isOverlayNode, getSameOriginFrameDocument, getViewportRect } from "./dom.js";
 import { captureNativeFrame, clampViewportClipRect } from "./native-capture.js";
 
 function resolveRedactionPainter(options) {
@@ -671,7 +671,7 @@ export function computeElementGroupRect(targets) {
 
   for (const node of list) {
     if (!node || typeof node.getBoundingClientRect !== "function") continue;
-    const r = node.getBoundingClientRect();
+    const r = getViewportRect(node);
     if (!r || !Number.isFinite(r.left) || !Number.isFinite(r.top)) continue;
     const w = Number.isFinite(r.width) ? r.width : 0;
     const h = Number.isFinite(r.height) ? r.height : 0;
@@ -1451,13 +1451,59 @@ export async function captureViewportBackdrop(options = {}) {
   };
 }
 
-export function pickPointAt(x, y, doc = globalThis.document) {
-  if (!doc || typeof doc.elementsFromPoint !== "function") return null;
-  const list = doc.elementsFromPoint(x, y);
+function pointsFromRoot(root, x, y) {
+  if (!root) return [];
+  try {
+    if (typeof root.elementsFromPoint === "function") {
+      const list = root.elementsFromPoint(x, y);
+      if (Array.isArray(list) && list.length) return list;
+    }
+    if (typeof root.elementFromPoint === "function") {
+      const one = root.elementFromPoint(x, y);
+      return one ? [one] : [];
+    }
+  } catch {
+    /* ignore */
+  }
+  return [];
+}
+
+function piercePoint(x, y, root, depth, skipHost = null) {
+  if (!root || depth > 12) return null;
+  const list = pointsFromRoot(root, x, y);
   for (const el of list) {
-    if (!el || el === doc.documentElement || el === doc.body) continue;
+    if (!el || el === skipHost) continue;
+    if (el === root.documentElement || el === root.body) continue;
     if (isOverlayNode(el)) continue;
+
+    if (el.shadowRoot) {
+      const shadowHit = piercePoint(x, y, el.shadowRoot, depth + 1, el);
+      if (shadowHit) return shadowHit;
+    }
+
+    const frameDoc = getSameOriginFrameDocument(el);
+    if (frameDoc && typeof el.getBoundingClientRect === "function") {
+      try {
+        const fr = el.getBoundingClientRect();
+        const lx = x - fr.left - (el.clientLeft || 0);
+        const ly = y - fr.top - (el.clientTop || 0);
+        const cw = el.clientWidth || fr.width;
+        const ch = el.clientHeight || fr.height;
+        if (lx >= 0 && ly >= 0 && lx <= cw && ly <= ch) {
+          const frameHit = piercePoint(lx, ly, frameDoc, depth + 1, null);
+          if (frameHit) return frameHit;
+        }
+      } catch {
+        /* cross-origin or detached iframe */
+      }
+    }
+
     return el;
   }
   return null;
+}
+
+export function pickPointAt(x, y, doc = globalThis.document) {
+  if (!doc) return null;
+  return piercePoint(x, y, doc, 0, null);
 }

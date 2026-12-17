@@ -16,20 +16,137 @@ export function escapeIdent(value) {
   return str.replace(/([^\w-])/g, "\\$1");
 }
 
+export const PIERCE_SEP = " >>> ";
+const PIERCE_SPLIT_RE = /\s*>>>\s*/;
+const MAX_PIERCE_DEPTH = 12;
+
+export function getSameOriginFrameDocument(el) {
+  if (!el || el.nodeType !== 1) return null;
+  const tag = typeof el.tagName === "string" ? el.tagName.toUpperCase() : "";
+  if (tag !== "IFRAME" && tag !== "FRAME") return null;
+  try {
+    const doc = el.contentDocument;
+    return doc && typeof doc.querySelector === "function" ? doc : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getFrameElementOf(doc) {
+  if (!doc || doc.nodeType !== 9) return null;
+  try {
+    const frame = doc.defaultView?.frameElement;
+    return frame && frame.nodeType === 1 ? frame : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getElementWindow(el, fallbackWin = typeof window !== "undefined" ? window : null) {
+  try {
+    return el?.ownerDocument?.defaultView || fallbackWin;
+  } catch {
+    return fallbackWin;
+  }
+}
+
+export function getViewportRect(el, topWin = typeof window !== "undefined" ? window : null) {
+  if (!el || typeof el.getBoundingClientRect !== "function") return null;
+  const r = el.getBoundingClientRect();
+  if (!r || !Number.isFinite(r.left) || !Number.isFinite(r.top)) return null;
+  const doc = el.ownerDocument;
+  const topDoc = topWin?.document;
+  if (!doc || !topDoc || doc === topDoc) return r;
+
+  let dx = 0;
+  let dy = 0;
+  let curDoc = doc;
+  let guard = 0;
+  while (curDoc && curDoc !== topDoc && guard < MAX_PIERCE_DEPTH) {
+    const frame = getFrameElementOf(curDoc);
+    if (!frame || typeof frame.getBoundingClientRect !== "function") break;
+    const fr = frame.getBoundingClientRect();
+    dx += (Number.isFinite(fr.left) ? fr.left : 0) + (Number.isFinite(frame.clientLeft) ? frame.clientLeft : 0);
+    dy += (Number.isFinite(fr.top) ? fr.top : 0) + (Number.isFinite(frame.clientTop) ? frame.clientTop : 0);
+    curDoc = frame.ownerDocument;
+    guard += 1;
+  }
+  const width = Number.isFinite(r.width) ? r.width : 0;
+  const height = Number.isFinite(r.height) ? r.height : 0;
+  const left = r.left + dx;
+  const top = r.top + dy;
+  return {
+    left,
+    top,
+    right: (Number.isFinite(r.right) ? r.right : r.left + width) + dx,
+    bottom: (Number.isFinite(r.bottom) ? r.bottom : r.top + height) + dy,
+    width,
+    height,
+    x: left,
+    y: top,
+  };
+}
+
 export function isOverlayNode(node) {
   let cur = node;
-  while (cur) {
+  let guard = 0;
+  while (cur && guard < 64) {
     if (cur.id === OVERLAY_HOST_ID || cur.id === "dsh-redline-ref-layer") return true;
     if (cur.dataset && (cur.dataset.dshRedlineForce === "1" || cur.dataset.dshRedlineIgnore === "1")) return true;
     const root = typeof cur.getRootNode === "function" ? cur.getRootNode() : null;
     if (root && root.host && root.host.id === OVERLAY_HOST_ID) return true;
     cur = cur.parentNode || cur.host || null;
+    guard += 1;
   }
   return false;
 }
 
+export function locateAll(selector, root = typeof document !== "undefined" ? document : null) {
+  if (!selector || typeof selector !== "string" || !root || typeof root.querySelectorAll !== "function") return [];
+  if (!selector.includes(">>>")) {
+    try {
+      return [...root.querySelectorAll(selector)].filter((el) => el && !isOverlayNode(el));
+    } catch {
+      return [];
+    }
+  }
+  const parts = selector.split(PIERCE_SPLIT_RE).map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > MAX_PIERCE_DEPTH + 1) return [];
+
+  let scopes = [root];
+  for (let i = 0; i < parts.length; i += 1) {
+    const seg = parts[i];
+    const isLast = i === parts.length - 1;
+    const next = [];
+    for (const scope of scopes) {
+      if (!scope || typeof scope.querySelectorAll !== "function") continue;
+      let list;
+      try {
+        list = scope.querySelectorAll(seg);
+      } catch {
+        continue;
+      }
+      for (const node of list) {
+        if (!node || isOverlayNode(node)) continue;
+        if (isLast) {
+          next.push(node);
+        } else {
+          const inner = node.shadowRoot || getSameOriginFrameDocument(node);
+          if (inner) next.push(inner);
+        }
+      }
+    }
+    if (!next.length) return [];
+    scopes = next;
+  }
+  return scopes;
+}
+
 export function countSelectorMatches(selector, root = typeof document !== "undefined" ? document : null) {
   if (!selector || !root || typeof root.querySelectorAll !== "function") return 0;
+  if (typeof selector === "string" && selector.includes(">>>")) {
+    return locateAll(selector, root).length;
+  }
   try {
     return root.querySelectorAll(selector).length;
   } catch {
@@ -38,7 +155,10 @@ export function countSelectorMatches(selector, root = typeof document !== "undef
 }
 
 export function locate(selector, root = typeof document !== "undefined" ? document : null) {
-  if (!selector || !root || typeof root.querySelector !== "function") return null;
+  if (!selector || typeof selector !== "string" || !root || typeof root.querySelector !== "function") return null;
+  if (selector.includes(">>>")) {
+    return locateAll(selector, root)[0] || null;
+  }
   try {
     const found = root.querySelector(selector);
     return found && !isOverlayNode(found) ? found : null;
@@ -54,8 +174,7 @@ function stableClasses(el) {
     .slice(0, 2);
 }
 
-export function cssPath(el, root = typeof document !== "undefined" ? document : null) {
-  if (!el || el.nodeType !== 1) return "";
+function localCssPath(el, queryRoot) {
   const tag = el.tagName.toLowerCase();
 
   // 1. Prefer unique data-testid / data-test-id
@@ -63,7 +182,7 @@ export function cssPath(el, root = typeof document !== "undefined" ? document : 
     const val = el.getAttribute?.(attr);
     if (val && val.trim()) {
       const sel = `[${attr}="${val.replace(/"/g, '\\"')}"]`;
-      if (countSelectorMatches(sel, root) === 1) return sel;
+      if (countSelectorMatches(sel, queryRoot) === 1) return sel;
     }
   }
 
@@ -71,14 +190,10 @@ export function cssPath(el, root = typeof document !== "undefined" ? document : 
   const id = el.getAttribute?.("id");
   if (id && id.trim() && !HASH_ID_RE.test(id.trim())) {
     const sel = `#${escapeIdent(id.trim())}`;
-    if (countSelectorMatches(sel, root) === 1) return sel;
+    if (countSelectorMatches(sel, queryRoot) === 1) return sel;
   }
 
-  // 3. Build shortest unambiguous path upward
-  const queryRoot =
-    root ||
-    (typeof el.getRootNode === "function" ? el.getRootNode() : null) ||
-    (typeof document !== "undefined" ? document : null);
+  // 3. Build shortest unambiguous path upward within queryRoot
   const isUniqueTarget = (candidate) => {
     if (!candidate) return false;
     if (!queryRoot || typeof queryRoot.querySelectorAll !== "function") return false;
@@ -155,6 +270,38 @@ export function cssPath(el, root = typeof document !== "undefined" ? document : 
   return strictSegs.join(" > ") || best || tag;
 }
 
+export function cssPath(el, root = typeof document !== "undefined" ? document : null, _depth = 0) {
+  if (!el || el.nodeType !== 1) return "";
+  const nodeRoot =
+    (typeof el.getRootNode === "function" ? el.getRootNode() : null) ||
+    el.ownerDocument ||
+    root;
+  const queryRoot =
+    nodeRoot && typeof nodeRoot.querySelectorAll === "function"
+      ? nodeRoot
+      : root || (typeof document !== "undefined" ? document : null);
+
+  const local = localCssPath(el, queryRoot);
+  if (_depth >= MAX_PIERCE_DEPTH || !nodeRoot || nodeRoot === root) return local;
+
+  // Shadow DOM boundary: host >>> inner-selector
+  if (nodeRoot.host && nodeRoot.host.nodeType === 1) {
+    const hostPath = cssPath(nodeRoot.host, root, _depth + 1);
+    return hostPath ? `${hostPath}${PIERCE_SEP}${local}` : local;
+  }
+
+  // Same-origin iframe boundary: iframe >>> inner-selector
+  if (nodeRoot.nodeType === 9) {
+    const frameEl = getFrameElementOf(nodeRoot);
+    if (frameEl && frameEl.nodeType === 1) {
+      const framePath = cssPath(frameEl, root, _depth + 1);
+      return framePath ? `${framePath}${PIERCE_SEP}${local}` : local;
+    }
+  }
+
+  return local;
+}
+
 export function quickLabel(el) {
   if (!el || el.nodeType !== 1) return "";
   const tag = el.tagName.toLowerCase();
@@ -169,12 +316,23 @@ export function quickLabel(el) {
   return tag;
 }
 
+function stepAncestor(node) {
+  if (!node) return null;
+  if (node.parentElement) return node.parentElement;
+  const root = typeof node.getRootNode === "function" ? node.getRootNode() : null;
+  if (root && root.host && root.host.nodeType === 1) return root.host;
+  return getFrameElementOf(node.ownerDocument);
+}
+
 export function ancestorTrail(el, maxDepth = 10) {
   const trail = [];
-  let cur = el?.parentElement ?? null;
+  let cur = stepAncestor(el);
   while (cur && trail.length < maxDepth) {
     const tag = cur.tagName?.toLowerCase?.() ?? "";
-    if (tag === "html") break;
+    if (tag === "html") {
+      cur = getFrameElementOf(cur.ownerDocument);
+      continue;
+    }
     if (!isOverlayNode(cur)) {
       trail.push({
         element: cur,
@@ -182,8 +340,13 @@ export function ancestorTrail(el, maxDepth = 10) {
         selector: cssPath(cur),
       });
     }
-    if (tag === "body") break;
-    cur = cur.parentElement;
+    if (tag === "body") {
+      const frame = getFrameElementOf(cur.ownerDocument);
+      if (!frame) break;
+      cur = frame;
+      continue;
+    }
+    cur = stepAncestor(cur);
   }
   return trail;
 }
@@ -193,12 +356,19 @@ export function detectComponentName(el) {
   return source?.component || "";
 }
 
-export function detectPseudos(el, getStyle = typeof getComputedStyle === "function" ? getComputedStyle : null) {
-  if (!el || el.nodeType !== 1 || !getStyle) return [];
+export function detectPseudos(el, getStyle = null) {
+  const styleFn =
+    typeof getStyle === "function"
+      ? getStyle
+      : (() => {
+          const w = getElementWindow(el, typeof globalThis !== "undefined" ? globalThis : null);
+          return typeof w?.getComputedStyle === "function" ? (n, p) => w.getComputedStyle(n, p) : null;
+        })();
+  if (!el || el.nodeType !== 1 || !styleFn) return [];
   const found = [];
   for (const pseudo of ["::before", "::after"]) {
     try {
-      const cs = getStyle(el, pseudo);
+      const cs = styleFn(el, pseudo);
       const content = cs?.content;
       if (content && content !== "none" && content !== "normal" && content !== '""' && content !== "''") {
         found.push(pseudo);

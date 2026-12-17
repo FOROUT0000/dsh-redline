@@ -2,6 +2,8 @@
 // Layout geometry cache, ResizeObserver + IntersectionObserver tracking,
 // strict read-then-write frame batching, and compositor-only translate3d helpers.
 
+import { getViewportRect } from "./dom.js";
+
 export function toTranslate3d(x, y) {
   const rx = Number.isFinite(x) ? Math.round(x) : 0;
   const ry = Number.isFinite(y) ? Math.round(y) : 0;
@@ -409,9 +411,11 @@ export function createLayoutCache(options = {}) {
         rec = entries.get(el);
       }
 
+      const inChildDoc = Boolean(el.ownerDocument && win?.document && el.ownerDocument !== win.document);
+
       // Fast path: IntersectionObserver confirmed element is offscreen and not resized.
       // Derive viewport-relative coordinates in O(1) without touching getBoundingClientRect()!
-      if (!forceAll && rec && rec.intersecting === false && !rec.dirty && rec.docLeft !== null) {
+      if (!forceAll && !inChildDoc && rec && rec.intersecting === false && !rec.dirty && rec.docLeft !== null) {
         const projected = projectCachedRect(rec, vp);
         if (projected) {
           stats.culledOffscreen += 1;
@@ -421,12 +425,12 @@ export function createLayoutCache(options = {}) {
         }
       }
 
-      // Live read path (onscreen, newly tracked, or resized)
+      // Live read path (onscreen, newly tracked, resized, or inside same-origin iframe)
       stats.reads += 1;
-      const raw = el.getBoundingClientRect();
+      const raw = inChildDoc ? getViewportRect(el, win) : el.getBoundingClientRect();
       const measured = storeMeasuredRect(rec, raw, vp);
       if (measured) {
-        const off = rec ? rec.intersecting === false : false;
+        const off = !inChildDoc && rec ? rec.intersecting === false : false;
         rectMap.set(el, { rect: measured, offscreen: off, cached: false });
       }
     }

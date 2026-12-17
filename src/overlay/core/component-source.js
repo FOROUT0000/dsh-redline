@@ -9,65 +9,37 @@ const MAX_DOM_ANCESTORS = 6;
 const MAX_FIBER_HOPS = 28;
 const MAX_VUE_HOPS = 16;
 const MAX_SVELTE_HOPS = 12;
+const MAX_ANGULAR_HOPS = 12;
+const MAX_SOLID_HOPS = 20;
 const MAX_STACK_ITEMS = 4;
 
 const TEST_ID_ATTRS = ["data-testid", "data-test-id", "data-cy", "data-qa"];
 
-const INTERNAL_COMPONENT_NAMES = new Set([
-  "Fragment",
-  "Suspense",
-  "SuspenseList",
-  "StrictMode",
-  "Profiler",
-  "Provider",
-  "Consumer",
-  "ContextProvider",
-  "ContextConsumer",
-  "Anonymous",
-  "anonymous",
-  "default",
-  "Default",
-  "Root",
-  "ServerRoot",
-  "AppRouter",
-  "Router",
-  "OuterLayoutRouter",
-  "InnerLayoutRouter",
-  "InnerScrollAndFocusHandler",
-  "ScrollAndFocusHandler",
-  "RenderFromTemplateContext",
-  "TemplateContext",
-  "SegmentBoundary",
-  "SegmentViewNode",
-  "LayoutRouter",
-  "RedirectBoundary",
-  "RedirectErrorBoundary",
-  "NotFoundBoundary",
-  "NotFoundErrorBoundary",
-  "ErrorBoundary",
-  "ErrorBoundaryHandler",
-  "HotReload",
-  "ReactDevOverlay",
-  "PathnameContextProviderAdapter",
-  "SearchParamsContextProviderAdapter",
-  "GlobalError",
-  "ClientSegmentRoot",
-  "ServerInsertedHTMLProvider",
-  "HTTPAccessFallbackBoundary",
-  "HTTPAccessFallbackErrorBoundary",
-  "LoadingBoundary",
-  "MetadataBoundary",
-  "ViewportBoundary",
-  "Transition",
-  "TransitionGroup",
-  "KeepAlive",
-  "Teleport",
-  "RouterView",
-  "NuxtPage",
-  "NuxtLayout",
-  "NuxtRoot",
-  "ClientOnly",
-]);
+const INTERNAL_COMPONENT_NAMES = new Set(
+  "Fragment Suspense SuspenseList StrictMode Profiler Provider Consumer ContextProvider ContextConsumer Anonymous anonymous default Default Root ServerRoot AppRouter Router OuterLayoutRouter InnerLayoutRouter InnerScrollAndFocusHandler ScrollAndFocusHandler RenderFromTemplateContext TemplateContext SegmentBoundary SegmentViewNode LayoutRouter RedirectBoundary RedirectErrorBoundary NotFoundBoundary NotFoundErrorBoundary ErrorBoundary ErrorBoundaryHandler HotReload ReactDevOverlay PathnameContextProviderAdapter SearchParamsContextProviderAdapter GlobalError ClientSegmentRoot ServerInsertedHTMLProvider HTTPAccessFallbackBoundary HTTPAccessFallbackErrorBoundary LoadingBoundary MetadataBoundary ViewportBoundary Transition TransitionGroup KeepAlive Teleport RouterView NuxtPage NuxtLayout NuxtRoot ClientOnly NgIf NgForOf NgSwitch RouterOutlet Show For Index Switch Match Portal Dynamic".split(" ")
+);
+
+function createStackCollector() {
+  const stack = [];
+  const seen = new Set();
+  return {
+    stack,
+    component: "",
+    push(name) {
+      if (!isUserComponentName(name) || seen.has(name)) return;
+      seen.add(name);
+      if (!this.component) this.component = name;
+      if (stack.length < MAX_STACK_ITEMS) stack.push(name);
+    },
+  };
+}
+
+function frameworkFromExt(file) {
+  if (file.endsWith(".vue")) return "vue";
+  if (file.endsWith(".svelte")) return "svelte";
+  if (file.endsWith(".astro")) return "astro";
+  return /\.[jt]sx$/.test(file) ? "react" : "dom";
+}
 
 const INTERNAL_PATH_RE =
   /(?:^|\/)(?:node_modules|@vite|@react-refresh|@id|__vite-browser-external|webpack\/runtime|next\/dist|react-dom|react\/cjs|scheduler\/cjs)\//i;
@@ -96,6 +68,24 @@ function safeAttr(el, name) {
   }
 }
 
+function nextDomAncestor(node) {
+  const parent = safeGet(node, "parentElement");
+  if (parent) return parent;
+  const getRoot = safeGet(node, "getRootNode");
+  if (typeof getRoot === "function") {
+    try {
+      const root = getRoot.call(node);
+      if (root && root !== node) {
+        const host = safeGet(root, "host");
+        if (host && safeGet(host, "nodeType") === 1) return host;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return null;
+}
+
 function toPosInt(value) {
   const num = Number(value);
   if (!Number.isFinite(num) || num <= 0) return null;
@@ -109,7 +99,7 @@ function isUserComponentName(name) {
   if (trimmed.startsWith("_") || trimmed.startsWith("$")) return false;
   if (INTERNAL_COMPONENT_NAMES.has(trimmed)) return false;
   if (/^(?:Proxy|Bound|Anonymous|Object|Function|Module)\b/.test(trimmed)) return false;
-  if (trimmed.includes("-")) return true; // Web component / kebab component
+  if (trimmed.includes("-")) return /^[a-z][a-z0-9]*-[a-z][a-z0-9-]*$/.test(trimmed); // Web component / kebab component
   return /^[A-Z][A-Za-z0-9_$]*$/.test(trimmed);
 }
 
@@ -391,22 +381,13 @@ function extractReactSource(el, win) {
   for (let d = 0; cur && d < MAX_DOM_ANCESTORS; d += 1) {
     hostFiber = findReactFiberOnElement(cur);
     if (hostFiber) break;
-    cur = safeGet(cur, "parentElement");
+    cur = nextDomAncestor(cur);
   }
   if (!hostFiber) return null;
 
   let location = readFiberDebugLocation(hostFiber);
-  let component = "";
   let rsc = false;
-  const stack = [];
-  const seenStack = new Set();
-
-  const pushStack = (name) => {
-    if (!isUserComponentName(name) || seenStack.has(name)) return;
-    seenStack.add(name);
-    if (!component) component = name;
-    if (stack.length < MAX_STACK_ITEMS) stack.push(name);
-  };
+  const sc = createStackCollector();
 
   // First follow _debugOwner chain (captures exact logical author component + React 19 RSC ReactComponentInfo)
   let owner = safeGet(hostFiber, "_debugOwner");
@@ -418,7 +399,7 @@ function extractReactSource(el, win) {
     const ownerName =
       unwrapReactTypeName(safeGet(owner, "type")) ||
       (typeof safeGet(owner, "name") === "string" ? safeGet(owner, "name") : "");
-    pushStack(ownerName);
+    sc.push(ownerName);
 
     if (!location) {
       const ownerLoc = readFiberDebugLocation(owner);
@@ -436,38 +417,33 @@ function extractReactSource(el, win) {
     const env = safeGet(fiber, "env");
     if (typeof env === "string" && /server/i.test(env)) rsc = true;
 
-    const name = unwrapReactTypeName(safeGet(fiber, "type"));
-    pushStack(name);
+    sc.push(unwrapReactTypeName(safeGet(fiber, "type")));
 
     if (!location) {
       const fibLoc = readFiberDebugLocation(fiber);
       if (fibLoc) location = fibLoc;
     }
 
-    if (stack.length >= MAX_STACK_ITEMS && location) break;
+    if (sc.stack.length >= MAX_STACK_ITEMS && location) break;
     fiber = safeGet(fiber, "return");
     hops += 1;
   }
 
-  if (!component && location?.component) {
-    pushStack(location.component);
-  }
-  if (!component && location?.file) {
-    const derived = componentNameFromFile(location.file);
-    if (derived) pushStack(derived);
-  }
+  if (!sc.component && location?.component) sc.push(location.component);
+  if (!sc.component && location?.file) sc.push(componentNameFromFile(location.file));
 
-  if (!component && !location) return null;
+  if (!sc.component && !location) return null;
 
   const framework = isNextRuntimeHint(location?.rawUrl, location?.file, rsc, win) ? "next" : "react";
   return {
     framework,
-    component: component || "",
+    component: sc.component,
     file: location?.file || "",
     line: location?.line ?? null,
     column: location?.column ?? null,
+    rawUrl: typeof location?.rawUrl === "string" ? location.rawUrl : "",
     rsc,
-    stack,
+    stack: sc.stack,
   };
 }
 
@@ -502,7 +478,7 @@ function extractVueSource(el) {
       vue2 = v2;
       break;
     }
-    cur = safeGet(cur, "parentElement");
+    cur = nextDomAncestor(cur);
   }
 
   if (!comp && !vue2 && !inspectorAttr) return null;
@@ -510,16 +486,7 @@ function extractVueSource(el) {
   let file = "";
   let line = vnodeLoc?.line ?? null;
   let column = vnodeLoc?.column ?? null;
-  let component = "";
-  const stack = [];
-  const seen = new Set();
-
-  const pushStack = (name) => {
-    if (!isUserComponentName(name) || seen.has(name)) return;
-    seen.add(name);
-    if (!component) component = name;
-    if (stack.length < MAX_STACK_ITEMS) stack.push(name);
-  };
+  const sc = createStackCollector();
 
   if (inspectorAttr) {
     const parsed = parseLocationString(inspectorAttr);
@@ -535,10 +502,8 @@ function extractVueSource(el) {
     let hops = 0;
     while (node && hops < MAX_VUE_HOPS) {
       const type = safeGet(node, "type");
-      const rawFile = safeGet(type, "__file");
-      const normFile = normalizeSourcePath(rawFile);
+      const normFile = normalizeSourcePath(safeGet(type, "__file"));
       if (!file && normFile) file = normFile;
-
       if (!line) {
         const start = safeGet(safeGet(safeGet(node, "vnode"), "loc"), "start");
         const l = toPosInt(safeGet(start, "line"));
@@ -547,15 +512,8 @@ function extractVueSource(el) {
           column = toPosInt(safeGet(start, "column"));
         }
       }
-
-      const explicitName =
-        safeGet(type, "name") ||
-        safeGet(type, "__name") ||
-        safeGet(type, "displayName") ||
-        componentNameFromFile(normFile);
-      pushStack(explicitName);
-
-      if (stack.length >= MAX_STACK_ITEMS && file) break;
+      sc.push(safeGet(type, "name") || safeGet(type, "__name") || safeGet(type, "displayName") || componentNameFromFile(normFile));
+      if (sc.stack.length >= MAX_STACK_ITEMS && file) break;
       node = safeGet(node, "parent");
       hops += 1;
     }
@@ -564,38 +522,19 @@ function extractVueSource(el) {
     let hops = 0;
     while (node && hops < MAX_VUE_HOPS) {
       const opts = safeGet(node, "$options");
-      const rawFile = safeGet(opts, "__file");
-      const normFile = normalizeSourcePath(rawFile);
+      const normFile = normalizeSourcePath(safeGet(opts, "__file"));
       if (!file && normFile) file = normFile;
-
-      const explicitName =
-        safeGet(opts, "name") ||
-        safeGet(opts, "_componentTag") ||
-        componentNameFromFile(normFile);
-      pushStack(explicitName);
-
-      if (stack.length >= MAX_STACK_ITEMS && file) break;
+      sc.push(safeGet(opts, "name") || safeGet(opts, "_componentTag") || componentNameFromFile(normFile));
+      if (sc.stack.length >= MAX_STACK_ITEMS && file) break;
       node = safeGet(node, "$parent");
       hops += 1;
     }
   }
 
-  if (!component && file) {
-    const derived = componentNameFromFile(file);
-    if (derived) pushStack(derived);
-  }
+  if (!sc.component && file) sc.push(componentNameFromFile(file));
+  if (!sc.component && !file) return null;
 
-  if (!component && !file) return null;
-
-  return {
-    framework: "vue",
-    component,
-    file,
-    line,
-    column,
-    rsc: false,
-    stack,
-  };
+  return { framework: "vue", component: sc.component, file, line, column, rsc: false, stack: sc.stack };
 }
 
 function extractSvelteSource(el) {
@@ -607,35 +546,24 @@ function extractSvelteSource(el) {
       meta = candidate;
       break;
     }
-    cur = safeGet(cur, "parentElement");
+    cur = nextDomAncestor(cur);
   }
   if (!meta) return null;
 
   let file = "";
   let line = null;
   let column = null;
-  let component = "";
-  const stack = [];
-  const seen = new Set();
-
-  const pushStack = (name) => {
-    if (!isUserComponentName(name) || seen.has(name)) return;
-    seen.add(name);
-    if (!component) component = name;
-    if (stack.length < MAX_STACK_ITEMS) stack.push(name);
-  };
+  const sc = createStackCollector();
 
   let node = meta;
   let hops = 0;
   while (node && hops < MAX_SVELTE_HOPS) {
     const loc = safeGet(node, "loc");
-    const rawFile = safeGet(loc, "file");
-    const normFile = normalizeSourcePath(rawFile);
+    const normFile = normalizeSourcePath(safeGet(loc, "file"));
     if (!file && normFile) {
       file = normFile;
       const rawLine = safeGet(loc, "line");
       if (typeof rawLine === "number" && Number.isFinite(rawLine) && rawLine >= 0) {
-        // Svelte 4/5 dev loc.line can be 0-based on line 0; normalize 0 -> 1, keep positive integers
         line = rawLine === 0 ? 1 : Math.floor(rawLine);
       }
       const rawCol = safeGet(loc, "column");
@@ -643,24 +571,170 @@ function extractSvelteSource(el) {
         column = rawCol === 0 ? 1 : Math.floor(rawCol);
       }
     }
-    const derived = componentNameFromFile(normFile);
-    if (derived) pushStack(derived);
-    if (stack.length >= MAX_STACK_ITEMS && file) break;
+    sc.push(componentNameFromFile(normFile));
+    if (sc.stack.length >= MAX_STACK_ITEMS && file) break;
     node = safeGet(node, "parent");
     hops += 1;
   }
 
-  if (!component && !file) return null;
+  if (!sc.component && !file) return null;
+  return { framework: "svelte", component: sc.component, file, line, column, rsc: false, stack: sc.stack };
+}
 
-  return {
-    framework: "svelte",
-    component,
-    file,
-    line,
-    column,
-    rsc: false,
-    stack,
-  };
+function readAngularInstanceInfo(inst) {
+  if (!inst || typeof inst !== "object") return null;
+  const ctor = safeGet(inst, "constructor");
+  const dbg = safeGet(safeGet(ctor, "ɵcmp"), "debugInfo");
+  const rawName = String(safeGet(dbg, "className") || safeGet(ctor, "name") || "").replace(/^_+/, "");
+  const name = isUserComponentName(rawName) ? rawName : "";
+  const rawUrl = typeof safeGet(dbg, "filePath") === "string" ? safeGet(dbg, "filePath") : "";
+  const file = normalizeSourcePath(rawUrl);
+  return name || file ? { name, file, line: toPosInt(safeGet(dbg, "lineNumber")), rawUrl } : null;
+}
+
+function extractAngularSource(el, win) {
+  const ng = safeGet(win, "ng");
+  const getComp = typeof safeGet(ng, "getComponent") === "function" ? ng.getComponent : null;
+  const getOwner = typeof safeGet(ng, "getOwningComponent") === "function" ? ng.getOwningComponent : null;
+  const getHost = typeof safeGet(ng, "getHostElement") === "function" ? ng.getHostElement : null;
+
+  let cur = el, inst = null, hostEl = null;
+  for (let d = 0; cur && d < MAX_DOM_ANCESTORS; d += 1) {
+    if (getComp || getOwner) {
+      try { inst = (getComp && getComp.call(ng, cur)) || (getOwner && getOwner.call(ng, cur)) || null; } catch { inst = null; }
+      if (inst && typeof inst === "object") { hostEl = cur; break; }
+    }
+    const ctx = safeGet(cur, "__ngContext__");
+    if (Array.isArray(ctx)) {
+      const cand = (ctx[8] && safeGet(safeGet(ctx[8], "constructor"), "ɵcmp") ? ctx[8] : null) ||
+        ctx.find((x) => x && typeof x === "object" && safeGet(safeGet(x, "constructor"), "ɵcmp"));
+      if (cand) { inst = cand; hostEl = cur; break; }
+    }
+    cur = nextDomAncestor(cur);
+  }
+  if (!inst) return null;
+
+  let file = "", line = null, rawUrl = "";
+  const sc = createStackCollector(), visited = new Set();
+  for (let h = 0; inst && h < MAX_ANGULAR_HOPS && !visited.has(inst); h += 1) {
+    visited.add(inst);
+    const info = readAngularInstanceInfo(inst);
+    if (info) {
+      sc.push(info.name);
+      if (!file && info.file) { file = info.file; line = info.line; rawUrl = info.rawUrl || ""; }
+    }
+    if ((sc.stack.length >= MAX_STACK_ITEMS && file) || !getOwner) break;
+    let next = null;
+    try {
+      const resolved = (getHost && getHost.call(ng, inst)) || hostEl;
+      next = resolved ? getOwner.call(ng, resolved) : null;
+      hostEl = resolved;
+    } catch { next = null; }
+    inst = next && next !== inst ? next : null;
+  }
+  if (!sc.component && file) sc.push(componentNameFromFile(file));
+  return sc.component || file ? { framework: "angular", component: sc.component, file, line, column: null, rawUrl, rsc: false, stack: sc.stack } : null;
+}
+
+function readSolidOwnerLocation(owner) {
+  const locStr = safeGet(owner, "location");
+  if (typeof locStr === "string" && locStr.trim()) {
+    const p = parseLocationString(locStr);
+    if (p) return { ...p, rawUrl: locStr.trim() };
+  }
+  const src = safeGet(owner, "source") || safeGet(owner, "sourceMap");
+  if (src && typeof src === "object") {
+    const rawUrl = safeGet(src, "fileName") || safeGet(src, "file");
+    const file = normalizeSourcePath(rawUrl);
+    if (file) return { file, line: toPosInt(safeGet(src, "lineNumber") ?? safeGet(src, "line")), column: toPosInt(safeGet(src, "columnNumber") ?? safeGet(src, "column")), rawUrl: typeof rawUrl === "string" ? rawUrl : "" };
+  }
+  return null;
+}
+
+function extractSolidSource(el) {
+  let cur = el, node = null;
+  for (let d = 0; cur && d < MAX_DOM_ANCESTORS; d += 1) {
+    const c = safeGet(cur, "_$owner") || safeGet(cur, "$owner") || safeGet(cur, "__solidOwner");
+    if (c && typeof c === "object") { node = c; break; }
+    cur = nextDomAncestor(cur);
+  }
+  if (!node) return null;
+
+  let loc = null;
+  const sc = createStackCollector(), visited = new Set();
+  for (let h = 0; node && typeof node === "object" && h < MAX_SOLID_HOPS && !visited.has(node); h += 1) {
+    visited.add(node);
+    const raw = String(safeGet(node, "componentName") || safeGet(node, "name") || "").trim();
+    sc.push(/^[A-Z][A-Za-z0-9_$]*-\d+$/.test(raw) ? raw.replace(/-\d+$/, "") : raw);
+    if (!loc) loc = readSolidOwnerLocation(node);
+    if (sc.stack.length >= MAX_STACK_ITEMS && loc) break;
+    node = safeGet(node, "owner");
+  }
+  if (!sc.component && loc?.file) sc.push(componentNameFromFile(loc.file));
+  return sc.component || loc ? { framework: "solid", component: sc.component, file: loc?.file || "", line: loc?.line ?? null, column: loc?.column ?? null, rawUrl: loc?.rawUrl || "", rsc: false, stack: sc.stack } : null;
+}
+
+function parseQwikQrl(qrl) {
+  const first = String(qrl || "").trim().split(/\r?\n/)[0].trim();
+  if (!first) return null;
+  const hashIdx = first.indexOf("#");
+  const rawUrl = (hashIdx >= 0 ? first.slice(0, hashIdx) : first).replace(/\[[^\]]*\]$/, "").trim();
+  const sym = hashIdx >= 0 ? first.slice(hashIdx + 1).replace(/\[[^\]]*\]$/, "").trim() : "";
+  let component = "";
+  if (sym) {
+    const s = sym.replace(/_(?:component|on[A-Za-z0-9]+|s|h|ctx)_[A-Za-z0-9_$]+$/i, "").replace(/_[A-Za-z0-9]{8,}$/, "");
+    const cand = s.split("_").find(isUserComponentName) || s;
+    if (isUserComponentName(cand)) component = cand;
+  }
+  let file = "";
+  if (rawUrl && /\.(?:[jt]sx?|mjs|cjs)(?:[?#].*)?$/i.test(rawUrl)) {
+    const norm = normalizeSourcePath(rawUrl);
+    if (norm && !/^q-[A-Za-z0-9_-]+\.js$/i.test(basenameOfPath(norm))) file = norm;
+  }
+  if (!component && file) component = componentNameFromFile(file);
+  return component || file || rawUrl ? { component, file, rawUrl } : null;
+}
+
+function extractQwikSource(el) {
+  let cur = el, isQwik = false, file = "", line = null, column = null, rawUrl = "";
+  const sc = createStackCollector();
+
+  for (let d = 0; cur && d < MAX_DOM_ANCESTORS; d += 1) {
+    const qSrc = safeAttr(cur, "q:source") || safeAttr(cur, "data-qwik-source");
+    if (qSrc) {
+      isQwik = true;
+      const p = parseLocationString(qSrc);
+      if (p && !file) { file = p.file; line = p.line; column = p.column; rawUrl = qSrc; }
+    }
+    for (const a of ["q:renderFn", "q:renderfn", "on:click", "on:input", "on:submit", "on:change"]) {
+      const v = safeAttr(cur, a);
+      if (!v) continue;
+      isQwik = true;
+      const p = parseQwikQrl(v);
+      if (p) {
+        if (p.component) sc.push(p.component);
+        if (!file && p.file) file = p.file;
+        if (!rawUrl && p.rawUrl) rawUrl = p.rawUrl;
+      }
+    }
+    if (safeAttr(cur, "q:id") || safeAttr(cur, "q:container") || safeAttr(cur, "q:sstyle") || safeGet(cur, "_qprops_")) isQwik = true;
+    for (let sib = safeGet(cur, "previousSibling"), k = 0; sib && k < 6; sib = safeGet(sib, "previousSibling"), k += 1) {
+      if (safeGet(sib, "nodeType") === 8) {
+        const data = String(safeGet(sib, "data") || "").trim();
+        if (data.startsWith("qv ")) {
+          isQwik = true;
+          const m = /\bq:key=([^\s]+)/.exec(data);
+          if (m) sc.push(m[1].split(":")[0].replace(/[^A-Za-z0-9_$]/g, ""));
+          break;
+        }
+      }
+    }
+    if (isQwik && sc.stack.length >= MAX_STACK_ITEMS && file) break;
+    cur = nextDomAncestor(cur);
+  }
+  if (!isQwik) return null;
+  if (!sc.component && file) sc.push(componentNameFromFile(file));
+  return sc.component || file ? { framework: "qwik", component: sc.component, file, line, column, rawUrl, rsc: false, stack: sc.stack } : null;
 }
 
 function extractAttributeSource(el) {
@@ -691,24 +765,7 @@ function extractAttributeSource(el) {
       const line = toPosInt(safeAttr(cur, "data-inspector-line") || safeAttr(cur, "data-source-line"));
       const column = toPosInt(safeAttr(cur, "data-inspector-column") || safeAttr(cur, "data-source-column"));
       const component = safeAttr(cur, "data-component") || safeAttr(cur, "data-component-name") || componentNameFromFile(file);
-      const fw = file.endsWith(".vue")
-        ? "vue"
-        : file.endsWith(".svelte")
-          ? "svelte"
-          : file.endsWith(".astro")
-            ? "astro"
-            : /\.[jt]sx$/.test(file)
-              ? "react"
-              : "dom";
-      return {
-        framework: fw,
-        component,
-        file,
-        line,
-        column,
-        rsc: false,
-        stack: component ? [component] : [],
-      };
+      return { framework: frameworkFromExt(file), component, file, line, column, rsc: false, stack: component ? [component] : [] };
     }
 
     const combined = safeAttr(cur, "data-source") || safeAttr(cur, "data-source-loc") || safeAttr(cur, "data-loc");
@@ -716,24 +773,7 @@ function extractAttributeSource(el) {
       const parsed = parseLocationString(combined);
       if (parsed) {
         const component = safeAttr(cur, "data-component") || safeAttr(cur, "data-component-name") || componentNameFromFile(parsed.file);
-        const fw = parsed.file.endsWith(".vue")
-          ? "vue"
-          : parsed.file.endsWith(".svelte")
-            ? "svelte"
-            : parsed.file.endsWith(".astro")
-              ? "astro"
-              : /\.[jt]sx$/.test(parsed.file)
-                ? "react"
-                : "dom";
-        return {
-          framework: fw,
-          component,
-          file: parsed.file,
-          line: parsed.line,
-          column: parsed.column,
-          rsc: false,
-          stack: component ? [component] : [],
-        };
+        return { framework: frameworkFromExt(parsed.file), component, file: parsed.file, line: parsed.line, column: parsed.column, rsc: false, stack: component ? [component] : [] };
       }
     }
 
@@ -764,7 +804,7 @@ function extractAttributeSource(el) {
       };
     }
 
-    cur = safeGet(cur, "parentElement");
+    cur = nextDomAncestor(cur);
   }
   return null;
 }
@@ -792,23 +832,20 @@ export function formatSourceLocation(file, line = null, column = null, { include
   return file;
 }
 
+const FRAMEWORK_LABELS = {
+  vue: "Vue",
+  svelte: "Svelte",
+  angular: "Angular",
+  solid: "SolidJS",
+  qwik: "Qwik",
+  astro: "Astro",
+  "web-component": "Web Component",
+};
+
 export function frameworkDisplayName(framework, rsc = false) {
-  switch (framework) {
-    case "next":
-      return rsc ? "Next.js · RSC" : "Next.js";
-    case "react":
-      return rsc ? "React · RSC" : "React";
-    case "vue":
-      return "Vue";
-    case "svelte":
-      return "Svelte";
-    case "astro":
-      return "Astro";
-    case "web-component":
-      return "Web Component";
-    default:
-      return "";
-  }
+  if (framework === "next") return rsc ? "Next.js · RSC" : "Next.js";
+  if (framework === "react") return rsc ? "React · RSC" : "React";
+  return FRAMEWORK_LABELS[framework] || "";
 }
 
 export function formatSourceSummary(source) {
@@ -841,10 +878,15 @@ export function inspectElementSource(el, { fresh = false, win = typeof window !=
     return SOURCE_CACHE.get(el);
   }
 
+  const elWin = safeGet(safeGet(el, "ownerDocument"), "defaultView") || win;
+
   let detected =
-    extractReactSource(el, win) ||
+    extractReactSource(el, elWin) ||
     extractVueSource(el) ||
     extractSvelteSource(el) ||
+    extractAngularSource(el, elWin) ||
+    extractSolidSource(el) ||
+    extractQwikSource(el) ||
     extractAttributeSource(el);
 
   const { testId, testIdAttr } = extractTestId(el);
@@ -860,6 +902,7 @@ export function inspectElementSource(el, { fresh = false, win = typeof window !=
   const column = detected?.column ?? null;
   const location = formatSourceLocation(file, line, column, { includeColumn: false });
   const shortLocation = formatSourceLocation(shortFile, line, column, { includeColumn: false });
+  const rawUrl = typeof detected?.rawUrl === "string" && detected.rawUrl.trim() ? detected.rawUrl.trim().slice(0, 600) : "";
 
   const result = {
     framework: detected?.framework || "dom",
@@ -870,6 +913,7 @@ export function inspectElementSource(el, { fresh = false, win = typeof window !=
     column,
     location,
     shortLocation,
+    ...(rawUrl ? { rawUrl } : {}),
     testId,
     testIdAttr,
     rsc: Boolean(detected?.rsc),

@@ -1,4 +1,4 @@
-import { OVERLAY_HOST_ID, isOverlayNode, locate, cssPath, quickLabel, captureViewport } from "./core/dom.js";
+import { OVERLAY_HOST_ID, isOverlayNode, locate, cssPath, quickLabel, captureViewport, getSameOriginFrameDocument, getViewportRect } from "./core/dom.js";
 import { inspectElementSource } from "./core/component-source.js";
 import { disposeCssomIndex } from "./core/cssom-index.js";
 import {
@@ -937,7 +937,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     reticle.pulseElement(target, "fix");
     setTimeout(() => reticle.pulseElement(target, "fix"), 300);
 
-    const rect = target.getBoundingClientRect();
+    const rect = getViewportRect(target) || target.getBoundingClientRect();
     const fixSource = inspectElementSource(target, { fresh: true });
     const pin = await addPinFromDraft({
       kind: "style",
@@ -2536,6 +2536,59 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     if (!document.hidden) void syncStateFromBridge();
   };
 
+  const boundIframeDocs = new Map();
+  function detachIframePickListeners() {
+    for (const [fDoc, h] of boundIframeDocs) {
+      try {
+        fDoc.removeEventListener("mousemove", h.move);
+        fDoc.removeEventListener("click", h.click, true);
+      } catch {}
+    }
+    boundIframeDocs.clear();
+  }
+  function syncIframePickListeners(state) {
+    if (!shouldTrackHover(state)) {
+      if (boundIframeDocs.size) detachIframePickListeners();
+      return;
+    }
+    const frames = document.querySelectorAll("iframe");
+    for (const frame of frames) {
+      if (isOverlayNode(frame)) continue;
+      const fDoc = getSameOriginFrameDocument(frame);
+      if (!fDoc || boundIframeDocs.has(fDoc)) continue;
+      const translate = (ev) => {
+        const fr = frame.getBoundingClientRect();
+        return {
+          clientX: ev.clientX + fr.left + (frame.clientLeft || 0),
+          clientY: ev.clientY + fr.top + (frame.clientTop || 0),
+        };
+      };
+      const move = (ev) => {
+        if (dock.isDragging()) return;
+        const pt = translate(ev);
+        lastPointer.x = pt.clientX;
+        lastPointer.y = pt.clientY;
+        if (shouldTrackHover(store.getState())) hoverScheduler.schedule();
+      };
+      const click = (ev) => {
+        const pt = translate(ev);
+        onClickCapture({
+          target: ev.target,
+          clientX: pt.clientX,
+          clientY: pt.clientY,
+          preventDefault: () => ev.preventDefault(),
+          stopPropagation: () => ev.stopPropagation(),
+        });
+      };
+      try {
+        fDoc.addEventListener("mousemove", move, { passive: true });
+        fDoc.addEventListener("click", click, true);
+        boundIframeDocs.set(fDoc, { move, click });
+      } catch {}
+    }
+  }
+  const unsubIframePick = store.subscribe(syncIframePickListeners);
+
   window.addEventListener("mousemove", onMouseMove, { passive: true });
   document.addEventListener("click", onClickCapture, true);
   window.addEventListener("keydown", onKeyDown, true);
@@ -2686,6 +2739,8 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       referenceOverlay.destroy();
       stopDeliveredPoll();
       revealRoot();
+      unsubIframePick();
+      detachIframePickListeners();
       window.removeEventListener("mousemove", onMouseMove);
       hoverScheduler.cancel();
       document.removeEventListener("click", onClickCapture, true);

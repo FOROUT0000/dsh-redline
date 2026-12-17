@@ -308,3 +308,246 @@ test("lib/index formatContext: emits sanitized Component, Source file:line:col, 
   assert.ok(text.includes("Component stack: UpgradeButton < PlanCard < BillingSection"));
   assert.ok(text.includes('Test ID: data-testid="upgrade-workspace-btn"'));
 });
+
+test("component-source: detects Angular (ng.getComponent + Ivy debugInfo + __ngContext__), SolidJS (_$owner), Qwik (QRL + qv), and climbs Shadow DOM hosts", () => {
+  // 1. Angular via window.ng.getComponent + getOwningComponent + Ivy debugInfo
+  class CheckoutSummaryComponent {}
+  CheckoutSummaryComponent.ɵcmp = {
+    debugInfo: {
+      className: "CheckoutSummaryComponent",
+      filePath: "src/app/checkout/checkout-summary.component.ts",
+      lineNumber: 34,
+    },
+  };
+  class CheckoutPageComponent {}
+  CheckoutPageComponent.ɵcmp = {
+    debugInfo: {
+      className: "CheckoutPageComponent",
+      filePath: "src/app/checkout/checkout-page.component.ts",
+      lineNumber: 12,
+    },
+  };
+  const summaryInst = new CheckoutSummaryComponent();
+  const pageInst = new CheckoutPageComponent();
+  const ngHost = mockEl({ tagName: "APP-CHECKOUT-SUMMARY" });
+  const ngInner = mockEl({
+    tagName: "BUTTON",
+    props: {
+      getRootNode: () => ({ host: ngHost }),
+    },
+  });
+  const ngWin = {
+    ng: {
+      getComponent: (node) => (node === ngHost ? summaryInst : null),
+      getOwningComponent: (node) => (node === ngHost ? pageInst : null),
+      getHostElement: (inst) => (inst === summaryInst ? ngHost : null),
+    },
+  };
+
+  const ngSrc = inspectElementSource(ngInner, { fresh: true, win: ngWin });
+  assert.equal(ngSrc.framework, "angular");
+  assert.equal(ngSrc.component, "CheckoutSummaryComponent");
+  assert.equal(ngSrc.file, "src/app/checkout/checkout-summary.component.ts");
+  assert.equal(ngSrc.line, 34);
+  assert.deepEqual(ngSrc.stack, ["CheckoutSummaryComponent", "CheckoutPageComponent"]);
+  assert.equal(frameworkDisplayName(ngSrc.framework), "Angular");
+
+  // Angular fallback via __ngContext__ when window.ng is unavailable
+  const ngCtxEl = mockEl({ tagName: "DIV", props: { __ngContext__: [null, null, null, null, null, null, null, null, summaryInst] } });
+  const ngCtxSrc = inspectElementSource(ngCtxEl, { fresh: true, win: {} });
+  assert.equal(ngCtxSrc.framework, "angular");
+  assert.equal(ngCtxSrc.component, "CheckoutSummaryComponent");
+
+  // 2. SolidJS via _$owner chain (skipping internal Show / c-1 computations)
+  const solidEl = mockEl({
+    tagName: "BUTTON",
+    props: {
+      _$owner: {
+        name: "c-12",
+        owner: {
+          name: "Show",
+          owner: {
+            componentName: "CartCounter-1",
+            location: "src/components/CartCounter.tsx:22:6",
+            owner: {
+              componentName: "HeaderBar",
+              owner: null,
+            },
+          },
+        },
+      },
+    },
+  });
+  const solidSrc = inspectElementSource(solidEl, { fresh: true, win: {} });
+  assert.equal(solidSrc.framework, "solid");
+  assert.equal(solidSrc.component, "CartCounter");
+  assert.equal(solidSrc.file, "src/components/CartCounter.tsx");
+  assert.equal(solidSrc.line, 22);
+  assert.equal(solidSrc.column, 6);
+  assert.deepEqual(solidSrc.stack, ["CartCounter", "HeaderBar"]);
+  assert.equal(frameworkDisplayName(solidSrc.framework), "SolidJS");
+
+  // 3. Qwik via QRL attribute + virtual <!--qv--> sibling comment + q:source
+  const qwikParent = mockEl({
+    tagName: "DIV",
+    attrs: {
+      "q:container": "paused",
+      "q:renderFn": "/src/components/PricingCard.tsx#PricingCard_component_9xY2z[0]",
+    },
+  });
+  const qwikBtn = mockEl({
+    tagName: "BUTTON",
+    parentElement: qwikParent,
+    attrs: {
+      "q:id": "7a",
+      "on:click": "./q-abc123.js#BuyNowButton_onClick_k9P2m[0]",
+      "q:source": "src/components/BuyNowButton.tsx:19:4",
+    },
+    props: {
+      previousSibling: { nodeType: 8, data: "qv q:id=7a q:key=BuyNowButton:0" },
+    },
+  });
+  const qwikSrc = inspectElementSource(qwikBtn, { fresh: true, win: {} });
+  assert.equal(qwikSrc.framework, "qwik");
+  assert.equal(qwikSrc.component, "BuyNowButton");
+  assert.equal(qwikSrc.file, "src/components/BuyNowButton.tsx");
+  assert.equal(qwikSrc.line, 19);
+  assert.deepEqual(qwikSrc.stack, ["BuyNowButton", "PricingCard"]);
+  assert.equal(frameworkDisplayName(qwikSrc.framework), "Qwik");
+
+  // Verify formatContext formats Angular / SolidJS / Qwik cleanly
+  const { text } = formatContext({
+    pageUrl: "http://localhost:3000/",
+    pins: [
+      { id: "a1", tag: "button", selector: "app-checkout-summary >>> button", source: ngSrc, comment: "Angular" },
+      { id: "s1", tag: "button", selector: "button.cart", source: solidSrc, comment: "Solid" },
+      { id: "q1", tag: "button", selector: "button.buy", source: qwikSrc, comment: "Qwik" },
+    ],
+  });
+  assert.ok(text.includes("Component: <CheckoutSummaryComponent> (Angular)"));
+  assert.ok(text.includes("Component: <CartCounter> (SolidJS)"));
+  assert.ok(text.includes("Component: <BuyNowButton> (Qwik)"));
+});
+
+test("dom + capture: Shadow DOM (>>>) and same-origin iframe piercing for cssPath, locate, getViewportRect, and pickPointAt", async () => {
+  const { cssPath, locate, locateAll, countSelectorMatches, getViewportRect, ancestorTrail } = await import("./dom.js");
+  const { pickPointAt } = await import("./capture.js");
+
+  // Build lightweight DOM graph: topDoc -> shadowHost -> shadowRoot -> shadowBtn
+  //                           and topDoc -> iframeEl -> frameDoc -> frameBtn
+  const topDoc = { nodeType: 9, documentElement: {}, body: {} };
+  const topWin = { document: topDoc };
+  topDoc.defaultView = topWin;
+
+  const shadowBtn = {
+    nodeType: 1,
+    tagName: "BUTTON",
+    classList: ["cta-primary"],
+    parentElement: null,
+    ownerDocument: topDoc,
+    getAttribute: (k) => (k === "data-testid" ? "shadow-upgrade" : null),
+    getBoundingClientRect: () => ({ left: 100, top: 200, right: 240, bottom: 240, width: 140, height: 40 }),
+  };
+  const shadowRoot = {
+    nodeType: 11,
+    host: null,
+    querySelectorAll: (sel) => (sel === '[data-testid="shadow-upgrade"]' ? [shadowBtn] : []),
+    querySelector: (sel) => (sel === '[data-testid="shadow-upgrade"]' ? shadowBtn : null),
+    elementsFromPoint: () => [shadowBtn, shadowHost],
+  };
+  const shadowHost = {
+    nodeType: 1,
+    tagName: "PRICING-WIDGET",
+    classList: [],
+    parentElement: topDoc.body,
+    ownerDocument: topDoc,
+    shadowRoot,
+    getAttribute: (k) => (k === "id" ? "pricing-widget" : null),
+    getRootNode: () => topDoc,
+  };
+  shadowRoot.host = shadowHost;
+  shadowBtn.getRootNode = () => shadowRoot;
+
+  const frameDoc = { nodeType: 9, documentElement: {}, body: {} };
+  const frameBtn = {
+    nodeType: 1,
+    tagName: "BUTTON",
+    classList: ["pay-btn"],
+    parentElement: frameDoc.body,
+    ownerDocument: frameDoc,
+    getAttribute: (k) => (k === "id" ? "pay-now" : null),
+    getRootNode: () => frameDoc,
+    getBoundingClientRect: () => ({ left: 20, top: 30, right: 120, bottom: 70, width: 100, height: 40 }),
+  };
+  const iframeEl = {
+    nodeType: 1,
+    tagName: "IFRAME",
+    classList: [],
+    parentElement: topDoc.body,
+    ownerDocument: topDoc,
+    contentDocument: frameDoc,
+    clientLeft: 2,
+    clientTop: 2,
+    clientWidth: 400,
+    clientHeight: 300,
+    getAttribute: (k) => (k === "id" ? "checkout-frame" : null),
+    getRootNode: () => topDoc,
+    getBoundingClientRect: () => ({ left: 50, top: 100, right: 454, bottom: 404, width: 404, height: 304 }),
+  };
+  frameDoc.defaultView = { frameElement: iframeEl };
+  frameDoc.querySelectorAll = (sel) => (sel === "#pay-now" ? [frameBtn] : []);
+  frameDoc.querySelector = (sel) => (sel === "#pay-now" ? frameBtn : null);
+  frameDoc.elementsFromPoint = (x, y) => (x >= 20 && x <= 120 && y >= 30 && y <= 70 ? [frameBtn, frameDoc.body] : [frameDoc.body]);
+
+  // Cross-origin iframe whose contentDocument getter throws SecurityError
+  const xOriginIframe = {
+    nodeType: 1,
+    tagName: "IFRAME",
+    classList: [],
+    ownerDocument: topDoc,
+    get contentDocument() {
+      throw new Error("SecurityError: cross-origin");
+    },
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+  };
+
+  topDoc.querySelectorAll = (sel) => {
+    if (sel === "#pricing-widget") return [shadowHost];
+    if (sel === "#checkout-frame") return [iframeEl];
+    return [];
+  };
+  topDoc.querySelector = (sel) => topDoc.querySelectorAll(sel)[0] || null;
+  topDoc.elementsFromPoint = (x, y) => {
+    if (x === 150 && y === 210) return [shadowHost, topDoc.body];
+    if (x === 90 && y === 150) return [iframeEl, topDoc.body];
+    if (x === 10 && y === 10) return [xOriginIframe, topDoc.body];
+    return [topDoc.body];
+  };
+
+  // Shadow DOM piercing
+  const sPath = cssPath(shadowBtn, topDoc);
+  assert.equal(sPath, '#pricing-widget >>> [data-testid="shadow-upgrade"]');
+  assert.strictEqual(locate(sPath, topDoc), shadowBtn);
+  assert.equal(locateAll(sPath, topDoc).length, 1);
+  assert.equal(countSelectorMatches(sPath, topDoc), 1);
+  assert.strictEqual(pickPointAt(150, 210, topDoc), shadowBtn);
+  const sTrail = ancestorTrail(shadowBtn, 5);
+  assert.equal(sTrail[0].element, shadowHost);
+
+  // Same-origin iframe piercing + coordinate translation
+  const fPath = cssPath(frameBtn, topDoc);
+  assert.equal(fPath, "#checkout-frame >>> #pay-now");
+  assert.strictEqual(locate(fPath, topDoc), frameBtn);
+  assert.strictEqual(pickPointAt(90, 150, topDoc), frameBtn);
+
+  const translated = getViewportRect(frameBtn, topWin);
+  assert.equal(translated.left, 72); // 50 + 2 + 20
+  assert.equal(translated.top, 132); // 100 + 2 + 30
+  assert.equal(translated.width, 100);
+  assert.equal(translated.height, 40);
+
+  // Cross-origin iframe degrades gracefully to returning the iframe element itself without throwing
+  assert.strictEqual(pickPointAt(10, 10, topDoc), xOriginIframe);
+});
+
