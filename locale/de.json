@@ -609,6 +609,8 @@
   "modeReproPick": "Repro anhängen",
   "hintReproPick": "Element anklicken, um Mikro-Repro anzuhängen · Esc bricht ab",
   "reproAttachBtn": "Repro aufnehmen",
+  "reproSaveLast8s": "Letzte 8s",
+  "reproInstantReplayTitle": "Instant Replay: letzte 8s speichern",
   "reproRerecord": "Neu aufnehmen",
   "reproRemove": "Mikro-Repro entfernen",
   "reproCopyTrace": "Repro-Timeline kopieren",

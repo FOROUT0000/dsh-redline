@@ -609,6 +609,8 @@
   "modeReproPick": "附加复现",
   "hintReproPick": "点击任意元素以附加微复现轨迹 · Esc 取消",
   "reproAttachBtn": "录制微复现",
+  "reproSaveLast8s": "保存近8秒",
+  "reproInstantReplayTitle": "即时回放：保存最近 8 秒",
   "reproRerecord": "重新录制",
   "reproRemove": "移除微复现",
   "reproCopyTrace": "复制复现时间线",

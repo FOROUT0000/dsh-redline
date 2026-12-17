@@ -609,6 +609,8 @@
   "modeReproPick": "再現を添付",
   "hintReproPick": "要素をクリックしてマイクロ再現を添付 · Esc でキャンセル",
   "reproAttachBtn": "再現を録画",
+  "reproSaveLast8s": "直前8秒を保存",
+  "reproInstantReplayTitle": "インスタントリプレイ：直前8秒を保存",
   "reproRerecord": "再録画",
   "reproRemove": "マイクロ再現を削除",
   "reproCopyTrace": "タイムラインをコピー",

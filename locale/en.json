@@ -609,6 +609,8 @@
   "modeReproPick": "Attach Repro",
   "hintReproPick": "Click any element to attach the captured micro-repro · Esc cancels",
   "reproAttachBtn": "Record Repro",
+  "reproSaveLast8s": "Save last 8s",
+  "reproInstantReplayTitle": "Instant Replay: Save last 8s",
   "reproRerecord": "Record again",
   "reproRemove": "Remove micro-repro",
   "reproCopyTrace": "Copy repro timeline",
