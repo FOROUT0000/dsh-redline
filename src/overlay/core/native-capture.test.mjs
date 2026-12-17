@@ -478,4 +478,35 @@ test("captureNativeFrame downscales ScreenCapture directly to maxEdge in a singl
   }
 });
 
+test("captureNativeFrame with ignoreBackoff bypasses transient bridge backoff after an earlier failure", async () => {
+  resetNativeCaptureState();
+  let calls = 0;
+  const env = installMockDom({
+    bridgeMode: "client",
+    bridgeSend: async () => {
+      calls += 1;
+      if (calls === 1) {
+        return { ok: true, unavailable: true, engine: null };
+      }
+      return { ok: true, engine: "electron-capture-page", dataUrl: FAKE_JPEG, clipped: false, width: 1440, height: 900 };
+    },
+  });
+
+  try {
+    const first = await captureNativeFrame({ viewport: { width: 1440, height: 900 } });
+    assert.equal(first, null, "first failing probe arms client backoff");
+    assert.equal(calls, 1);
+
+    const skipped = await captureNativeFrame({ viewport: { width: 1440, height: 900 } });
+    assert.equal(skipped, null, "normal probe respects backoff window");
+    assert.equal(calls, 1);
+
+    const recovered = await captureNativeFrame({ viewport: { width: 1440, height: 900 }, ignoreBackoff: true });
+    assert.ok(recovered && recovered.dataUrl === FAKE_JPEG, "explicit draw capture with ignoreBackoff must bypass backoff");
+    assert.equal(calls, 2);
+  } finally {
+    env.restore();
+  }
+});
+
 

@@ -619,7 +619,7 @@ export function loadHtml2Canvas(apiBase = "") {
   }
   if (h2cLoader) return h2cLoader;
 
-  h2cLoader = (async () => {
+  const loaderPromise = (async () => {
     // Prefer CSP-safe client bridge injection in Electron webview guests
     const bridge = globalThis.window.__LR_BRIDGE__;
     if (bridge && bridge.mode === "client" && typeof bridge.send === "function") {
@@ -636,28 +636,42 @@ export function loadHtml2Canvas(apiBase = "") {
     return await new Promise((resolve) => {
       const base = String(apiBase || "").replace(/\/+$/, "");
       const script = document.createElement("script");
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (script.parentNode) {
+          try {
+            script.parentNode.removeChild(script);
+          } catch {}
+        }
+        resolve(value);
+      };
+      const timer = setTimeout(() => finish(null), 6000);
       script.src = `${base}/.lr/vendor/html2canvas.min.js`;
       script.async = true;
       script.onload = () => {
-        if (script.parentNode) {
-          try {
-            script.parentNode.removeChild(script);
-          } catch {}
-        }
-        resolve(typeof window.html2canvas === "function" ? window.html2canvas : null);
+        finish(typeof window.html2canvas === "function" ? window.html2canvas : null);
       };
       script.onerror = () => {
-        if (script.parentNode) {
-          try {
-            script.parentNode.removeChild(script);
-          } catch {}
-        }
-        h2cLoader = null;
-        resolve(null);
+        finish(null);
       };
-      (document.head || document.documentElement).appendChild(script);
+      const parent = document.head || document.documentElement;
+      if (!parent || typeof parent.appendChild !== "function") {
+        finish(null);
+        return;
+      }
+      parent.appendChild(script);
     });
-  })();
+  })().then((loaded) => {
+    if (typeof loaded !== "function") {
+      if (h2cLoader === loaderPromise) h2cLoader = null;
+      return null;
+    }
+    return loaded;
+  });
+  h2cLoader = loaderPromise;
   return h2cLoader;
 }
 
@@ -1086,36 +1100,21 @@ export async function captureElementCrop(elOrElements, options = {}) {
 
   if (options.nativeOnly) return null;
 
-  // Tier 3: html2canvas fallback (lazy-loaded only when native engines are unavailable)
-  const h2c = await loadHtml2Canvas(apiBase);
-  if (!h2c) return null;
-
-  const resolvedBg = resolvePageBackgroundColor();
-  const rootTarget = docEl || body;
-
-  const renderTask = h2c(rootTarget, {
+  const canvas = await renderViewportViaHtml2Canvas({
+    apiBase,
+    target: docEl || body,
     x: bounds.cropX,
     y: bounds.cropY,
-    width: bounds.cropW,
-    height: bounds.cropH,
-    windowWidth: viewport.width,
-    windowHeight: viewport.height,
-    scrollX: 0,
-    scrollY: 0,
+    w: bounds.cropW,
+    h: bounds.cropH,
+    width: viewport.width,
+    height: viewport.height,
     scale: Math.min(preset.scale, window.devicePixelRatio || 1.5),
-    useCORS: true,
-    allowTaint: false,
-    logging: false,
-    backgroundColor: resolvedBg,
-    onclone: sanitizeClonedDocumentForHtml2Canvas,
-    ignoreElements: (node) => isOverlayNode(node),
+    timeoutMs,
   });
-
-  const outcome = await runRenderTask(renderTask, timeoutMs);
-  if (outcome.status !== "ok" || !outcome.value) return null;
+  if (!canvas) return null;
 
   try {
-    const canvas = outcome.value;
     const { dataUrl, thumbUrl } = encodeCanvasPair(canvas, {
       maxEdge: preset.maxEdge,
       quality: preset.quality,
@@ -1171,194 +1170,112 @@ export function resolveViewportShotForPins(pins, { shotsEnabled = true, explicit
   return latestDrawShot;
 }
 
-export async function captureViewportShot(options = {}) {
-  if (typeof globalThis.window === "undefined" || typeof globalThis.document === "undefined") return null;
-  const preset = capturePresetOf(options.preset || "balanced");
-  const apiBase = options.apiBase || "";
-  const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : 12000;
-
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  const scrollX = window.scrollX || 0;
-  const scrollY = window.scrollY || 0;
-  if (width <= 0 || height <= 0) return null;
-
-  if (!options.forceHtml2Canvas) {
-    const native = await captureNativeFrame({
-      rect: null,
-      viewport: {
-        width,
-        height,
-        dpr: Math.min(preset.scale, window.devicePixelRatio || 1.5),
-      },
-      quality: preset.quality,
-      timeoutMs: Math.min(timeoutMs, 5000),
-    });
-    if (native && native.dataUrl) {
-      try {
-        let encoded = null;
-        if (Array.isArray(options.redactions) && options.redactions.length > 0) {
-          const canvas = await renderDataUrlToCanvas(native.dataUrl, preset.maxEdge);
-          const paintRedactions = resolveRedactionPainter(options);
-          if (canvas) {
-            if (paintRedactions) {
-              paintRedactions(canvas, options.redactions, canvas.width / width);
-            }
-            encoded = encodeCanvasPair(canvas, {
-              maxEdge: 0,
-              quality: preset.quality,
-              thumbEdge: SHOT_THUMB_EDGE,
-              thumbQuality: 0.78,
-            });
-          }
-        } else {
-          encoded = await encodeDataUrlPair(native.dataUrl, {
-            maxEdge: preset.maxEdge,
-            quality: preset.quality,
-            thumbEdge: SHOT_THUMB_EDGE,
-            thumbQuality: 0.78,
-          });
-        }
-        if (encoded && encoded.dataUrl) {
-          return { dataUrl: encoded.dataUrl, thumbUrl: encoded.thumbUrl, width, height, engine: native.engine };
-        }
-      } catch {
-        // Fall through to html2canvas
-      }
-    }
-  }
-
+async function renderViewportViaHtml2Canvas({ apiBase, target, x, y, w, h, scrollX, scrollY, width, height, scale, timeoutMs, useRace = false }) {
   const h2c = await loadHtml2Canvas(apiBase);
   if (!h2c) return null;
-
-  const rootTarget = document.documentElement || document.body;
-  const renderTask = h2c(rootTarget, {
-    x: scrollX,
-    y: scrollY,
-    width,
-    height,
+  const renderTask = h2c(target || document.documentElement || document.body, {
+    x: x ?? scrollX,
+    y: y ?? scrollY,
+    width: w ?? width,
+    height: h ?? height,
     windowWidth: width,
     windowHeight: height,
     scrollX: 0,
     scrollY: 0,
-    scale: Math.min(preset.scale, window.devicePixelRatio || 1.5),
+    scale,
     useCORS: true,
     allowTaint: false,
     logging: false,
     backgroundColor: resolvePageBackgroundColor(),
     onclone: sanitizeClonedDocumentForHtml2Canvas,
-    ignoreElements: (node) => isOverlayNode(node),
+    ignoreElements: isOverlayNode,
   });
+  const outcome = await (useRace ? raceWithTimeout : runRenderTask)(renderTask, timeoutMs);
+  return outcome.status === "ok" && outcome.value ? outcome.value : null;
+}
 
-  const outcome = await runRenderTask(renderTask, timeoutMs);
-  if (outcome.status !== "ok" || !outcome.value) return null;
-
-  try {
-    const canvas = outcome.value;
-    if (Array.isArray(options.redactions) && options.redactions.length > 0 && width > 0) {
-      const paintRedactions = resolveRedactionPainter(options);
-      if (paintRedactions) paintRedactions(canvas, options.redactions, canvas.width / width);
-    }
-    const { dataUrl, thumbUrl } = encodeCanvasPair(canvas, {
-      maxEdge: preset.maxEdge,
-      quality: preset.quality,
-      thumbEdge: SHOT_THUMB_EDGE,
-      thumbQuality: 0.78,
-    });
-    return { dataUrl, thumbUrl, width, height, engine: "html2canvas" };
-  } catch {
-    return null;
+function paintRedactionsIfAny(canvas, options, viewportW) {
+  if (Array.isArray(options.redactions) && options.redactions.length > 0 && viewportW > 0) {
+    const paintRedactions = resolveRedactionPainter(options);
+    if (paintRedactions) paintRedactions(canvas, options.redactions, canvas.width / viewportW);
   }
 }
 
-export async function captureViewportWithSketch(sketchDataUrl, options = {}) {
+async function captureViewportInternal(sketchDataUrl, options, nativeCapMs) {
   if (typeof globalThis.window === "undefined" || typeof globalThis.document === "undefined") return null;
   const preset = capturePresetOf(options.preset || "balanced");
   const apiBase = options.apiBase || "";
   const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : 12000;
-
   const width = window.innerWidth;
   const height = window.innerHeight;
   const scrollX = window.scrollX || 0;
   const scrollY = window.scrollY || 0;
   if (width <= 0 || height <= 0) return null;
 
-  const compositeSketchAndExport = async (canvas, engine) => {
-    if (Array.isArray(options.redactions) && options.redactions.length > 0 && width > 0) {
-      const paintRedactions = resolveRedactionPainter(options);
-      if (paintRedactions) paintRedactions(canvas, options.redactions, canvas.width / width);
-    }
-    if (typeof sketchDataUrl === "string" && sketchDataUrl !== "") {
+  const hasSketch = typeof sketchDataUrl === "string" && sketchDataUrl !== "";
+  const hasRedactions = Array.isArray(options.redactions) && options.redactions.length > 0;
+  const pairOpts = { maxEdge: preset.maxEdge, quality: preset.quality, thumbEdge: SHOT_THUMB_EDGE, thumbQuality: 0.78 };
+
+  const finalizeCanvas = async (canvas, engine, alreadyResized = false) => {
+    paintRedactionsIfAny(canvas, options, width);
+    if (hasSketch) {
       const sketch = await loadImageElement(sketchDataUrl);
-      const sketchWidth = sketch.naturalWidth || sketch.width;
-      const sketchHeight = sketch.naturalHeight || sketch.height;
-      if (sketchWidth > 0 && sketchHeight > 0) {
-        const dscale = canvas.width / sketchWidth;
-        canvas.getContext("2d").drawImage(sketch, 0, 0, sketchWidth * dscale, sketchHeight * dscale);
+      if ((sketch.naturalWidth || sketch.width) > 0 && (sketch.naturalHeight || sketch.height) > 0) {
+        canvas.getContext("2d").drawImage(sketch, 0, 0, canvas.width, canvas.height);
       }
     }
-    const { dataUrl, thumbUrl } = encodeCanvasPair(canvas, {
-      maxEdge: preset.maxEdge,
-      quality: preset.quality,
-      thumbEdge: SHOT_THUMB_EDGE,
-      thumbQuality: 0.78,
-    });
+    const { dataUrl, thumbUrl } = encodeCanvasPair(canvas, alreadyResized ? { ...pairOpts, maxEdge: 0 } : pairOpts);
     return { dataUrl, thumbUrl, width, height, engine };
   };
 
   if (!options.forceHtml2Canvas) {
     const native = await captureNativeFrame({
       rect: null,
-      viewport: {
-        width,
-        height,
-        dpr: Math.min(preset.scale, window.devicePixelRatio || 1.5),
-      },
+      viewport: { width, height, dpr: Math.min(preset.scale, window.devicePixelRatio || 1.5) },
       quality: preset.quality,
-      timeoutMs: timeoutMs > 0 ? Math.min(timeoutMs, 2500) : 2500,
+      timeoutMs: timeoutMs > 0 ? Math.min(timeoutMs, nativeCapMs) : nativeCapMs,
+      ignoreBackoff: options.ignoreBackoff === true,
     });
     if (native && native.dataUrl) {
       try {
-        const canvas = await renderDataUrlToCanvas(native.dataUrl, preset.maxEdge);
-        if (canvas) {
-          return await compositeSketchAndExport(canvas, native.engine);
+        if (!hasSketch && !hasRedactions) {
+          const encoded = await encodeDataUrlPair(native.dataUrl, pairOpts);
+          if (encoded && encoded.dataUrl) {
+            return { dataUrl: encoded.dataUrl, thumbUrl: encoded.thumbUrl, width, height, engine: native.engine };
+          }
+        } else {
+          const canvas = await renderDataUrlToCanvas(native.dataUrl, preset.maxEdge);
+          if (canvas) return await finalizeCanvas(canvas, native.engine, true);
         }
       } catch {
-        // Fall through to html2canvas
       }
     }
   }
 
-  const h2c = await loadHtml2Canvas(apiBase);
-  if (!h2c) return null;
-
-  const rootTarget = document.documentElement || document.body;
-  const renderTask = h2c(rootTarget, {
-    x: scrollX,
-    y: scrollY,
+  const canvas = await renderViewportViaHtml2Canvas({
+    apiBase,
+    scrollX,
+    scrollY,
     width,
     height,
-    windowWidth: width,
-    windowHeight: height,
-    scrollX: 0,
-    scrollY: 0,
     scale: Math.min(preset.scale, window.devicePixelRatio || 1.5),
-    useCORS: true,
-    allowTaint: false,
-    logging: false,
-    backgroundColor: resolvePageBackgroundColor(),
-    onclone: sanitizeClonedDocumentForHtml2Canvas,
-    ignoreElements: (node) => isOverlayNode(node),
+    timeoutMs,
   });
-
-  const outcome = await runRenderTask(renderTask, timeoutMs);
-  if (outcome.status !== "ok" || !outcome.value) return null;
+  if (!canvas) return null;
 
   try {
-    return await compositeSketchAndExport(outcome.value, "html2canvas");
+    return await finalizeCanvas(canvas, "html2canvas", false);
   } catch {
     return null;
   }
+}
+
+export function captureViewportShot(options = {}) {
+  return captureViewportInternal(null, options, 5000);
+}
+
+export function captureViewportWithSketch(sketchDataUrl, options = {}) {
+  return captureViewportInternal(sketchDataUrl, options, 3500);
 }
 
 export async function captureViewportBackdrop(options = {}) {
@@ -1406,40 +1323,18 @@ export async function captureViewportBackdrop(options = {}) {
     }
   }
 
-  const h2c = await loadHtml2Canvas(apiBase);
-  if (!h2c) return null;
-
-  const resolvedBg = (() => {
-    try {
-      const bodyBg = window.getComputedStyle(document.body)?.backgroundColor;
-      if (bodyBg && bodyBg !== "rgba(0, 0, 0, 0)" && bodyBg !== "transparent") return bodyBg;
-      const docBg = window.getComputedStyle(document.documentElement)?.backgroundColor;
-      if (docBg && docBg !== "rgba(0, 0, 0, 0)" && docBg !== "transparent") return docBg;
-    } catch {
-    }
-    return "#ffffff";
-  })();
-
-  const renderTask = h2c(document.body, {
-    x: scrollX,
-    y: scrollY,
+  const canvas = await renderViewportViaHtml2Canvas({
+    apiBase,
+    target: document.body,
+    scrollX,
+    scrollY,
     width,
     height,
-    windowWidth: width,
-    windowHeight: height,
-    scrollX: 0,
-    scrollY: 0,
     scale: targetScale,
-    useCORS: true,
-    allowTaint: false,
-    logging: false,
-    backgroundColor: resolvedBg,
-    ignoreElements: (node) => isOverlayNode(node),
+    timeoutMs,
+    useRace: true,
   });
-
-  const outcome = await raceWithTimeout(renderTask, timeoutMs);
-  if (outcome.status !== "ok" || !outcome.value) return null;
-  const canvas = outcome.value;
+  if (!canvas) return null;
   return {
     canvas,
     scrollX,

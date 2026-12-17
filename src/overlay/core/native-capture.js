@@ -318,12 +318,12 @@ async function grabFromScreenCapture({ rect = null, viewport = {}, quality = 0.8
   });
 }
 
-async function grabFromBridge({ rect = null, viewport = {}, quality = 0.84, timeoutMs = 2200, pageUrl = "" } = {}) {
+async function grabFromBridge({ rect = null, viewport = {}, quality = 0.84, timeoutMs = 2200, pageUrl = "", ignoreBackoff = false } = {}) {
   const bridge = typeof globalThis.window !== "undefined" ? window.__LR_BRIDGE__ : null;
   if (!bridge || typeof bridge.send !== "function") return null;
 
   const now = Date.now();
-  if (bridgeUnavailableUntil > now) return null;
+  if (!ignoreBackoff && bridgeUnavailableUntil > now) return null;
 
   const vw = Math.max(1, Number(viewport.width ?? viewport.w) || (typeof globalThis.window !== "undefined" ? window.innerWidth : 1280));
   const vh = Math.max(1, Number(viewport.height ?? viewport.h) || (typeof globalThis.window !== "undefined" ? window.innerHeight : 800));
@@ -331,7 +331,7 @@ async function grabFromBridge({ rect = null, viewport = {}, quality = 0.84, time
   const clip = clampViewportClipRect(rect, { width: vw, height: vh });
   const jpegQ = Math.max(40, Math.min(98, Math.round((Number(quality) || 0.84) * 100)));
   const url = pageUrl || (typeof globalThis.window !== "undefined" ? window.__LR__?.pageUrl || window.location?.href || "" : "");
-  const effectiveTimeoutMs = Math.max(500, Math.min(4000, Number(timeoutMs) || 2200));
+  const effectiveTimeoutMs = Math.max(500, Math.min(4500, Number(timeoutMs) || 2200));
   const clientManagedVisibility = bridge.mode === "client";
 
   const sendCapture = async () => {

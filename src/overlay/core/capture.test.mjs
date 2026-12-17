@@ -11,6 +11,7 @@ import {
   captureElementCrop,
   captureViewportShot,
   captureViewportWithSketch,
+  loadHtml2Canvas,
   getPreferredImageMime,
   resetCaptureEncoderState,
   terminatePasteWorker,
@@ -555,3 +556,55 @@ test("decodePastedImage activates pooled OffscreenCanvas Worker and falls back c
     envCsp.restore();
   }
 });
+
+test("loadHtml2Canvas resets its cached promise when script load resolves null so later retries succeed", async () => {
+  const env = installCaptureTestEnv({ webpSupported: true });
+  let scriptAttempts = 0;
+  globalThis.document.head = {
+    appendChild(script) {
+      scriptAttempts += 1;
+      queueMicrotask(() => {
+        if (scriptAttempts === 2) {
+          globalThis.window.html2canvas = async () => env.makeCanvas(640, 400);
+        }
+        script.onload?.();
+      });
+    },
+  };
+  try {
+    const first = await loadHtml2Canvas("http://127.0.0.1:3000");
+    assert.equal(first, null, "first attempt without window.html2canvas returns null");
+    const second = await loadHtml2Canvas("http://127.0.0.1:3000");
+    assert.equal(typeof second, "function", "second attempt must retry instead of latching null");
+    assert.equal(scriptAttempts, 2);
+  } finally {
+    env.restore();
+  }
+});
+
+test("captureViewportWithSketch draws sketch overlay onto exact full canvas bounds", async () => {
+  const env = installCaptureTestEnv({
+    webpSupported: true,
+    imageWidth: 1200,
+    imageHeight: 800,
+    bridgeSend: async () => ({ ok: true, unavailable: true, engine: null }),
+    html2canvasImpl: async () => env.makeCanvas(1440, 900),
+  });
+  try {
+    const shot = await captureViewportWithSketch("data:image/png;base64,U0tFVENI", {
+      preset: "balanced",
+      forceHtml2Canvas: true,
+    });
+    assert.ok(shot && shot.dataUrl);
+    const pageCanvas = env.stats().createdCanvases[0];
+    assert.equal(pageCanvas.drawCalls.length, 1);
+    const [, dx, dy, dw, dh] = pageCanvas.drawCalls[0];
+    assert.equal(dx, 0);
+    assert.equal(dy, 0);
+    assert.equal(dw, 1440);
+    assert.equal(dh, 900);
+  } finally {
+    env.restore();
+  }
+});
+

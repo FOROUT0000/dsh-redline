@@ -497,6 +497,17 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         };
       }),
     };
+    const drawOverlayPin = !activeViewportShot && shotsEnabled
+      ? pins.find((p) => p && p.kind === "draw" && (p.sketchOverlay || p.sketchFallback))
+      : null;
+    if (drawOverlayPin) {
+      if (typeof drawOverlayPin.sketchOverlay === "string" && drawOverlayPin.sketchOverlay !== "") {
+        rawPayload.sketchOverlay = drawOverlayPin.sketchOverlay;
+      }
+      if (typeof drawOverlayPin.sketchFallback === "string" && drawOverlayPin.sketchFallback !== "") {
+        rawPayload.sketchFallback = drawOverlayPin.sketchFallback;
+      }
+    }
     const { payload } = mediaSync.encodePayload(rawPayload);
     const res = await bridge.send("annotations.submit", payload);
     if (res && res.ok !== false) {
@@ -509,7 +520,17 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
           _isDeltaRetry: true,
         });
       }
-      for (const id of sentIds) syncedPinIds.add(id);
+      const skippedDelivered = new Set(Array.isArray(res.skippedDeliveredIds) ? res.skippedDeliveredIds : []);
+      if (skippedDelivered.size > 0) {
+        for (const deliveredId of skippedDelivered) {
+          store.removePin(deliveredId);
+          syncedPinIds.delete(deliveredId);
+        }
+        if (store.getState().pins.length === 0) stopDeliveredPoll();
+      }
+      for (const id of sentIds) {
+        if (!skippedDelivered.has(id)) syncedPinIds.add(id);
+      }
     }
     return res;
   }
@@ -649,6 +670,8 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       pastedShot: initialPastedShot || null,
       thumb: draft.thumb || draft.pastedThumb || draft.baselineShot?.thumbUrl || null,
       screenshot: initialDrawShot || initialBaselineUrl || null,
+      sketchOverlay: typeof draft.sketchOverlay === "string" && draft.sketchOverlay !== "" ? draft.sketchOverlay : null,
+      sketchFallback: typeof draft.sketchFallback === "string" && draft.sketchFallback !== "" ? draft.sketchFallback : null,
       afterShot: draft.afterShot || null,
       rect: pinRect,
       repro: draft.repro || null,
@@ -1986,12 +2009,38 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       }
     },
   };
+  async function waitTwoFrames() {
+    if (typeof requestAnimationFrame !== "function") return;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  }
+
   async function submitSketchAsAnnotation(sketch) {
     const redactions = Array.isArray(sketch.redactions) ? sketch.redactions : [];
     const stepNotes = Array.isArray(sketch.stepNotes) ? sketch.stepNotes : [];
     const redactionCount = Number.isFinite(sketch.redactionCount) ? sketch.redactionCount : redactions.length;
-    const immediateShot = sketch.fallbackDataUrl || sketch.dataUrl || null;
-    const pin = await addPinFromDraft({
+    const shotsEnabled = store.getState().settings.screenshot !== false;
+    const sketchOverlay = sketch.dataUrl || sketch.fallbackDataUrl || null;
+    const sketchFallback = sketch.fallbackDataUrl || sketch.dataUrl || null;
+
+    let compositedShot = null;
+    if (shotsEnabled) {
+      await waitTwoFrames();
+      compositedShot = await captureViewportWithSketch(
+        sketch.dataUrl,
+        getCaptureOptions({ redactions, ignoreBackoff: true })
+      ).catch(() => null);
+    }
+
+    const isClientBridge = bridge && bridge.mode === "client";
+    const finalShot = compositedShot && compositedShot.dataUrl
+      ? compositedShot.dataUrl
+      : shotsEnabled && isClientBridge
+        ? null
+        : shotsEnabled
+          ? sketchFallback
+          : null;
+
+    await addPinFromDraft({
       kind: "draw",
       tag: "canvas",
       label: t("drawTool", "Draw"),
@@ -2002,37 +2051,17 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       redactionCount,
       changes: [],
       edits: {},
-      screenshot: immediateShot,
-      attachment: immediateShot,
-      thumb: null,
+      screenshot: finalShot,
+      attachment: finalShot,
+      sketchOverlay: finalShot ? null : sketchOverlay,
+      sketchFallback: finalShot ? null : sketchFallback,
+      thumb: compositedShot?.thumbUrl || null,
       silentToast: true,
       relX: 0.92,
       relY: 0.14,
       pageX: Math.round((sketch.width || window.innerWidth) * 0.92),
       pageY: Math.round((sketch.height || window.innerHeight) * 0.14),
     });
-
-    if (pin && pin.id && store.getState().settings.screenshot !== false) {
-      inFlightPinIds.add(pin.id);
-      setTimeout(() => {
-        captureViewportWithSketch(sketch.dataUrl, getCaptureOptions({ redactions }))
-          .then(async (shot) => {
-            if (!shot || !shot.dataUrl) return;
-            const updated = store.updatePin(pin.id, {
-              screenshot: shot.dataUrl,
-              attachment: shot.dataUrl,
-              thumb: shot.thumbUrl || null,
-            });
-            if (updated) {
-              await persistAnnotations(undefined, { viewportShot: shot.dataUrl }).catch(() => {});
-            }
-          })
-          .catch(() => {})
-          .finally(() => {
-            inFlightPinIds.delete(pin.id);
-          });
-      }, 60);
-    }
   }
 
   // Lazy Draw Studio ("draw" chunk)
@@ -2053,8 +2082,8 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
             const redactionCount = Number.isFinite(sketch.redactionCount) ? sketch.redactionCount : 0;
             drawStudioInst.getDocument().clear();
             actions.exitMode();
-            toasts.show(t("sketchSent", "Sketch sent to agent"));
             await submitSketchAsAnnotation(sketch);
+            toasts.show(t("sketchSent", "Sketch sent to agent"));
             void bridge
               .send("drawings.save", {
                 pageUrl: cfg.pageUrl || window.location.href,
@@ -2649,9 +2678,9 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     let removed = 0;
     for (const pin of pins) {
       if (pin.resolved === true) continue;
-      if (inFlightPinIds.has(pin.id)) continue;
       const isDelivered = delivered.has(pin.id);
       if (!isDelivered) {
+        if (inFlightPinIds.has(pin.id)) continue;
         if (!syncedPinIds.has(pin.id)) continue;
         if (pending.has(pin.id)) continue;
         if (Date.now() - (pin.createdAt ? Date.parse(pin.createdAt) : 0) < 12000) continue;
