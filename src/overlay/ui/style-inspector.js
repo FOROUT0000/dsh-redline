@@ -124,7 +124,7 @@ function isGridDisplay(disp) {
 
 export function createStyleInspector(
   root,
-  { t, onConfirm, onCancel, onToast, getEnvSim, onUpdateEnvSim, onLayoutOverlay, getViewportWidth }
+  { t, onConfirm, onCancel, onToast, getEnvSim, onUpdateEnvSim, onLayoutOverlay, getViewportWidth, onFirstEdit }
 ) {
   let card = null;
   let cleanupDrag = null;
@@ -160,6 +160,25 @@ export function createStyleInspector(
     activeTarget = target;
     stateCtrl.setTarget(target);
     livePatch = createLivePatch(target);
+    if (typeof onFirstEdit === "function") {
+      let editNotified = false;
+      const notifyFirstEdit = () => {
+        if (!editNotified) {
+          editNotified = true;
+          onFirstEdit();
+        }
+      };
+      const rawSet = livePatch.set.bind(livePatch);
+      const rawSetText = livePatch.setText.bind(livePatch);
+      livePatch.set = (p, v) => {
+        notifyFirstEdit();
+        return rawSet(p, v);
+      };
+      livePatch.setText = (txt) => {
+        notifyFirstEdit();
+        return rawSetText(txt);
+      };
+    }
     const history = createHistoryStack(livePatch.snapshot());
     let tokens = collectPageTokenCatalog(target);
     const rootPx = rootFontSizePx();
@@ -584,6 +603,43 @@ export function createStyleInspector(
               framework: utilityDetect.framework || "tailwind",
             })
           : null;
+        const patchRef = livePatch;
+        const afterSnap = patchRef && changes.length > 0 ? patchRef.snapshot() : null;
+        const initText = patchRef ? patchRef.getInitialText() : null;
+        const captureBefore = afterSnap
+          ? async (captureFn) => {
+              const targetEl = patchRef.element;
+              if (!targetEl || targetEl.isConnected === false) return null;
+              const prevTrVal = targetEl.style.getPropertyValue("transition");
+              const prevTrPri = targetEl.style.getPropertyPriority("transition");
+              const editedTransition = Object.prototype.hasOwnProperty.call(afterSnap.styles || {}, "transition");
+              const waitPaint = () =>
+                typeof requestAnimationFrame === "function"
+                  ? new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+                  : Promise.resolve();
+              targetEl.style.setProperty("transition", "none", "important");
+              try {
+                patchRef.applySnapshot({ styles: {}, text: initText });
+                void targetEl.offsetWidth;
+                await waitPaint();
+                return await captureFn();
+              } finally {
+                patchRef.applySnapshot(afterSnap);
+                if (editedTransition) {
+                  targetEl.style.setProperty("transition", "none", "important");
+                }
+                void targetEl.offsetWidth;
+                await waitPaint();
+                if (editedTransition) {
+                  targetEl.style.setProperty("transition", afterSnap.styles.transition, "important");
+                } else if (prevTrVal) {
+                  targetEl.style.setProperty("transition", prevTrVal, prevTrPri);
+                } else {
+                  targetEl.style.removeProperty("transition");
+                }
+              }
+            }
+          : null;
         const rect = activeTarget.getBoundingClientRect();
         const payload = {
           kind: "style",
@@ -607,6 +663,7 @@ export function createStyleInspector(
                 : t("styleInspectionNote", "Style inspection note")),
           changes,
           edits,
+          captureBefore,
           relX: 0.92,
           relY: 0.14,
           pageX: Math.round(rect.right + (window.scrollX || 0)),

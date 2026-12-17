@@ -1,6 +1,7 @@
 import { el, clear, svgIcon } from "./dom-builder.js";
 import { isOverlayNode, quickLabel, cssPath, getViewportRect } from "../core/dom.js";
 import { inspectElementSource } from "../core/component-source.js";
+import { captureElementCrop } from "../core/capture.js";
 import { auditElement, groupAuditFindings, applyAuditFixLive } from "../core/color-a11y.js";
 import {
   BATCH_VIEWPORTS,
@@ -81,7 +82,7 @@ function activeViewportBounds(explicitWidth) {
   return { left: 0, right: width, width };
 }
 
-export function createAuditDrawer(root, { store, t, actions }) {
+export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
   let drawerEl = null;
   let cancelToken = 0;
   let activeAbortController = null;
@@ -1097,6 +1098,14 @@ export function createAuditDrawer(root, { store, t, actions }) {
                 : t("auditBatchSafeFixNone", "Safe fixes (0)"),
             onClick: async () => {
               if (!safeFixes.length || typeof actions.commitBatchSafeAuditFixes !== "function") return;
+              const firstTarget = safeFixes.find((it) => it?.element && it.fix && it.element.isConnected !== false)?.element || null;
+              const preFixShot =
+                firstTarget && store.getState().settings.screenshot !== false
+                  ? await captureElementCrop(firstTarget, {
+                      apiBase,
+                      preset: store.getState().settings.capturePreset,
+                    }).catch(() => null)
+                  : null;
               const applied = [];
               const targets = [];
               const tSet = new Set();
@@ -1198,6 +1207,7 @@ export function createAuditDrawer(root, { store, t, actions }) {
                   changes,
                   fixes,
                   edits: {},
+                  baselineShot: primary === firstTarget ? preFixShot : null,
                   silentToast: true,
                   relX: 0.92,
                   relY: 0.14,

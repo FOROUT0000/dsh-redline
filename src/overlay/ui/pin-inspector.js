@@ -474,9 +474,9 @@ export function createPinInspector(root, { store, t, actions }) {
                       class: "rl-btn is-primary is-sm",
                       type: "button",
                       text: t("applyFix", "Apply & Pin"),
-                      onClick: () => {
-                        previewRevert = null;
-                        actions.commitAuditFix(target, f);
+                      onClick: async () => {
+                        revertPreview();
+                        await actions.commitAuditFix(target, f);
                         renderContent();
                       },
                     })

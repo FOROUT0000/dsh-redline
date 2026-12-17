@@ -164,9 +164,19 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   let lastPointer = { x: 0, y: 0 };
   const currentPageKey = pageKeyOf(cfg.pageUrl || window.location.href);
   const baselineStore = createBaselineStore();
-  let pendingStyleBaselinePromise = null;
-  let pendingStyleBaselineTarget = null;
+  let styleBase = null;
   let baselineSavedInSession = false;
+  const lazyMod = (chunk, modId, create) => {
+    let inst = null;
+    let p = null;
+    const mount = (m) => (!m || destroyed ? null : (inst ||= create(m)));
+    const sync = () => inst || (chunkLoader.hasModule(modId) ? mount(chunkLoader.requireModule(modId)) : null);
+    const load = () => {
+      const r = sync();
+      return r ? Promise.resolve(r) : (p ||= chunkLoader.loadModule(chunk, modId).then(mount).finally(() => { p = null; }));
+    };
+    return { get: () => inst, clear: () => { inst = null; }, sync, load };
+  };
   const inFlightPinIds = new Set();
   const syncedPinIds = new Set();
   const mediaSync = createMediaSyncState();
@@ -575,17 +585,12 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   }
 
   function primePreEditBaseline(target) {
-    pendingStyleBaselineTarget = target || null;
-    if (!target || store.getState().settings.screenshot === false) {
-      pendingStyleBaselinePromise = null;
-      return;
-    }
-    // Speculative pre-edit baseline: strictly native & short-timeout so opening Style Workbench
-    // never stalls on html2canvas or hides the dock across a slow capture.
-    pendingStyleBaselinePromise = captureElementCrop(
-      target,
-      getCaptureOptions({ timeoutMs: 1400, nativeOnly: true })
-    ).catch(() => null);
+    styleBase = target && store.getState().settings.screenshot !== false ? { t: target, s: null, d: false, p: null } : null;
+    if (!styleBase) return;
+    const sb = styleBase;
+    sb.p = captureElementCrop(target, getCaptureOptions({ timeoutMs: 1400, nativeOnly: true }))
+      .then((s) => (styleBase === sb && !sb.d ? (sb.s = s) : s))
+      .catch(() => null);
   }
 
   async function addPinFromDraft(draft) {
@@ -732,14 +737,15 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
           optimisticSync = persistAnnotations(undefined, { deferShotEnrich: true }).catch(() => null);
         }
       }, 900);
-      const capturedShot = await captureElementCrop(captureTargets, rawFallback ? { ...capOpts, fallbackRect: rawFallback } : capOpts)
+      const hasBaselineBefore = Boolean(draft.baselineShot && draft.baselineShot.dataUrl);
+      const cropOpts = hasBaselineBefore ? { ...capOpts, matchBaseline: draft.baselineShot } : capOpts;
+      const capturedShot = await captureElementCrop(captureTargets, rawFallback ? { ...cropOpts, fallbackRect: rawFallback } : cropOpts)
         .catch(() => null)
         .finally(() => clearTimeout(optTimer));
       if (optimisticSync) await optimisticSync;
 
       const stillPresent = store.getState().pins.some((p) => p.id === id);
       if (stillPresent && capturedShot && capturedShot.dataUrl) {
-        const hasBaselineBefore = Boolean(draft.baselineShot && draft.baselineShot.dataUrl);
         const shotPatch = hasBaselineBefore
           ? {
               screenshot: draft.baselineShot.dataUrl,
@@ -755,8 +761,8 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         store.updatePin(id, shotPatch);
       }
 
-      const baselineShot = draft.baselineShot || capturedShot;
-      if (baselineShot && draft.target) {
+      const baselineShot = draft.baselineShot || (draft.changes?.length ? null : capturedShot);
+      if (baselineShot && draft.target && !(draft.preserveBaseline && findBaselineForPin(store.getState().baselines, pin))) {
         void saveBaselineSnapshot(draft.target, pin, baselineShot);
       }
 
@@ -870,25 +876,30 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
           reticle.clearLayoutOverlay();
           return false;
         },
+        onFirstEdit: () => {
+          if (styleBase) styleBase.d = true;
+        },
         onConfirm: async (payload) => {
           store.setState({ mode: "idle" });
           reticle.clearLayoutOverlay();
           reticle.hide();
-          let baselineShot = null;
-          if (pendingStyleBaselineTarget === payload.target && pendingStyleBaselinePromise) {
-            baselineShot = await Promise.race([
-              pendingStyleBaselinePromise,
-              new Promise((resolve) => setTimeout(() => resolve(null), 350)),
-            ]);
+          const sb = styleBase?.t === payload.target ? styleBase : null;
+          styleBase = null;
+          let baselineShot = sb?.s || null;
+          if (!baselineShot && sb?.p && !sb.d) {
+            const r = await Promise.race([sb.p, new Promise((ok) => setTimeout(() => ok(null), 350))]);
+            if (!sb.d) baselineShot = r;
           }
-          pendingStyleBaselinePromise = null;
-          pendingStyleBaselineTarget = null;
+          if (!baselineShot && payload.captureBefore && store.getState().settings.screenshot !== false) {
+            baselineShot = await payload
+              .captureBefore(() => captureElementCrop(payload.target, getCaptureOptions()).catch(() => null))
+              .catch(() => null);
+          }
           await addPinFromDraft({ ...payload, baselineShot });
         },
         onCancel: () => {
           pendingClickErrors = null;
-          pendingStyleBaselinePromise = null;
-          pendingStyleBaselineTarget = null;
+          styleBase = null;
           reticle.clearLayoutOverlay();
           reticle.hide();
         },
@@ -1442,7 +1453,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       primePreEditBaseline(target);
       styleInspector.open(target);
     },
-    openComposerForTarget(target) {
+    openComposerForTarget(target, opts) {
       if (!target) return;
       styleInspector.close(true);
       pinInspector.close();
@@ -1450,7 +1461,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       reticle.hide();
       store.setState({ mode: "comment", selectedPinId: null, activeDiffId: null });
       snapshotClickErrors();
-      composer.open({ target });
+      composer.open({ target, preserveBaseline: Boolean(opts?.preserveBaseline) });
     },
     openVisualDiff(idOrBaseline, options = {}) {
       const st = store.getState();
@@ -1597,180 +1608,81 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   };
 
   // Lazy Pin Inspector ("pins" chunk)
-  let pinInspectorInst = null;
-  let pinInspectorPromise = null;
+  const pinInspMod = lazyMod("pins", "ui/pin-inspector.js", (m) => m.createPinInspector(root, { store, t, actions }));
   let pendingPinOpenId = null;
-
-  function mountPinInspector(mod) {
-    if (!mod || destroyed) return null;
-    if (!pinInspectorInst) {
-      pinInspectorInst = mod.createPinInspector(root, { store, t, actions });
-    }
-    return pinInspectorInst;
-  }
-
-  function ensurePinInspectorSync() {
-    if (pinInspectorInst) return pinInspectorInst;
-    if (chunkLoader.hasModule("ui/pin-inspector.js")) {
-      return mountPinInspector(chunkLoader.requireModule("ui/pin-inspector.js"));
-    }
-    return null;
-  }
-
-  function ensurePinInspector() {
-    const ready = ensurePinInspectorSync();
-    if (ready) return Promise.resolve(ready);
-    if (pinInspectorPromise) return pinInspectorPromise;
-    pinInspectorPromise = chunkLoader
-      .loadModule("pins", "ui/pin-inspector.js")
-      .then((mod) => mountPinInspector(mod))
-      .finally(() => {
-        pinInspectorPromise = null;
-      });
-    return pinInspectorPromise;
-  }
 
   const pinInspector = {
     open(pinId) {
-      const ready = ensurePinInspectorSync();
+      const ready = pinInspMod.sync();
       if (ready) {
         pendingPinOpenId = null;
         ready.open(pinId);
         return;
       }
       pendingPinOpenId = pinId;
-      void ensurePinInspector().then((inst) => {
+      void pinInspMod.load().then((inst) => {
         if (!inst || destroyed) return;
         const targetId = pendingPinOpenId;
         pendingPinOpenId = null;
-        if (targetId && store.getState().selectedPinId === targetId) {
-          inst.open(targetId);
-        }
+        if (targetId && store.getState().selectedPinId === targetId) inst.open(targetId);
       });
     },
     close() {
       pendingPinOpenId = null;
-      if (pinInspectorInst) pinInspectorInst.close();
+      pinInspMod.get()?.close();
     },
     refresh() {
-      if (pinInspectorInst) pinInspectorInst.refresh();
+      pinInspMod.get()?.refresh();
     },
-    isOpen() {
-      return Boolean(pinInspectorInst?.isOpen() || pendingPinOpenId);
-    },
+    isOpen: () => Boolean(pinInspMod.get()?.isOpen() || pendingPinOpenId),
   };
 
   const dock = createDock(root, { store, t, actions });
   const pinsLayer = createPinsLayer(root, { store, t, actions });
 
   // Lazy Pin Ledger ("pins" chunk)
-  let pinLedgerInst = null;
-  let pinLedgerPromise = null;
-
-  function mountPinLedger(mod) {
-    if (!mod || destroyed) return null;
-    if (!pinLedgerInst) {
-      pinLedgerInst = mod.createPinLedger(root, { store, t, actions });
-    }
-    return pinLedgerInst;
-  }
-
-  function ensurePinLedgerSync() {
-    if (pinLedgerInst) return pinLedgerInst;
-    if (chunkLoader.hasModule("ui/pin-ledger.js")) {
-      return mountPinLedger(chunkLoader.requireModule("ui/pin-ledger.js"));
-    }
-    return null;
-  }
-
-  function ensurePinLedger() {
-    const ready = ensurePinLedgerSync();
-    if (ready) return Promise.resolve(ready);
-    if (pinLedgerPromise) return pinLedgerPromise;
-    pinLedgerPromise = chunkLoader
-      .loadModule("pins", "ui/pin-ledger.js")
-      .then((mod) => mountPinLedger(mod))
-      .finally(() => {
-        pinLedgerPromise = null;
-      });
-    return pinLedgerPromise;
-  }
+  const pinLedgerMod = lazyMod("pins", "ui/pin-ledger.js", (m) => m.createPinLedger(root, { store, t, actions }));
 
   const unsubPinLedgerLazy = store.subscribe((st, changed) => {
-    if (pinLedgerInst) return;
+    if (pinLedgerMod.get()) return;
     if ((changed.includes("ledgerOpen") || changed.includes("minimized")) && st.ledgerOpen && !st.minimized) {
-      void ensurePinLedger().then((inst) => {
+      void pinLedgerMod.load().then((inst) => {
         if (!inst || destroyed) return;
         const cur = store.getState();
-        if (cur.ledgerOpen && !cur.minimized) {
-          inst.render();
-        }
+        if (cur.ledgerOpen && !cur.minimized) inst.render();
       });
     }
   });
 
   const pinLedger = {
     render() {
-      const ready = ensurePinLedgerSync();
+      const ready = pinLedgerMod.sync();
       if (ready) {
         ready.render();
         return;
       }
       const st = store.getState();
       if (st.ledgerOpen && !st.minimized) {
-        void ensurePinLedger().then((inst) => {
+        void pinLedgerMod.load().then((inst) => {
           if (inst && !destroyed) inst.render();
         });
       }
     },
-    close() {
-      if (pinLedgerInst) pinLedgerInst.close();
-    },
+    close: () => pinLedgerMod.get()?.close(),
     destroy() {
       unsubPinLedgerLazy();
-      if (pinLedgerInst) {
-        pinLedgerInst.destroy();
-        pinLedgerInst = null;
-      }
+      pinLedgerMod.get()?.destroy();
+      pinLedgerMod.clear();
     },
   };
 
   // Lazy A11y Audit Drawer ("audit" chunk)
-  let auditDrawerInst = null;
-  let auditDrawerPromise = null;
-  function mountAuditDrawer(mod) {
-    if (!mod || destroyed) return null;
-    if (!auditDrawerInst) {
-      auditDrawerInst = mod.createAuditDrawer(root, { store, t, actions });
-    }
-    return auditDrawerInst;
-  }
-
-  function ensureAuditDrawerSync() {
-    if (auditDrawerInst) return auditDrawerInst;
-    if (chunkLoader.hasModule("ui/audit-drawer.js")) {
-      return mountAuditDrawer(chunkLoader.requireModule("ui/audit-drawer.js"));
-    }
-    return null;
-  }
-
-  function ensureAuditDrawer() {
-    const ready = ensureAuditDrawerSync();
-    if (ready) return Promise.resolve(ready);
-    if (auditDrawerPromise) return auditDrawerPromise;
-    auditDrawerPromise = chunkLoader
-      .loadModule("audit", "ui/audit-drawer.js")
-      .then((mod) => mountAuditDrawer(mod))
-      .finally(() => {
-        auditDrawerPromise = null;
-      });
-    return auditDrawerPromise;
-  }
+  const auditMod = lazyMod("audit", "ui/audit-drawer.js", (m) => m.createAuditDrawer(root, { store, t, actions, apiBase }));
 
   const unsubAuditLazy = store.subscribe((st, changed) => {
-    if (auditDrawerInst) return;
+    if (auditMod.get()) return;
     if ((changed.includes("mode") || changed.includes("minimized")) && st.mode === "audit" && !st.minimized) {
-      void ensureAuditDrawer().then((inst) => {
+      void auditMod.load().then((inst) => {
         if (destroyed) return;
         if (!inst) {
           if (store.getState().mode === "audit") store.setState({ mode: "idle" });
@@ -1786,44 +1698,32 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   });
 
   const auditDrawer = {
-    render() {
-      if (auditDrawerInst) auditDrawerInst.render();
-    },
+    render: () => auditMod.get()?.render(),
     runScan() {
-      if (auditDrawerInst) {
-        auditDrawerInst.runScan();
-        return;
-      }
-      void ensureAuditDrawer().then((inst) => {
-        if (!inst || destroyed) return;
-        if (store.getState().mode === "audit" && !store.getState().minimized) {
+      const cur = auditMod.get();
+      if (cur) return cur.runScan();
+      void auditMod.load().then((inst) => {
+        if (inst && !destroyed && store.getState().mode === "audit" && !store.getState().minimized) {
           inst.render();
           inst.runScan();
         }
       });
     },
     runBatchScan() {
-      if (auditDrawerInst) {
-        auditDrawerInst.runBatchScan();
-        return;
-      }
-      void ensureAuditDrawer().then((inst) => {
-        if (!inst || destroyed) return;
-        if (store.getState().mode === "audit" && !store.getState().minimized) {
+      const cur = auditMod.get();
+      if (cur) return cur.runBatchScan();
+      void auditMod.load().then((inst) => {
+        if (inst && !destroyed && store.getState().mode === "audit" && !store.getState().minimized) {
           inst.render();
           inst.runBatchScan();
         }
       });
     },
-    close() {
-      if (auditDrawerInst) auditDrawerInst.close();
-    },
+    close: () => auditMod.get()?.close(),
     destroy() {
       unsubAuditLazy();
-      if (auditDrawerInst) {
-        auditDrawerInst.destroy();
-        auditDrawerInst = null;
-      }
+      auditMod.get()?.destroy();
+      auditMod.clear();
     },
   };
 

@@ -11,6 +11,25 @@ import {
 
 const DIFF_SAMPLE_MAX_EDGE = 420;
 
+async function convertBlobUrlToDataUrl(url) {
+  if (typeof url !== "string" || !url.startsWith("blob:") || typeof fetch !== "function" || typeof FileReader !== "function") {
+    return "";
+  }
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return "";
+    const blob = await res.blob();
+    return await new Promise((resolve) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(typeof fr.result === "string" ? fr.result : "");
+      fr.onerror = () => resolve("");
+      fr.readAsDataURL(blob);
+    });
+  } catch {
+    return "";
+  }
+}
+
 export function createVisualDiff(root, { store, t, actions, apiBase = "" }) {
   let layer = null;
   let stageEl = null;
@@ -167,8 +186,19 @@ export function createVisualDiff(root, { store, t, actions, apiBase = "" }) {
         return null;
       }
 
+      const loadBefore = async () => {
+        try {
+          return await loadImageElement(activeBaseline.dataUrl);
+        } catch (err) {
+          const fallbackUrl = await convertBlobUrlToDataUrl(activeBaseline.dataUrl);
+          if (!fallbackUrl) throw err;
+          activeBaseline = { ...activeBaseline, dataUrl: fallbackUrl };
+          if (beforeImg) beforeImg.src = fallbackUrl;
+          return await loadImageElement(fallbackUrl);
+        }
+      };
       const [imgBefore, imgAfter] = await Promise.all([
-        loadImageElement(activeBaseline.dataUrl),
+        loadBefore(),
         loadImageElement(afterShot.dataUrl),
       ]);
       if (token !== computeToken || !isOpen()) return null;
@@ -430,7 +460,7 @@ export function createVisualDiff(root, { store, t, actions, apiBase = "" }) {
         onClick: () => {
           const targetEl = activeTarget && activeTarget.isConnected ? activeTarget : locate(activeBaseline.selector);
           actions.closeVisualDiff();
-          if (targetEl) actions.openComposerForTarget(targetEl);
+          if (targetEl) actions.openComposerForTarget(targetEl, { preserveBaseline: true });
         },
       }, [svgIcon("comment", 13), el("span", { text: t("diffFollowUp", "Note") })]),
       el("button", {
@@ -540,6 +570,18 @@ export function createVisualDiff(root, { store, t, actions, apiBase = "" }) {
       src: baseline.dataUrl,
       alt: t("diffBeforeAlt", "Before baseline snapshot"),
       draggable: "false",
+    });
+    let beforeFallbackTried = false;
+    beforeImg.addEventListener("error", () => {
+      if (beforeFallbackTried || !activeBaseline?.dataUrl?.startsWith("blob:")) return;
+      beforeFallbackTried = true;
+      const failedUrl = activeBaseline.dataUrl;
+      void convertBlobUrlToDataUrl(failedUrl).then((dataUrl) => {
+        if (dataUrl && isOpen() && activeBaseline && activeBaseline.dataUrl === failedUrl) {
+          activeBaseline = { ...activeBaseline, dataUrl };
+          if (beforeImg) beforeImg.src = dataUrl;
+        }
+      });
     });
 
     diffCanvas = el("canvas", {

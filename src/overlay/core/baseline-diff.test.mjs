@@ -1,5 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createLivePatch } from "./css-engine.js";
 import {
   BASELINE_STORE_NAME,
   BASELINE_DB_VERSION,
@@ -530,5 +532,73 @@ describe("baseline-diff pure engine", () => {
     assert.equal(mock.rows.has("other_page"), true);
     assert.equal(mock.stats.clearCalls, 0);
     assert.equal(mock.stats.fullGetAllCalls, 0);
+  });
+});
+
+describe("before/after capture integrity", () => {
+  it("createLivePatch cleanly reverts to initial styles + text for Before capture and restores After edits", () => {
+    const inlineProps = new Map([["color", { value: "rgb(255, 255, 255)", priority: "" }]]);
+    const textNode = { nodeType: 3, nodeValue: "Upgrade Workspace" };
+    const fakeEl = {
+      nodeType: 1,
+      tagName: "BUTTON",
+      childNodes: [textNode],
+      style: {
+        getPropertyValue: (p) => inlineProps.get(p)?.value || "",
+        getPropertyPriority: (p) => inlineProps.get(p)?.priority || "",
+        setProperty: (p, v, pri = "") => inlineProps.set(p, { value: String(v), priority: String(pri) }),
+        removeProperty: (p) => inlineProps.delete(p),
+      },
+      ownerDocument: {
+        defaultView: {
+          getComputedStyle: () => ({
+            getPropertyValue: (p) => {
+              if (inlineProps.has(p)) return inlineProps.get(p).value;
+              if (p === "background-color") return "rgb(200, 20, 36)";
+              return "";
+            },
+          }),
+        },
+      },
+    };
+
+    const patch = createLivePatch(fakeEl);
+    patch.set("background-color", "rgb(16, 185, 129)");
+    patch.set("color", "rgb(17, 24, 39)");
+    patch.setText("Start Studio Plan");
+
+    const afterSnap = patch.snapshot();
+    const initText = patch.getInitialText();
+    assert.equal(inlineProps.get("background-color")?.value, "rgb(16, 185, 129)");
+    assert.equal(textNode.nodeValue, "Start Studio Plan");
+
+    // Step 1: Revert for true Before capture
+    patch.applySnapshot({ styles: {}, text: initText });
+    assert.equal(inlineProps.has("background-color"), false, "added inline style removed for Before capture");
+    assert.equal(inlineProps.get("color")?.value, "rgb(255, 255, 255)", "pre-existing inline style restored for Before capture");
+    assert.equal(textNode.nodeValue, "Upgrade Workspace", "original text restored for Before capture");
+
+    // Step 2: Restore After edits
+    patch.applySnapshot(afterSnap);
+    assert.equal(inlineProps.get("background-color")?.value, "rgb(16, 185, 129)");
+    assert.equal(inlineProps.get("color")?.value, "rgb(17, 24, 39)");
+    assert.equal(textNode.nodeValue, "Start Studio Plan");
+  });
+
+  it("enforces true Before capture across style workbench, pin inspector, audit drawer, and visual diff", () => {
+    const styleSrc = readFileSync(new URL("../ui/style-inspector.js", import.meta.url), "utf8");
+    const indexSrc = readFileSync(new URL("../index.js", import.meta.url), "utf8");
+    const pinInspSrc = readFileSync(new URL("../ui/pin-inspector.js", import.meta.url), "utf8");
+    const auditSrc = readFileSync(new URL("../ui/audit-drawer.js", import.meta.url), "utf8");
+    const diffSrc = readFileSync(new URL("../ui/visual-diff.js", import.meta.url), "utf8");
+
+    assert.ok(styleSrc.includes("captureBefore"), "style-inspector must supply deterministic captureBefore hook");
+    assert.ok(styleSrc.includes('setProperty("transition", "none", "important")'), "captureBefore must suspend CSS transitions");
+    assert.ok(indexSrc.includes("styleBase.d = true"), "index must discard tainted speculative pre-edit capture");
+    assert.ok(indexSrc.includes("matchBaseline: draft.baselineShot"), "After capture must align crop box with Before baseline");
+    assert.ok(indexSrc.includes("draft.changes?.length ? null : capturedShot"), "edited pins must never save After shot as Before baseline");
+    assert.ok(/revertPreview\(\);\s*await actions\.commitAuditFix\(target, f\);/.test(pinInspSrc), "pin-inspector must revert live preview before committing audit fix");
+    assert.ok(auditSrc.includes("const preFixShot =") && auditSrc.includes("baselineShot: primary === firstTarget ? preFixShot : null"), "audit-drawer batch fix must capture pre-fix baseline");
+    assert.ok(diffSrc.includes("preserveBaseline: true") && diffSrc.includes("convertBlobUrlToDataUrl"), "visual-diff must preserve baseline on follow-up note and fall back from blob URLs");
   });
 });

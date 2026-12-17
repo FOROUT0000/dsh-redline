@@ -47,7 +47,7 @@ export function createComposer(root, { t, lang, getSimState, mountReproCard, onS
     dictating = false;
   }
 
-  function open({ target, groupElements = [], clickPoint, repro = null, reference = null, draftComment = "" }) {
+  function open({ target, groupElements = [], clickPoint, repro = null, reference = null, draftComment = "", preserveBaseline = false }) {
     close();
     const isGroup = groupElements.length >= 2;
     const anchorEl = isGroup ? groupElements[0] : target;
@@ -494,6 +494,7 @@ export function createComposer(root, { t, lang, getSimState, mountReproCard, onS
         repro: attachedRepro || null,
         reference: attachedReference || null,
         simState: attachedSimState || null,
+        preserveBaseline: Boolean(preserveBaseline),
         relX,
         relY,
         pageX: Math.round((clickPoint?.x ?? rect.right) + (window.scrollX || 0)),
