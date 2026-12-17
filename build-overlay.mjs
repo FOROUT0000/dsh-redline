@@ -27,6 +27,7 @@ const CORE_MODULES = [
   "core/capture.js",
   "core/media-sync.js",
   "core/repro-meta.js",
+  "core/instant-replay.js",
   "core/baseline-diff-meta.js",
   "core/reference-overlay-meta.js",
   "core/store.js",
@@ -73,6 +74,7 @@ const FEATURE_CHUNKS = {
     "ui/style-inspector.js",
   ],
   repro: [
+    "core/repro-playwright.js",
     "core/repro-recorder.js",
     "ui/repro-card.js",
   ],

@@ -17,7 +17,10 @@ import {
   serializeReproForTransport,
   captureKeyframeThumb,
   waitForIdleSlice,
+  generatePlaywrightReproTest,
+  buildRetroactiveRepro,
 } from "./repro-recorder.js";
+import { createInstantReplayBuffer } from "./instant-replay.js";
 
 test("repro-recorder: clamps duration strictly to 3-8s window and formats offsets", () => {
   assert.equal(clampReproDuration(1000), MIN_REPRO_MS);
@@ -380,5 +383,178 @@ test("repro-recorder: captureKeyframeThumb grabs directly from active tab MediaS
     else globalThis.ImageCapture = prevIC;
   }
 });
+
+test("repro-recorder: detects GraphQL HTTP 200 errors and Web Vitals (CLS, LONGTASK, INP) in summary, anomalies, formatting, and transport", () => {
+  const events = coalesceReproEvents([
+    { tMs: 120, kind: "click", selector: "#buy-btn", label: "button#buy-btn" },
+    { tMs: 260, kind: "network", method: "POST", url: "/graphql", status: 200, failed: true, errorKind: "graphql", durationMs: 92, detail: "[OUT_OF_STOCK] Insufficient inventory" },
+    { tMs: 310, kind: "perf", metric: "CLS", value: 0.08, level: "warn", selector: "#promo-banner", label: "div#promo-banner", detail: "layout shift CLS 0.080" },
+    { tMs: 440, kind: "perf", metric: "CLS", value: 0.09, level: "warn", selector: "#promo-banner", label: "div#promo-banner", detail: "layout shift CLS 0.090" },
+    { tMs: 650, kind: "perf", metric: "INP", durationMs: 285, level: "error", selector: "#buy-btn", label: "button#buy-btn", detail: "click latency 285ms" },
+    { tMs: 900, kind: "perf", metric: "LONGTASK", durationMs: 240, level: "error", detail: "main thread blocked 240ms" },
+  ]);
+
+  // Coalesced the two CLS micro-shifts within 300ms on #promo-banner into 0.170
+  const clsEvents = events.filter((e) => e.kind === "perf" && e.metric === "CLS");
+  assert.equal(clsEvents.length, 1);
+  assert.equal(clsEvents[0].value, 0.17);
+  assert.equal(clsEvents[0].level, "error");
+
+  const summary = summarizeRepro(events, 1200);
+  assert.equal(summary.failedRequests, 1);
+  assert.equal(summary.graphqlErrors, 1);
+  assert.equal(summary.perfIssues, 3);
+  assert.equal(summary.totalCls, 0.17);
+  assert.equal(summary.maxJankMs, 285);
+  assert.ok(summary.anomalies.some((a) => /GraphQL error \(HTTP 200\)/i.test(a)));
+  assert.ok(summary.anomalies.some((a) => /CLS 0\.17/i.test(a)));
+  assert.ok(summary.anomalies.some((a) => /INP 285ms/i.test(a)));
+
+  const gqlLine = formatReproEventLine(events.find((e) => e.kind === "network"));
+  assert.ok(gqlLine.includes("[NET HTTP 200·GQL]"));
+  const clsLine = formatReproEventLine(clsEvents[0]);
+  assert.ok(clsLine.includes("[PERF CLS 0.170]"));
+  const inpLine = formatReproEventLine(events.find((e) => e.metric === "INP"));
+  assert.ok(inpLine.includes("[PERF INP 285ms]"));
+
+  const serialized = serializeReproForTransport({
+    id: "repro_gql_perf",
+    durationMs: 1200,
+    captureMode: "replay",
+    retroactive: true,
+    viewport: { width: 1280, height: 720 },
+    events,
+  });
+  assert.equal(serialized.retroactive, true);
+  assert.equal(serialized.summary.graphqlErrors, 1);
+  assert.equal(serialized.summary.perfIssues, 3);
+  assert.ok(serialized.playwrightTest.includes('import { test, expect } from "@playwright/test"'));
+  assert.ok(serialized.playwrightTest.includes('page.locator("#buy-btn").first().click()'));
+  assert.ok(serialized.playwrightTest.includes("body?.errors"));
+  assert.ok(serialized.playwrightTest.includes("CLS=0.170"));
+});
+
+test("repro-playwright: generates clean runnable Playwright snippet with safe escaping and assertions", () => {
+  const code = generatePlaywrightReproTest(
+    {
+      viewport: { width: 1440, height: 900 },
+      summary: { primaryTarget: { selector: 'button[data-id="pay"]', label: 'Pay "Now"' } },
+      events: [
+        { tMs: 100, kind: "input", selector: "#email", label: "email", detail: "value length=14" },
+        { tMs: 220, kind: "input", selector: "#password", label: "password", detail: "edited secret field" },
+        { tMs: 340, kind: "click", selector: 'button[data-id="pay"]', label: 'Pay "Now"' },
+        { tMs: 420, kind: "key", selector: 'button[data-id="pay"]', detail: "Enter" },
+        { tMs: 520, kind: "scroll", scrollX: 0, scrollY: 480 },
+        { tMs: 700, kind: "network", method: "POST", url: "/api/checkout", status: 500, failed: true, detail: "Internal error" },
+      ],
+    },
+    { pageUrl: "http://localhost:3000/checkout" }
+  );
+
+  assert.ok(code.includes('await page.setViewportSize({ width: 1440, height: 900 });'));
+  assert.ok(code.includes('await page.goto("http://localhost:3000/checkout"'));
+  assert.ok(code.includes('await page.locator("#email").first().fill("test@example.com");'));
+  assert.ok(code.includes("// Replace with test fixture credential"));
+  assert.ok(code.includes('await page.locator("button[data-id=\\"pay\\"]").first().click();'));
+  assert.ok(code.includes('await page.locator("button[data-id=\\"pay\\"]").first().press("Enter");'));
+  assert.ok(code.includes("window.scrollTo(0, 480)"));
+  assert.ok(code.includes('expect(consoleErrors, "Expected zero console/runtime errors").toEqual([]);'));
+  assert.ok(code.includes('expect(failedRequests, "Expected zero failed HTTP/GraphQL/RPC responses").toEqual([]);'));
+
+  const md = formatReproMarkdown({
+    durationMs: 2100,
+    captureMode: "replay",
+    retroactive: true,
+    events: [{ tMs: 100, kind: "click", selector: "#go", label: "Go" }],
+    playwrightTest: code,
+  });
+  assert.ok(md.includes("Instant Replay"));
+  assert.ok(md.includes("```ts"));
+  assert.ok(md.includes("Playwright E2E test:"));
+});
+
+test("instant-replay: ShadowPlay ring buffer retains last 8-10s, prunes older entries, captures PerformanceObserver Web Vitals, and builds retroactive repro", async () => {
+  let fakeClock = 1000;
+  const observedCallbacks = new Map();
+  class FakePerfObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.disconnected = false;
+    }
+    observe(cfg) {
+      observedCallbacks.set(cfg.type, this);
+    }
+    disconnect() {
+      this.disconnected = true;
+    }
+  }
+
+  const statusUpdates = [];
+  const ring = createInstantReplayBuffer({
+    windowMs: 10_000,
+    now: () => fakeClock,
+    targetDocument: null,
+    targetWindow: { location: { href: "http://localhost:3000/cart" }, addEventListener() {}, removeEventListener() {} },
+    PerformanceObserver: FakePerfObserver,
+    onStatusChange: (st) => statusUpdates.push(st),
+  });
+  ring.start();
+
+  // Event at t=1000ms (will be pruned when clock advances to 13,500ms)
+  ring.recordSyntheticEvent({ kind: "click", selector: "#old-btn", label: "Old" }, 1000);
+
+  // Events inside last 8s window (clock ends at 13,500ms; 8s window starts at 5,500ms)
+  fakeClock = 8000;
+  ring.recordSyntheticEvent({ kind: "click", selector: "#apply-coupon", label: "Apply Coupon" }, 8000);
+
+  fakeClock = 9200;
+  observedCallbacks.get("layout-shift").cb({
+    getEntries: () => [{ hadRecentInput: false, value: 0.14, sources: [] }],
+  });
+
+  fakeClock = 10500;
+  observedCallbacks.get("longtask").cb({
+    getEntries: () => [{ duration: 260 }],
+  });
+
+  fakeClock = 11200;
+  ring.recordSyntheticEvent(
+    { kind: "network", method: "POST", url: "/graphql", status: 200, failed: true, errorKind: "graphql", durationMs: 85, detail: "Coupon expired" },
+    11200
+  );
+
+  // Paused events must be ignored (e.g. while active recording runs)
+  ring.setPaused(true);
+  ring.recordSyntheticEvent({ kind: "click", selector: "#ignored", label: "Ignored" }, 12000);
+  ring.setPaused(false);
+
+  fakeClock = 13500;
+  const status = ring.getStatus();
+  assert.equal(status.eventCount, 4, "old t=1000ms event must be pruned and paused event ignored");
+  assert.equal(status.issueCount, 3, "CLS >= 0.1, LONGTASK >= 200ms, and GraphQL 200 error count as issues");
+  assert.ok(statusUpdates.length > 0);
+
+  const snap = ring.snapshot(8000);
+  assert.equal(snap.events.length, 4);
+  assert.equal(snap.events[0].tMs, 0, "snapshot must rebase timestamps relative to oldest in-window event");
+  assert.equal(snap.events[1].tMs, 1200);
+  assert.equal(snap.events[2].tMs, 2500);
+  assert.equal(snap.events[3].tMs, 3200);
+
+  const built = await buildRetroactiveRepro(snap, { captureKeyframe: false });
+  assert.equal(built.repro.retroactive, true);
+  assert.equal(built.repro.captureMode, "replay");
+  assert.equal(built.repro.summary.graphqlErrors, 1);
+  assert.equal(built.repro.summary.perfIssues, 2);
+  assert.equal(built.repro.summary.totalCls, 0.14);
+  assert.equal(built.repro.summary.maxJankMs, 260);
+  assert.ok(built.repro.playwrightTest.includes('page.locator("#apply-coupon").first().click()'));
+
+  ring.destroy();
+  for (const obs of observedCallbacks.values()) {
+    assert.equal(obs.disconnected, true, "PerformanceObservers must disconnect on destroy()");
+  }
+});
+
 
 

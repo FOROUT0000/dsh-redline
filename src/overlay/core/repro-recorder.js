@@ -8,8 +8,9 @@ import {
   formatConsoleArgs,
   getTelemetryBus,
 } from "./telemetry-bus.js";
+import { generatePlaywrightReproTest } from "./repro-playwright.js";
 
-export { isInternalRedlineRequest as isInternalRedlineUrl, formatConsoleArgs };
+export { isInternalRedlineRequest as isInternalRedlineUrl, formatConsoleArgs, generatePlaywrightReproTest };
 
 export const MIN_REPRO_MS = 3000;
 export const MAX_REPRO_MS = 8000;
@@ -62,6 +63,10 @@ function eventPriority(ev) {
   if (!ev || typeof ev !== "object") return 0;
   if (ev.kind === "error" || (ev.kind === "console" && ev.level === "error")) return 5;
   if (ev.kind === "network" && ev.failed) return 5;
+  if (ev.kind === "perf") {
+    if ((ev.metric === "CLS" && Number(ev.value) >= 0.1) || Number(ev.durationMs) >= 200) return 4;
+    return 3;
+  }
   if (ev.kind === "click" || ev.kind === "dblclick") return 4;
   if (ev.kind === "console" && ev.level === "warn") return 3;
   if (ev.kind === "mutation" || ev.kind === "input" || ev.kind === "key") return 2;
@@ -124,6 +129,22 @@ export function coalesceReproEvents(rawEvents, maxEvents = MAX_REPRO_EVENTS) {
       ev.detail === prev.detail &&
       (ev.tMs || 0) - (prev.tMs || 0) <= 180
     ) {
+      continue;
+    }
+
+    if (
+      prev &&
+      ev.kind === "perf" &&
+      prev.kind === "perf" &&
+      ev.metric === "CLS" &&
+      prev.metric === "CLS" &&
+      (ev.selector || "") === (prev.selector || "") &&
+      Math.abs((ev.tMs || 0) - (prev.tMs || 0)) <= 300
+    ) {
+      const combined = Math.round(((Number(prev.value) || 0) + (Number(ev.value) || 0)) * 1000) / 1000;
+      prev.value = combined;
+      prev.level = combined >= 0.1 ? "error" : "warn";
+      prev.detail = `layout shift CLS ${combined.toFixed(3)}`;
       continue;
     }
 
@@ -191,21 +212,29 @@ export function detectReproAnomalies(events) {
     }
   }
 
-  // 3. Failed 4xx/5xx or network error correlated with a recent click
+  // 3. Failed 4xx/5xx, silent GraphQL/RPC 200, or network error correlated with a recent click
   const clicks = events.filter((ev) => ev.kind === "click" || ev.kind === "dblclick");
   for (const ev of netEvents) {
     if (!ev.failed) continue;
     const trigger = [...clicks].reverse().find((c) => c.tMs <= ev.tMs && ev.tMs - c.tMs <= 1600);
-    const statusPart = ev.status ? `HTTP ${ev.status}` : "network failure";
+    const statusPart =
+      ev.errorKind === "graphql"
+        ? `GraphQL error (HTTP ${ev.status || 200})`
+        : ev.errorKind === "rpc"
+          ? `RPC error (HTTP ${ev.status || 200})`
+          : ev.status
+            ? `HTTP ${ev.status}`
+            : "network failure";
+    const errSuffix = (ev.errorKind === "graphql" || ev.errorKind === "rpc") && ev.detail ? `: ${String(ev.detail).slice(0, 72)}` : "";
     if (trigger) {
       pushUnique(
-        `click-net:${ev.method}:${ev.url}:${ev.status}`,
-        `${statusPart} on ${ev.method || "GET"} ${ev.url} (+${Math.round(ev.tMs - trigger.tMs)}ms after clicking ${trigger.label || trigger.selector})`
+        `click-net:${ev.method}:${ev.url}:${ev.status}:${ev.errorKind || ""}`,
+        `${statusPart} on ${ev.method || "GET"} ${ev.url}${errSuffix} (+${Math.round(ev.tMs - trigger.tMs)}ms after clicking ${trigger.label || trigger.selector})`
       );
     } else {
       pushUnique(
-        `net-fail:${ev.method}:${ev.url}:${ev.status}`,
-        `${statusPart} on ${ev.method || "GET"} ${ev.url}`
+        `net-fail:${ev.method}:${ev.url}:${ev.status}:${ev.errorKind || ""}`,
+        `${statusPart} on ${ev.method || "GET"} ${ev.url}${errSuffix}`
       );
     }
   }
@@ -245,6 +274,38 @@ export function detectReproAnomalies(events) {
     }
   }
 
+  // 6. Web Vitals layout shift burst (CLS >= 0.1) & main-thread freeze / high INP (>= 200ms)
+  let totalCls = 0;
+  let worstClsTarget = "";
+  let worstJankEv = null;
+  for (const ev of events) {
+    if (ev.kind !== "perf") continue;
+    if (ev.metric === "CLS") {
+      const val = Number(ev.value) || 0;
+      totalCls += val;
+      if (!worstClsTarget && (ev.label || ev.selector)) worstClsTarget = ev.label || ev.selector;
+    } else if (Number(ev.durationMs) >= 200) {
+      if (!worstJankEv || Number(ev.durationMs) > Number(worstJankEv.durationMs || 0)) {
+        worstJankEv = ev;
+      }
+    }
+  }
+  if (totalCls >= 0.1) {
+    pushUnique(
+      "perf:cls",
+      `Layout shift instability (CLS ${totalCls.toFixed(2)})${worstClsTarget ? ` near ${worstClsTarget}` : ""}`
+    );
+  }
+  if (worstJankEv) {
+    const metric = worstJankEv.metric || "LONGTASK";
+    const dur = Math.round(Number(worstJankEv.durationMs) || 0);
+    const target = worstJankEv.label || worstJankEv.selector || "";
+    pushUnique(
+      `perf:jank:${metric}`,
+      `Main-thread jank (${metric} ${dur}ms > 200ms threshold)${target ? ` on ${target}` : ""}`
+    );
+  }
+
   return anomalies.slice(0, 6);
 }
 
@@ -259,8 +320,13 @@ export function summarizeRepro(events, durationMs = 0) {
   let consoleErrors = 0;
   let consoleWarns = 0;
   let failedRequests = 0;
+  let graphqlErrors = 0;
+  let perfIssues = 0;
+  let totalCls = 0;
+  let maxJankMs = 0;
 
   let firstFailureMs = Infinity;
+  let firstPerfMs = Infinity;
   for (const ev of list) {
     if (ev.kind === "click" || ev.kind === "dblclick") clicks += 1;
     else if (ev.kind === "hover") hovers += 1;
@@ -280,22 +346,32 @@ export function summarizeRepro(events, durationMs = 0) {
       }
     } else if (ev.kind === "network" && ev.failed) {
       failedRequests += 1;
+      if (ev.errorKind === "graphql" || ev.errorKind === "rpc") graphqlErrors += 1;
       firstFailureMs = Math.min(firstFailureMs, ev.tMs || 0);
+    } else if (ev.kind === "perf") {
+      perfIssues += 1;
+      if (ev.metric === "CLS") {
+        totalCls += Number(ev.value) || 0;
+      } else {
+        maxJankMs = Math.max(maxJankMs, Math.round(Number(ev.durationMs) || 0));
+      }
+      firstPerfMs = Math.min(firstPerfMs, ev.tMs || 0);
     }
   }
 
-  // Pick highest-signal primary target: last click before first failure, else first click, else first hover/mutation
+  // Pick highest-signal primary target: last click before first failure (or perf stall), else first click, else first hover/mutation
   const clickable = list.filter((ev) => (ev.kind === "click" || ev.kind === "dblclick") && ev.selector);
+  const anchorSignalMs = Number.isFinite(firstFailureMs) ? firstFailureMs : firstPerfMs;
   let primary = null;
   if (clickable.length > 0) {
-    if (Number.isFinite(firstFailureMs)) {
-      const beforeFail = [...clickable].reverse().find((ev) => (ev.tMs || 0) <= firstFailureMs);
+    if (Number.isFinite(anchorSignalMs)) {
+      const beforeFail = [...clickable].reverse().find((ev) => (ev.tMs || 0) <= anchorSignalMs);
       primary = beforeFail || clickable[0];
     } else {
       primary = clickable[0];
     }
   } else {
-    primary = list.find((ev) => (ev.kind === "hover" || ev.kind === "input" || ev.kind === "mutation") && ev.selector) || null;
+    primary = list.find((ev) => (ev.kind === "hover" || ev.kind === "input" || ev.kind === "mutation" || ev.kind === "perf") && ev.selector) || null;
   }
 
   const anomalies = detectReproAnomalies(list);
@@ -314,6 +390,10 @@ export function summarizeRepro(events, durationMs = 0) {
     consoleErrors,
     consoleWarns,
     failedRequests,
+    graphqlErrors,
+    perfIssues,
+    totalCls: Math.round(totalCls * 1000) / 1000,
+    maxJankMs,
     anomalies,
     primaryTarget: primary
       ? {
@@ -328,10 +408,19 @@ export function summarizeRepro(events, durationMs = 0) {
 export function formatReproEventLine(ev) {
   const ts = formatReproOffset(ev.tMs);
   if (ev.kind === "network") {
-    const status = ev.status ? `HTTP ${ev.status}` : "ERR";
+    const suffix = ev.errorKind === "graphql" ? "·GQL" : ev.errorKind === "rpc" ? "·RPC" : "";
+    const status = ev.status ? `HTTP ${ev.status}${suffix}` : "ERR";
     const dur = Number.isFinite(ev.durationMs) ? ` (${Math.round(ev.durationMs)}ms)` : "";
     const detail = ev.detail ? ` — ${ev.detail}` : "";
     return `${ts} [NET ${status}] ${ev.method || "GET"} ${ev.url || ""}${dur}${detail}`;
+  }
+  if (ev.kind === "perf") {
+    const target = ev.selector ? ` (${ev.selector})` : ev.label ? ` (${ev.label})` : "";
+    if (ev.metric === "CLS") {
+      return `${ts} [PERF CLS ${Number(ev.value || 0).toFixed(3)}] ${ev.detail || "layout shift"}${target}`;
+    }
+    const metric = ev.metric || "LONGTASK";
+    return `${ts} [PERF ${metric} ${Math.round(Number(ev.durationMs) || 0)}ms] ${ev.detail || "main-thread stall"}${target}`;
   }
   if (ev.kind === "console" || ev.kind === "error") {
     const tag = ev.kind === "error" ? "EXCEPTION" : ev.level === "warn" ? "CONSOLE.WARN" : "CONSOLE.ERROR";
@@ -355,9 +444,19 @@ export function formatReproMarkdown(repro) {
   if (!repro || typeof repro !== "object") return "";
   const durSec = ((repro.durationMs || 0) / 1000).toFixed(1);
   const sum = repro.summary || summarizeRepro(repro.events || [], repro.durationMs || 0);
+  const replayTag = repro.retroactive ? " · Instant Replay" : "";
+  const extras = [];
+  if (sum.graphqlErrors > 0) extras.push(`${sum.graphqlErrors} GraphQL/RPC 200 error(s)`);
+  if (sum.perfIssues > 0) {
+    const perfBits = [];
+    if (sum.totalCls > 0) perfBits.push(`CLS ${sum.totalCls.toFixed(2)}`);
+    if (sum.maxJankMs > 0) perfBits.push(`max ${sum.maxJankMs}ms`);
+    extras.push(`${sum.perfIssues} perf marker(s)${perfBits.length ? ` (${perfBits.join(", ")})` : ""}`);
+  }
+  const extraStr = extras.length > 0 ? `, ${extras.join(", ")}` : "";
   const lines = [
-    `### Micro-Repro Trace (${durSec}s · ${repro.captureMode || "trace"})`,
-    `Summary: ${sum.interactions} interaction(s), ${sum.consoleErrors} console error(s), ${sum.failedRequests} failed 4xx/5xx request(s), ${sum.mutations} DOM mutation(s).`,
+    `### Micro-Repro Trace (${durSec}s · ${repro.captureMode || "trace"}${replayTag})`,
+    `Summary: ${sum.interactions} interaction(s), ${sum.consoleErrors} console error(s), ${sum.failedRequests} failed request(s), ${sum.mutations} DOM mutation(s)${extraStr}.`,
   ];
   if (Array.isArray(sum.anomalies) && sum.anomalies.length > 0) {
     lines.push("", "Detected signals:");
@@ -371,6 +470,12 @@ export function formatReproMarkdown(repro) {
     for (const ev of events.slice(0, 60)) {
       lines.push(`- ${formatReproEventLine(ev)}`);
     }
+  }
+  const pwCode = typeof repro.playwrightTest === "string" && repro.playwrightTest.trim()
+    ? repro.playwrightTest.trim()
+    : generatePlaywrightReproTest(repro);
+  if (pwCode) {
+    lines.push("", "Playwright E2E test:", "```ts", pwCode, "```");
   }
   return lines.join("\n");
 }
@@ -390,6 +495,9 @@ export function serializeReproForTransport(repro) {
     ...(Number.isFinite(ev.status) ? { status: Math.round(ev.status) } : {}),
     ...(Number.isFinite(ev.durationMs) ? { durationMs: Math.round(ev.durationMs) } : {}),
     ...(ev.failed ? { failed: true } : {}),
+    ...(ev.errorKind === "graphql" || ev.errorKind === "rpc" ? { errorKind: ev.errorKind } : {}),
+    ...(ev.metric ? { metric: String(ev.metric).slice(0, 16) } : {}),
+    ...(Number.isFinite(ev.value) ? { value: Math.round(Number(ev.value) * 1000) / 1000 } : {}),
     ...(Number.isFinite(ev.dwellMs) ? { dwellMs: Math.round(ev.dwellMs) } : {}),
     ...(Number.isFinite(ev.scrollY) ? { scrollY: Math.round(ev.scrollY) } : {}),
     ...(Number.isFinite(ev.deltaY) ? { deltaY: Math.round(ev.deltaY) } : {}),
@@ -420,17 +528,25 @@ export function serializeReproForTransport(repro) {
       thumbUrl: kf.thumbUrl,
     }));
 
+  const playwrightTest = (
+    typeof repro.playwrightTest === "string" && repro.playwrightTest.trim()
+      ? repro.playwrightTest
+      : generatePlaywrightReproTest({ ...repro, events, summary })
+  ).slice(0, 6000);
+
   return {
     id: String(repro.id || `repro_${Date.now()}`).slice(0, 64),
     durationMs: Math.max(0, Math.round(Number(repro.durationMs) || 0)),
     maxDurationMs: clampReproDuration(repro.maxDurationMs || DEFAULT_REPRO_MS),
     captureMode: String(repro.captureMode || "trace").slice(0, 32),
+    ...(repro.retroactive ? { retroactive: true } : {}),
     startedAt: typeof repro.startedAt === "string" ? repro.startedAt.slice(0, 40) : new Date().toISOString(),
     viewport: repro.viewport || null,
     summary,
     events,
     keyframes,
     clip,
+    ...(playwrightTest ? { playwrightTest } : {}),
   };
 }
 
@@ -762,6 +878,7 @@ export function createReproRecorder(recorderOptions = {}) {
   // Cleanup handles
   let unsubscribeTelemetry = null;
   let mutationObserver = null;
+  let perfObservers = [];
   let mediaStream = null;
   let mediaRecorder = null;
   let videoChunks = [];
@@ -777,6 +894,7 @@ export function createReproRecorder(recorderOptions = {}) {
     let interactions = 0;
     let errors = 0;
     let failedNet = 0;
+    let perfIssues = 0;
     for (const ev of events) {
       if (ev.kind === "click" || ev.kind === "dblclick" || ev.kind === "hover" || ev.kind === "scroll" || ev.kind === "input" || ev.kind === "key") {
         interactions += 1;
@@ -784,6 +902,8 @@ export function createReproRecorder(recorderOptions = {}) {
         errors += 1;
       } else if (ev.kind === "network" && ev.failed) {
         failedNet += 1;
+      } else if (ev.kind === "perf") {
+        perfIssues += 1;
       }
     }
     return {
@@ -792,6 +912,7 @@ export function createReproRecorder(recorderOptions = {}) {
       interactions,
       errors,
       failedNet,
+      perfIssues,
       totalEvents: events.length,
       hasTabClip: Boolean(mediaRecorder && mediaRecorder.state === "recording"),
     };
@@ -1014,21 +1135,27 @@ export function createReproRecorder(recorderOptions = {}) {
       const durationMs = Number.isFinite(ev.durationMs) ? ev.durationMs : Math.max(0, endMs - startMs);
       if (ev.failed) {
         const status = Number.isFinite(ev.status) ? ev.status : 0;
+        const isSilentErr = ev.errorKind === "graphql" || ev.errorKind === "rpc";
         pushEvent(
           {
             tMs: endMs,
             startMs,
             endMs,
             kind: "network",
-            level: status >= 500 || status === 0 ? "error" : "warn",
+            level: status >= 500 || status === 0 || isSilentErr ? "error" : "warn",
             method: ev.method || "GET",
             url: ev.url || "",
             status,
             durationMs,
             failed: true,
+            ...(isSilentErr ? { errorKind: ev.errorKind } : {}),
             detail: ev.detail || ev.message || "",
           },
-          { requestFrame: true, frameReason: "network", frameLabel: `${status || "ERR"} ${ev.url || ""}` }
+          {
+            requestFrame: true,
+            frameReason: "network",
+            frameLabel: `${isSilentErr ? (ev.errorKind === "graphql" ? "GQL 200" : "RPC 200") : status || "ERR"} ${ev.url || ""}`,
+          }
         );
       } else if (ev.transport === "fetch") {
         pushEvent({
@@ -1112,6 +1239,66 @@ export function createReproRecorder(recorderOptions = {}) {
       } catch {
       }
     }
+
+    // Web Vitals PerformanceObserver: CLS (layout-shift), longtask, and INP (event >= 200ms)
+    const PerfObs = recorderOptions.PerformanceObserver || (typeof globalThis.PerformanceObserver === "function" ? globalThis.PerformanceObserver : null);
+    if (PerfObs) {
+      const addPerfObs = (cfg, onEntry) => {
+        try {
+          const obs = new PerfObs((list) => {
+            if (!active) return;
+            const entries = list && typeof list.getEntries === "function" ? list.getEntries() : [];
+            for (const entry of entries) onEntry(entry);
+          });
+          obs.observe(cfg);
+          perfObservers.push(obs);
+        } catch {
+        }
+      };
+
+      addPerfObs({ type: "layout-shift", buffered: false }, (entry) => {
+        if (!entry || entry.hadRecentInput) return;
+        const val = Number(entry.value) || 0;
+        if (val < 0.05) return;
+        const srcNode = Array.isArray(entry.sources) ? entry.sources.find((s) => s && s.node && s.node.nodeType === 1 && !isOverlayNode(s.node))?.node : null;
+        const meta = srcNode ? elementMeta(srcNode) : { selector: "", label: "", component: "" };
+        pushEvent({
+          kind: "perf",
+          metric: "CLS",
+          value: Math.round(val * 1000) / 1000,
+          level: val >= 0.1 ? "error" : "warn",
+          ...(meta || {}),
+          detail: `layout shift CLS ${val.toFixed(3)}`,
+        });
+      });
+
+      addPerfObs({ type: "longtask", buffered: false }, (entry) => {
+        const dur = Math.round(Number(entry?.duration) || 0);
+        if (dur < 50) return;
+        pushEvent({
+          kind: "perf",
+          metric: "LONGTASK",
+          durationMs: dur,
+          level: dur >= 200 ? "error" : "warn",
+          detail: `main thread blocked ${dur}ms`,
+        });
+      });
+
+      addPerfObs({ type: "event", durationThreshold: 200, buffered: false }, (entry) => {
+        const dur = Math.round(Number(entry?.duration) || 0);
+        if (dur < 200) return;
+        const node = entry.target && entry.target.nodeType === 1 && !isOverlayNode(entry.target) ? entry.target : null;
+        const meta = node ? elementMeta(node) : { selector: "", label: "", component: "" };
+        pushEvent({
+          kind: "perf",
+          metric: "INP",
+          durationMs: dur,
+          level: "error",
+          ...(meta || {}),
+          detail: `${entry.name || "interaction"} latency ${dur}ms`,
+        });
+      });
+    }
   }
 
   function teardownInterceptors() {
@@ -1156,6 +1343,15 @@ export function createReproRecorder(recorderOptions = {}) {
       } catch {
       }
       mutationObserver = null;
+    }
+    if (perfObservers.length > 0) {
+      for (const obs of perfObservers) {
+        try {
+          obs.disconnect();
+        } catch {
+        }
+      }
+      perfObservers = [];
     }
   }
 
@@ -1372,6 +1568,7 @@ export function createReproRecorder(recorderOptions = {}) {
       summary,
       autoStopped: Boolean(autoStopped),
     };
+    repro.playwrightTest = generatePlaywrightReproTest(repro);
 
     let primaryTargetEl = null;
     if (summary.primaryTarget?.selector && typeof document !== "undefined") {
@@ -1421,4 +1618,61 @@ export function createReproRecorder(recorderOptions = {}) {
       }
     },
   };
+}
+
+export async function buildRetroactiveRepro(snapshot, { apiBase = "", pageUrl = "", captureKeyframe = true } = {}) {
+  const snap = snapshot && typeof snapshot === "object" ? snapshot : {};
+  const rawEvents = Array.isArray(snap.events) ? snap.events : [];
+  const durationMs = Math.max(100, Math.min(10_000, Math.round(Number(snap.durationMs) || 8000)));
+  const normalizedEvents = coalesceReproEvents(rawEvents, MAX_REPRO_EVENTS);
+  const summary = summarizeRepro(normalizedEvents, durationMs);
+
+  const keyframes = [];
+  if (captureKeyframe) {
+    try {
+      const thumb = await captureKeyframeThumb(apiBase, { immediate: true });
+      if (thumb) {
+        keyframes.push({
+          tMs: durationMs,
+          reason: "replay",
+          label: "Instant Replay",
+          thumbUrl: thumb,
+        });
+      }
+    } catch {
+    }
+  }
+
+  const repro = {
+    id: `replay_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    durationMs,
+    maxDurationMs: clampReproDuration(snap.windowMs || 8000),
+    captureMode: keyframes.length > 0 ? "replay+keyframes" : "replay",
+    retroactive: true,
+    startedAt: typeof snap.startedAt === "string" && snap.startedAt ? snap.startedAt : new Date(Date.now() - durationMs).toISOString(),
+    viewport: snap.viewport || captureViewport(),
+    events: normalizedEvents,
+    keyframes,
+    clip: null,
+    summary,
+    autoStopped: false,
+  };
+  repro.playwrightTest = generatePlaywrightReproTest(repro, { pageUrl: pageUrl || snap.pageUrl || "" });
+
+  let primaryTargetEl = null;
+  if (summary.primaryTarget?.selector && typeof document !== "undefined") {
+    try {
+      const matched = document.querySelector(summary.primaryTarget.selector);
+      if (matched && matched.isConnected && !isOverlayNode(matched)) {
+        primaryTargetEl = matched;
+      }
+    } catch {
+    }
+  }
+  const targetElement =
+    snap.anchorTarget && snap.anchorTarget.isConnected
+      ? snap.anchorTarget
+      : primaryTargetEl;
+
+  return { repro, targetElement };
 }

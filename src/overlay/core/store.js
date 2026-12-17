@@ -215,6 +215,7 @@ export function createStore(initial = {}) {
     reproDurationMs: 5000,
     reproElapsedMs: 0,
     reproCounts: { interactions: 0, errors: 0, failedNet: 0, hasTabClip: false },
+    replayBuffer: { eventCount: 0, issueCount: 0, windowMs: 10000, ready: false },
     pendingRepro: null,
     referenceOpen: false,
     referenceActive: false,

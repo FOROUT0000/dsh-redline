@@ -17,7 +17,7 @@ const QUICK_TEMPLATE_DEFS = [
   { id: "responsive", labelKey: "tmplMobileLabel", fallbackLabel: "Mobile wrap", textKey: "tmplMobileText", fallbackText: "Check mobile wrapping and prevent horizontal overflow." },
 ];
 
-export function createComposer(root, { t, lang, getSimState, mountReproCard, onSubmit, onCancel, onRecordRepro, onCopyTrace, onHighlightSelector, onClearHighlight }) {
+export function createComposer(root, { t, lang, getSimState, mountReproCard, onSubmit, onCancel, onRecordRepro, onInstantReplay, onCopyTrace, onHighlightSelector, onClearHighlight }) {
   let card = null;
   let cleanupDrag = null;
   let recognition = null;
@@ -179,6 +179,32 @@ export function createComposer(root, { t, lang, getSimState, mountReproCard, onS
         ]
       );
       scopeRow.appendChild(reproBtn);
+    }
+
+    if (typeof onInstantReplay === "function" && !attachedRepro) {
+      const replayBtn = el(
+        "button",
+        {
+          class: "rl-btn is-sm",
+          type: "button",
+          title: t("reproInstantReplayTitle", "Save the last 8s retroactively (Instant Replay)"),
+          onClick: () => {
+            const currentDraft = textarea.value;
+            close();
+            onInstantReplay({
+              target: anchorEl,
+              groupElements: isGroup ? [...groupElements] : [],
+              clickPoint,
+              draftComment: currentDraft,
+            });
+          },
+        },
+        [
+          svgIcon("replay", 12),
+          el("span", { text: t("reproSaveLast8s", "Save last 8s") }),
+        ]
+      );
+      scopeRow.appendChild(replayBtn);
     }
 
     body.appendChild(scopeRow);

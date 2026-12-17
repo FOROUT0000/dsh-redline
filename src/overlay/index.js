@@ -26,6 +26,7 @@ import {
   DEFAULT_REPRO_MS,
   clampReproDuration,
 } from "./core/repro-meta.js";
+import { createInstantReplayBuffer } from "./core/instant-replay.js";
 import {
   createStore,
   isOverlaySuspended,
@@ -174,6 +175,20 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   let reproRecorderPromise = null;
   let reproCancelledWhileLoading = false;
   let reproDurationPref = DEFAULT_REPRO_MS;
+
+  let lastReplayHasIssues = false;
+  const instantReplay = createInstantReplayBuffer({
+    windowMs: 10_000,
+    onStatusChange: (st) => {
+      if (destroyed) return;
+      const hasIssues = Boolean(st && st.issueCount > 0);
+      if (hasIssues !== lastReplayHasIssues) {
+        lastReplayHasIssues = hasIssues;
+        store.setState({ replayBuffer: st });
+      }
+    },
+  });
+  instantReplay.start();
 
   function mountReproRecorder(mod) {
     if (!mod || destroyed) return null;
@@ -788,6 +803,9 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     onRecordRepro: (ctx) => {
       void actions.startReproRecording({ composerContext: ctx, anchorTarget: ctx?.target || null });
     },
+    onInstantReplay: (ctx) => {
+      void actions.captureInstantReplay({ composerContext: ctx, anchorTarget: ctx?.target || null });
+    },
     onCopyTrace: () => {
       toasts.show(t("reproCopied", "Micro-repro timeline copied"));
     },
@@ -967,6 +985,64 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     return pin;
   }
 
+  function deliverCapturedRepro(repro, { targetElement = null, ctx = null } = {}) {
+    const durSec = ((repro.durationMs || 0) / 1000).toFixed(1);
+    const s = repro.summary || {};
+    const summaryMsg = repro.retroactive
+      ? t("reproInstantCapturedToast", "Instant Replay ({s}s) · {act} actions, {err} err, {net} net", {
+          s: durSec,
+          act: s.interactions || 0,
+          err: s.consoleErrors || 0,
+          net: s.failedRequests || 0,
+        })
+      : t("reproCapturedToast", "Captured {s}s repro · {act} actions, {err} err, {net} 4xx/5xx", {
+          s: durSec,
+          act: s.interactions || 0,
+          err: s.consoleErrors || 0,
+          net: s.failedRequests || 0,
+        });
+
+    if (ctx && ctx.pinId) {
+      const existing = store.getState().pins.find((p) => p.id === ctx.pinId);
+      if (existing) {
+        if (existing.repro) releaseReproMedia(existing.repro);
+        store.updatePin(ctx.pinId, { repro });
+        void persistAnnotations();
+        toasts.show(summaryMsg);
+        actions.selectPin(ctx.pinId);
+        return;
+      }
+    }
+
+    if (ctx && ctx.composerContext && ctx.composerContext.target && ctx.composerContext.target.isConnected) {
+      toasts.show(summaryMsg);
+      composer.open({
+        target: ctx.composerContext.target,
+        groupElements: ctx.composerContext.groupElements || [],
+        clickPoint: ctx.composerContext.clickPoint,
+        draftComment: ctx.composerContext.draftComment || "",
+        repro,
+      });
+      return;
+    }
+
+    const inferredTarget =
+      targetElement && targetElement.isConnected
+        ? targetElement
+        : repro.summary?.primaryTarget?.selector
+          ? locate(repro.summary.primaryTarget.selector)
+          : null;
+
+    if (inferredTarget && inferredTarget.isConnected) {
+      toasts.show(summaryMsg);
+      reticle.pulseElement(inferredTarget);
+      composer.open({ target: inferredTarget, repro });
+    } else {
+      store.setState({ mode: "repro-pick", pendingRepro: repro });
+      toasts.show(t("reproPickTargetToast", "{summary} — click any element to attach", { summary: summaryMsg }));
+    }
+  }
+
   const actions = {
     toggleMode(nextMode) {
       composer.close();
@@ -1056,6 +1132,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         reproCounts: { interactions: 0, errors: 0, failedNet: 0, hasTabClip: false },
       });
 
+      instantReplay.setPaused(true);
       await reproRecorder.start({
         maxDurationMs: durationMs,
         apiBase: cfg.apiBase || "",
@@ -1074,65 +1151,38 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
           });
         },
         onStop: (repro, meta = {}) => {
+          instantReplay.setPaused(false);
           const ctx = pendingReproContext;
           pendingReproContext = null;
-          store.setState({
-            reproRecording: false,
-            reproElapsedMs: 0,
-          });
-          if (meta.cancelled || !repro) return;
-
-          const durSec = ((repro.durationMs || 0) / 1000).toFixed(1);
-          const s = repro.summary || {};
-          const summaryMsg = t("reproCapturedToast", "Captured {s}s repro · {act} actions, {err} err, {net} 4xx/5xx", {
-            s: durSec,
-            act: s.interactions || 0,
-            err: s.consoleErrors || 0,
-            net: s.failedRequests || 0,
-          });
-
-          if (ctx && ctx.pinId) {
-            const existing = store.getState().pins.find((p) => p.id === ctx.pinId);
-            if (existing) {
-              if (existing.repro) releaseReproMedia(existing.repro);
-              store.updatePin(ctx.pinId, { repro });
-              void persistAnnotations();
-              toasts.show(summaryMsg);
-              actions.selectPin(ctx.pinId);
-              return;
-            }
-          }
-
-          if (ctx && ctx.composerContext && ctx.composerContext.target && ctx.composerContext.target.isConnected) {
-            toasts.show(summaryMsg);
-            composer.open({
-              target: ctx.composerContext.target,
-              groupElements: ctx.composerContext.groupElements || [],
-              clickPoint: ctx.composerContext.clickPoint,
-              draftComment: ctx.composerContext.draftComment || "",
-              repro,
-            });
-            return;
-          }
-
-          const inferredTarget =
-            meta.targetElement && meta.targetElement.isConnected
-              ? meta.targetElement
-              : repro.summary?.primaryTarget?.selector
-                ? locate(repro.summary.primaryTarget.selector)
-                : null;
-
-          if (inferredTarget && inferredTarget.isConnected) {
-            toasts.show(summaryMsg);
-            reticle.pulseElement(inferredTarget);
-            composer.open({ target: inferredTarget, repro });
-          } else {
-            store.setState({ mode: "repro-pick", pendingRepro: repro });
-            toasts.show(t("reproPickTargetToast", "{summary} — click any element to attach", { summary: summaryMsg }));
-          }
+          store.setState({ reproRecording: false, reproElapsedMs: 0 });
+          if (!meta.cancelled && repro) deliverCapturedRepro(repro, { ...meta, ctx });
         },
       });
       return true;
+    },
+    async captureInstantReplay(options = {}) {
+      if (reproRecorder.isRecording()) return null;
+      const snap = instantReplay.snapshot(options.windowMs ?? 8000);
+      composer.close();
+      styleInspector.close(true);
+      pinInspector.close();
+      visualDiff.close();
+      reticle.hide();
+      const prevPending = store.getState().pendingRepro;
+      if (prevPending) releaseReproMedia(prevPending);
+      const mod = await chunkLoader.loadModule("repro", "core/repro-recorder.js");
+      if (!mod || typeof mod.buildRetroactiveRepro !== "function" || destroyed) return null;
+      const built = await mod.buildRetroactiveRepro(snap, {
+        apiBase: cfg.apiBase || "",
+        pageUrl: window.location?.href || "",
+        captureKeyframe: true,
+      });
+      if (!built || !built.repro || destroyed) return null;
+      deliverCapturedRepro(built.repro, {
+        targetElement: options.anchorTarget?.isConnected ? options.anchorTarget : built.targetElement,
+        ctx: options.composerContext ? { composerContext: options.composerContext } : null,
+      });
+      return built.repro;
     },
     async stopReproRecording() {
       if (!reproRecorder.isRecording()) return null;
@@ -1140,6 +1190,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     },
     async cancelReproRecording() {
       pendingReproContext = null;
+      instantReplay.setPaused(false);
       if (reproRecorder.isRecording()) {
         await reproRecorder.cancel();
       }
@@ -2330,7 +2381,13 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
 
     const hk = state.settings.hotkeys;
-    if (hotkeyMatches(ev, hk.repro || "b")) {
+    const reproKey = hk.repro || "b";
+    if (hotkeyMatches(ev, `shift+${reproKey}`)) {
+      ev.preventDefault();
+      if (!state.reproRecording) {
+        void actions.captureInstantReplay();
+      }
+    } else if (hotkeyMatches(ev, reproKey)) {
       ev.preventDefault();
       if (state.reproRecording) {
         void actions.stopReproRecording();
@@ -2604,6 +2661,8 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     referenceOverlay,
     pageEnv,
     errorMonitor,
+    instantReplay,
+    captureInstantReplay: (opts) => actions.captureInstantReplay(opts),
     getRecentErrors: () => errorMonitor.getRecentErrors(),
     applySettings: applyExternalSettings,
     syncSettings: () => syncStateFromBridge(),
@@ -2621,6 +2680,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         reflowScanRaf = 0;
       }
       errorMonitor.destroy();
+      instantReplay.destroy();
       pageEnv.destroy();
       reproRecorder.destroy();
       referenceOverlay.destroy();

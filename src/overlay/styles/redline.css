@@ -4101,6 +4101,15 @@
   color: var(--rl-ink);
 }
 
+.rl-tool-btn.rl-replay-btn {
+  padding: 0 7px;
+  gap: 4px;
+}
+
+.rl-tool-btn.rl-replay-btn.has-issues {
+  border-color: rgba(244, 63, 94, 0.36);
+}
+
 /* @rl-chunk:repro */
 .rl-ribbon.rl-repro-hud {
   flex-direction: column;
@@ -4292,10 +4301,92 @@
   font-variant-numeric: tabular-nums;
 }
 
+.rl-repro-badge.is-replay {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.38);
+  color: var(--rl-sky, #38bdf8);
+}
+
+#rl-root[data-theme="light"] .rl-repro-badge.is-replay {
+  background: rgba(2, 132, 199, 0.1);
+  border-color: rgba(2, 132, 199, 0.32);
+  color: #0369a1;
+}
+
+.rl-repro-pw-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--rl-surface);
+  border: 1px solid var(--rl-border);
+  color: var(--rl-text-dim);
+  font-family: var(--rl-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms var(--rl-ease), color 120ms var(--rl-ease), border-color 120ms var(--rl-ease);
+}
+
+.rl-repro-pw-btn:hover,
+.rl-repro-pw-btn.is-active {
+  background: var(--rl-surface-hover);
+  border-color: var(--rl-border-strong);
+  color: var(--rl-text);
+}
+
+.rl-repro-pw-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: var(--rl-surface);
+  border: 1px solid var(--rl-border);
+}
+
+.rl-repro-pw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rl-repro-pw-title {
+  font-family: var(--rl-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--rl-text-dim);
+}
+
+.rl-repro-pw-code {
+  margin: 0;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: var(--rl-recessed);
+  border: 1px solid var(--rl-border);
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--rl-text);
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre;
+}
+
 .rl-repro-stat.is-danger {
   background: rgba(244, 63, 94, 0.14);
   border-color: rgba(244, 63, 94, 0.35);
   color: var(--rl-danger);
+  font-weight: 600;
+}
+
+.rl-repro-stat.is-warn {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: var(--rl-amber);
   font-weight: 600;
 }
 
@@ -5529,6 +5620,10 @@
 
 .rl-tool-dot.is-diff {
   background: var(--rl-amber, #f59e0b);
+}
+
+.rl-tool-dot.is-danger {
+  background: var(--rl-danger, #f43f5e);
 }
 
 .rl-dock-more-menu {

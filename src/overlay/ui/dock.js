@@ -826,6 +826,27 @@ export function createDock(root, { store, t, actions }) {
               : null,
           ]
         ),
+        !state.reproRecording
+          ? el(
+              "button",
+              {
+                class: `rl-tool-btn rl-replay-btn${!layout.showPrimaryLabels ? " is-icon" : ""}${state.replayBuffer && state.replayBuffer.issueCount > 0 ? " has-issues" : ""}`,
+                type: "button",
+                title: `${t("reproInstantReplayTitle", "Instant Replay: Save last 8s")} (Shift+${formatHotkey(hk.repro || "b")})`,
+                "aria-label": t("reproSaveLast8s", "Save last 8s"),
+                onPointerenter: () => actions.prefetchChunk?.("repro"),
+                onFocus: () => actions.prefetchChunk?.("repro"),
+                onClick: () => actions.captureInstantReplay(),
+              },
+              [
+                svgIcon("replay", 14),
+                layout.showPrimaryLabels ? el("span", { class: "rl-tool-label rl-mono", text: "8s" }) : null,
+                state.replayBuffer && state.replayBuffer.issueCount > 0
+                  ? el("span", { class: "rl-tool-dot is-danger", "aria-hidden": "true" })
+                  : null,
+              ]
+            )
+          : null,
       ]
     );
 
@@ -1073,6 +1094,7 @@ export function createDock(root, { store, t, actions }) {
       state.viewportMenuOpen,
       state.moreMenuOpen,
       state.reproRecording,
+      Boolean(state.replayBuffer && state.replayBuffer.issueCount > 0),
       state.referenceOpen,
       state.referenceActive,
       state.referenceLocked,

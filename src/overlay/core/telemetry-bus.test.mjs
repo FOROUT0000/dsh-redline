@@ -7,6 +7,7 @@ import {
   redactSensitiveText,
   scrubTelemetryUrl,
   formatConsoleArgs,
+  detectSilentPayloadError,
 } from "./telemetry-bus.js";
 import { createPassiveErrorMonitor } from "./handoff-context.js";
 import { createReproRecorder } from "./repro-recorder.js";
@@ -347,3 +348,125 @@ test("telemetry-bus: sanitizers scrub secrets, internal /.lr/ routes, and consol
 
   assert.equal(redactSensitiveText("Authorization: Basic dXNlcjpwYXNz").includes("dXNlcjpwYXNz"), false);
 });
+
+test("telemetry-bus: detectSilentPayloadError catches GraphQL HTTP 200 errors, batched GraphQL, and JSON-RPC errors without false positives", () => {
+  // Healthy HTTP 200 JSON must NOT trigger
+  assert.equal(detectSilentPayloadError('{"data":{"user":{"id":1,"name":"Ada"}}}', { contentType: "application/json" }), null);
+  assert.equal(detectSilentPayloadError('{"data":{"ok":true},"errors":[]}', { contentType: "application/json" }), null);
+  assert.equal(detectSilentPayloadError('{"ok":true,"error":null}', { contentType: "application/json" }), null);
+  assert.equal(detectSilentPayloadError('<html><body>"errors":[1]</body></html>', { contentType: "text/html" }), null);
+
+  // GraphQL single error with code + path + secret redaction
+  const gql = detectSilentPayloadError(
+    JSON.stringify({
+      data: null,
+      errors: [
+        {
+          message: "Insufficient stock for Bearer secret_tok_999",
+          path: ["checkout", "reserveItem"],
+          extensions: { code: "OUT_OF_STOCK" },
+        },
+        { message: "Secondary warning" },
+      ],
+    }),
+    { contentType: "application/graphql-response+json" }
+  );
+  assert.ok(gql);
+  assert.equal(gql.errorKind, "graphql");
+  assert.equal(gql.count, 2);
+  assert.ok(gql.detail.includes("[OUT_OF_STOCK]"));
+  assert.ok(gql.detail.includes("checkout.reserveItem"));
+  assert.ok(gql.detail.includes("(+1 more)"));
+  assert.equal(gql.detail.includes("secret_tok_999"), false, "must redact tokens inside GraphQL errors");
+
+  // Batched GraphQL array
+  const batch = detectSilentPayloadError(
+    JSON.stringify([{ data: { ok: true } }, { errors: [{ message: "Rate limit exceeded" }] }]),
+    { contentType: "application/json" }
+  );
+  assert.ok(batch);
+  assert.equal(batch.errorKind, "graphql");
+  assert.ok(batch.detail.includes("Rate limit exceeded"));
+
+  // JSON-RPC 2.0 error object
+  const rpc = detectSilentPayloadError(
+    JSON.stringify({ jsonrpc: "2.0", id: 7, error: { code: -32602, message: "Invalid params" } }),
+    { contentType: "application/json" }
+  );
+  assert.ok(rpc);
+  assert.equal(rpc.errorKind, "rpc");
+  assert.ok(rpc.detail.includes("[-32602] Invalid params"));
+});
+
+test("telemetry-bus: fetch and XHR HTTP 200 silent GraphQL/RPC errors emit as failed network events while healthy 200 emits success", async () => {
+  const env = createFakeEnv();
+  env.fakeWindow.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("/graphql-fail")) {
+      const body = JSON.stringify({ data: null, errors: [{ message: "Mutation rejected", extensions: { code: "FORBIDDEN" } }] });
+      return {
+        status: 200,
+        statusText: "OK",
+        url: u,
+        headers: { get: (k) => (k.toLowerCase() === "content-type" ? "application/json; charset=utf-8" : null) },
+        clone: () => ({ text: async () => body }),
+      };
+    }
+    const okBody = JSON.stringify({ data: { viewer: { id: "u1" } } });
+    return {
+      status: 200,
+      statusText: "OK",
+      url: u,
+      headers: { get: (k) => (k.toLowerCase() === "content-type" ? "application/json" : null) },
+      clone: () => ({ text: async () => okBody }),
+    };
+  };
+
+  const bus = createTelemetryBus({
+    targetWindow: env.fakeWindow,
+    targetConsole: env.fakeConsole,
+    targetXhrProto: env.FakeXHR.prototype,
+  });
+
+  const events = [];
+  const unsub = bus.subscribe({
+    network: true,
+    networkDetail: true,
+    networkSuccessApi: true,
+    onEvent: (ev) => events.push(ev),
+  });
+
+  await env.fakeWindow.fetch("/graphql-fail", { method: "POST" });
+  await env.fakeWindow.fetch("/api/graphql-ok", { method: "POST" });
+
+  // Also test XHR HTTP 200 with JSON-RPC error payload
+  const xhr = new env.FakeXHR();
+  xhr.open("POST", "/rpc/billing");
+  xhr.getResponseHeader = (k) => (k.toLowerCase() === "content-type" ? "application/json" : null);
+  xhr.status = 200;
+  xhr.responseText = JSON.stringify({ jsonrpc: "2.0", error: { code: 4001, message: "Card declined" } });
+  xhr.send();
+
+  await new Promise((r) => setTimeout(r, 20));
+
+  const gqlFail = events.find((e) => e.url.includes("/graphql-fail"));
+  assert.ok(gqlFail, "must emit silent GraphQL HTTP 200 error");
+  assert.equal(gqlFail.failed, true);
+  assert.equal(gqlFail.status, 200);
+  assert.equal(gqlFail.errorKind, "graphql");
+  assert.ok(gqlFail.detail.includes("[FORBIDDEN] Mutation rejected"));
+
+  const okApi = events.find((e) => e.url.includes("/api/graphql-ok"));
+  assert.ok(okApi, "healthy HTTP 200 GraphQL response must emit on networkSuccessApi");
+  assert.equal(okApi.failed, false);
+
+  const rpcXhr = events.find((e) => e.url.includes("/rpc/billing"));
+  assert.ok(rpcXhr, "must emit silent XHR JSON-RPC HTTP 200 error");
+  assert.equal(rpcXhr.failed, true);
+  assert.equal(rpcXhr.status, 200);
+  assert.equal(rpcXhr.errorKind, "rpc");
+  assert.ok(rpcXhr.detail.includes("[4001] Card declined"));
+
+  unsub();
+});
+

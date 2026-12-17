@@ -2,6 +2,8 @@ const SENSITIVE_QUERY_RE =
   /^(?:token|access_token|refresh_token|id_token|key|apikey|api_key|secret|client_secret|auth|authorization|password|passwd|pwd|session|sessionid|sig|signature|jwt|code)$|token|secret|password|apikey/i;
 const INTERNAL_URL_RE = /(?:^|\/)\.lr(?:\/|$|\?)/;
 const API_URL_RE = /\/api\/|\.json(\?|$)/i;
+const SILENT_ERR_URL_RE = /graphql|\/gql(?:\b|\/|\?)|\/rpc(?:\b|\/|\?)|\/trpc(?:\b|\/|\?)|\/api\//i;
+const MAX_SILENT_INSPECT_BYTES = 256_000;
 
 const RE_AUTH = /\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*/gi;
 const RE_KEY =
@@ -28,6 +30,59 @@ export function redactSensitiveText(input, maxLen = 320) {
     .replace(/\s{2,}/g, " ")
     .trim();
   return maxLen > 0 && out.length > maxLen ? `${out.slice(0, Math.max(0, maxLen - 1))}…` : out;
+}
+
+function inspectSilentErrorObject(obj) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+  if (Array.isArray(obj.errors) && obj.errors.length > 0) {
+    const first = obj.errors.find((x) => x !== null && x !== undefined);
+    if (first === undefined) return null;
+    const isObj = first && typeof first === "object";
+    const code = isObj ? (first.extensions?.code ?? first.code) : undefined;
+    const rawMsg = typeof first === "string"
+      ? first
+      : isObj && typeof first.message === "string"
+        ? first.message
+        : (() => { try { return JSON.stringify(first); } catch { return String(first); } })();
+    const pathStr = isObj && Array.isArray(first.path) && first.path.length ? ` (at ${first.path.slice(0, 6).join(".")})` : "";
+    const more = obj.errors.length > 1 ? ` (+${obj.errors.length - 1} more)` : "";
+    const prefix = code !== undefined && code !== null && code !== "" ? `[${code}] ` : "";
+    const detail = redactSensitiveText(`${prefix}${rawMsg || "GraphQL error"}${pathStr}${more}`, 180);
+    return { errorKind: "graphql", count: obj.errors.length, detail, message: redactSensitiveText(`GraphQL Error (HTTP 200): ${detail}`, 280) };
+  }
+  const e = obj.error;
+  if (!e) return null;
+  const isObj = typeof e === "object" && !Array.isArray(e);
+  if (typeof e !== "string" && !(isObj && (typeof e.message === "string" || e.code !== undefined || typeof e.name === "string" || typeof e.data === "string"))) {
+    return null;
+  }
+  const prefix = isObj && e.code !== undefined && e.code !== null && e.code !== "" ? `[${e.code}] ` : "";
+  const rawMsg = typeof e === "string" ? e : (e.message || e.name || e.data || "RPC error");
+  const detail = redactSensitiveText(`${prefix}${rawMsg}`, 180);
+  return { errorKind: "rpc", count: 1, detail, message: redactSensitiveText(`RPC Error (HTTP 200): ${detail}`, 280) };
+}
+
+export function detectSilentPayloadError(bodyText, opts = {}) {
+  if (typeof bodyText !== "string" || bodyText.length < 10 || bodyText.length > MAX_SILENT_INSPECT_BYTES) return null;
+  if (!bodyText.includes('"error') && !bodyText.includes("'error")) return null;
+  const trimmed = bodyText.trimStart();
+  if (!trimmed || (trimmed[0] !== "{" && trimmed[0] !== "[")) return null;
+  const ct = typeof opts.contentType === "string" ? opts.contentType : "";
+  if (ct && !/\bjson\b|graphql|javascript|text\/plain/i.test(ct)) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (Array.isArray(parsed)) {
+    for (const item of parsed.slice(0, 12)) {
+      const hit = inspectSilentErrorObject(item);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  return inspectSilentErrorObject(parsed);
 }
 
 export function scrubTelemetryUrl(rawUrl, baseOrigin = "", maxLen = 240) {
@@ -175,7 +230,7 @@ export function createTelemetryBus(options = {}) {
     });
   }
 
-  function failNet(transport, method, rawUrl, status, message, detail, startPerf, aborted, detailPromise) {
+  function failNet(transport, method, rawUrl, status, message, detail, startPerf, aborted, detailPromise, extra = null) {
     const endPerf = nowMs();
     emitNet(
       {
@@ -186,6 +241,7 @@ export function createTelemetryBus(options = {}) {
         status,
         failed: true,
         ...(aborted ? { aborted: true } : {}),
+        ...(extra || {}),
         startPerf,
         endPerf,
         durationMs: Math.max(0, Math.round(endPerf - startPerf)),
@@ -320,16 +376,18 @@ export function createTelemetryBus(options = {}) {
                   false,
                   detailPromise
                 );
-              } else if (subs.networkSuccessApi.size > 0) {
+              } else {
                 const url = scrubTelemetryUrl(finalUrl, origin(), 240);
-                if (API_URL_RE.test(url) || method !== "GET") {
+                const okStatus = Number.isFinite(status) ? status : 200;
+                const emitOk = () => {
+                  if (subs.networkSuccessApi.size === 0 || !(API_URL_RE.test(url) || method !== "GET")) return;
                   const endPerf = nowMs();
                   emit(subs.networkSuccessApi, {
                     channel: "network",
                     transport: "fetch",
                     method,
                     url,
-                    status: Number.isFinite(status) ? status : 200,
+                    status: okStatus,
                     failed: false,
                     startPerf,
                     endPerf,
@@ -337,7 +395,38 @@ export function createTelemetryBus(options = {}) {
                     message: "",
                     detail: "",
                   });
+                };
+                const hdr = res.headers;
+                const ct = hdr && typeof hdr.get === "function" ? String(hdr.get("content-type") || "") : "";
+                const cl = hdr && typeof hdr.get === "function" ? Number(hdr.get("content-length") || 0) : 0;
+                if (
+                  okStatus >= 200 &&
+                  okStatus < 300 &&
+                  typeof res.clone === "function" &&
+                  (!Number.isFinite(cl) || cl <= MAX_SILENT_INSPECT_BYTES) &&
+                  (/\bjson\b|graphql/i.test(ct) || (!ct && SILENT_ERR_URL_RE.test(finalUrl)))
+                ) {
+                  try {
+                    const cloned = res.clone();
+                    if (cloned && typeof cloned.text === "function") {
+                      cloned
+                        .text()
+                        .then((txt) => {
+                          if (subs.network.size === 0) return;
+                          const hit = detectSilentPayloadError(txt, { contentType: ct, url: finalUrl });
+                          if (hit) {
+                            failNet("fetch", method, finalUrl, okStatus, hit.message, hit.detail, startPerf, false, null, { errorKind: hit.errorKind });
+                          } else {
+                            emitOk();
+                          }
+                        })
+                        .catch(emitOk);
+                      return;
+                    }
+                  } catch {
+                  }
                 }
+                emitOk();
               }
             },
             (err) => {
@@ -395,6 +484,32 @@ export function createTelemetryBus(options = {}) {
               }
               const msg = status >= 400 ? redactSensitiveText(`HTTP ${status}${st ? ` ${st}` : ""}`, 280) : "XHR network failure";
               failNet("xhr", meta.method, this.responseURL || meta.url, status, msg, detail, startPerf, aborted, null);
+            } else if (status >= 200 && status < 300) {
+              try {
+                const rt = this.responseType || "";
+                if ((rt === "" || rt === "text") && typeof this.responseText === "string" && this.responseText.length <= MAX_SILENT_INSPECT_BYTES) {
+                  const ct = typeof this.getResponseHeader === "function" ? String(this.getResponseHeader("content-type") || "") : "";
+                  const hit = detectSilentPayloadError(this.responseText, {
+                    contentType: ct,
+                    url: this.responseURL || meta.url,
+                  });
+                  if (hit) {
+                    failNet(
+                      "xhr",
+                      meta.method,
+                      this.responseURL || meta.url,
+                      status,
+                      hit.message,
+                      hit.detail,
+                      startPerf,
+                      aborted,
+                      null,
+                      { errorKind: hit.errorKind }
+                    );
+                  }
+                }
+              } catch {
+              }
             }
           };
           this.addEventListener("abort", onAbort);

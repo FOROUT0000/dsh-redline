@@ -54,4 +54,6 @@ export const ICONS = Object.freeze({
   redact: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v14M13 5v14M18 5v14M3 10h18M3 14h18" opacity="0.65"/><path d="m3 19 18-14"/>',
   magnet: '<path d="M6 15V7a6 6 0 0 1 12 0v8"/><path d="M6 15a2 2 0 0 0 4 0v-4M14 11v4a2 2 0 0 0 4 0"/><path d="M6 11h4M14 11h4"/>',
   stepArrow: '<circle cx="6.5" cy="17.5" r="3.5"/><path d="M9.5 14.5 19 5M13 5h6v6"/>',
+  replay: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
+  code: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
 });

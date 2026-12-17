@@ -3,6 +3,7 @@ import {
   formatReproOffset,
   formatReproMarkdown,
   summarizeRepro,
+  generatePlaywrightReproTest,
 } from "../core/repro-recorder.js";
 
 function isIssueEvent(ev) {
@@ -10,6 +11,7 @@ function isIssueEvent(ev) {
   if (ev.kind === "error") return true;
   if (ev.kind === "console" && (ev.level === "error" || ev.level === "warn")) return true;
   if (ev.kind === "network" && ev.failed) return true;
+  if (ev.kind === "perf") return true;
   return false;
 }
 
@@ -28,11 +30,26 @@ function isActionEvent(ev) {
 
 function badgeMetaForEvent(ev) {
   if (ev.kind === "network") {
+    if (ev.errorKind === "graphql") {
+      return { text: "GQL 200", tone: "is-net-fail" };
+    }
+    if (ev.errorKind === "rpc") {
+      return { text: "RPC 200", tone: "is-net-fail" };
+    }
     const code = ev.status ? String(ev.status) : "ERR";
     return {
       text: `NET ${code}`,
       tone: ev.failed ? "is-net-fail" : "is-net",
     };
+  }
+  if (ev.kind === "perf") {
+    if (ev.metric === "CLS") {
+      return { text: "CLS", tone: Number(ev.value) >= 0.1 ? "is-error" : "is-warn" };
+    }
+    if (ev.metric === "INP") {
+      return { text: "INP", tone: "is-error" };
+    }
+    return { text: "JANK", tone: Number(ev.durationMs) >= 200 ? "is-error" : "is-warn" };
   }
   if (ev.kind === "error" || (ev.kind === "console" && ev.level === "error")) {
     return { text: "ERR", tone: "is-error" };
@@ -56,6 +73,15 @@ function eventBodyText(ev) {
     const dur = Number.isFinite(ev.durationMs) ? ` · ${Math.round(ev.durationMs)}ms` : "";
     const detail = ev.detail ? ` — ${ev.detail}` : "";
     return `${ev.method || "GET"} ${ev.url || ""}${dur}${detail}`;
+  }
+  if (ev.kind === "perf") {
+    const metricVal =
+      ev.metric === "CLS"
+        ? `CLS ${Number(ev.value || 0).toFixed(3)}`
+        : `${Math.round(Number(ev.durationMs) || 0)}ms`;
+    const target = ev.label || ev.selector || "";
+    const detail = ev.detail && !ev.detail.includes(metricVal) ? ` · ${ev.detail}` : "";
+    return `${metricVal}${detail}${target ? ` · ${target}` : ""}`;
   }
   if (ev.kind === "console" || ev.kind === "error") {
     return ev.detail || "Runtime error";
@@ -101,16 +127,77 @@ export function buildReproCard(repro, {
   const actionCount = events.filter(isActionEvent).length;
   let activeFilter = issueCount > 0 && compact ? "issues" : "all";
   let selectedFrameIdx = keyframes.length > 0 ? keyframes.length - 1 : -1;
+  let pwExpanded = false;
+
+  const getPlaywrightCode = () =>
+    typeof repro.playwrightTest === "string" && repro.playwrightTest.trim()
+      ? repro.playwrightTest.trim()
+      : generatePlaywrightReproTest(repro);
 
   const card = el("div", { class: `rl-repro-card${compact ? " is-compact" : ""}` });
 
-  const modeBadgeText = clipSrc
-    ? tr("reproModeClip", "Clip + Trace")
-    : keyframes.length > 0
-      ? tr("reproModeFrames", "Frames + Trace")
-      : tr("reproModeTrace", "Trace");
+  const modeBadgeText = repro.retroactive
+    ? !compact && keyframes.length > 0
+      ? tr("reproModeInstantFrames", "Instant Replay · Frames")
+      : tr("reproModeInstant", "Instant Replay")
+    : clipSrc
+      ? tr("reproModeClip", "Clip + Trace")
+      : keyframes.length > 0
+        ? tr("reproModeFrames", "Frames + Trace")
+        : tr("reproModeTrace", "Trace");
+
+  const pwSlot = el("div", { class: "rl-repro-pw-slot" });
+  const pwToggleBtn = el(
+    "button",
+    {
+      class: "rl-repro-pw-btn",
+      type: "button",
+      title: tr("reproPlaywrightToggle", "Preview & copy Playwright E2E test"),
+      "aria-expanded": "false",
+      onClick: () => {
+        pwExpanded = !pwExpanded;
+        pwToggleBtn.classList.toggle("is-active", pwExpanded);
+        pwToggleBtn.setAttribute("aria-expanded", String(pwExpanded));
+        renderPlaywrightBox();
+      },
+    },
+    [svgIcon("code", 12), el("span", { text: compact ? "E2E" : "Playwright" })]
+  );
+
+  function renderPlaywrightBox() {
+    clear(pwSlot);
+    if (!pwExpanded) return;
+    const code = getPlaywrightCode();
+    if (!code) return;
+    const copyBtn = el(
+      "button",
+      {
+        class: "rl-btn is-sm",
+        type: "button",
+        onClick: async () => {
+          await copyText(code);
+          copyBtn.textContent = tr("copied", "Copied");
+          setTimeout(() => {
+            if (copyBtn.isConnected) copyBtn.textContent = tr("reproCopyPlaywright", "Copy .spec.ts");
+          }, 1400);
+          if (typeof onCopy === "function") onCopy(code);
+        },
+        text: tr("reproCopyPlaywright", "Copy .spec.ts"),
+      }
+    );
+    pwSlot.appendChild(
+      el("div", { class: "rl-repro-pw-box" }, [
+        el("div", { class: "rl-repro-pw-head" }, [
+          el("span", { class: "rl-repro-pw-title", text: "Playwright E2E (.spec.ts)" }),
+          copyBtn,
+        ]),
+        el("pre", { class: "rl-repro-pw-code rl-mono", text: code }),
+      ])
+    );
+  }
 
   const headerActions = el("div", { class: "rl-repro-head-actions" }, [
+    pwToggleBtn,
     el(
       "button",
       {
@@ -156,8 +243,8 @@ export function buildReproCard(repro, {
 
   const head = el("div", { class: "rl-repro-head" }, [
     el("div", { class: "rl-repro-title-row" }, [
-      el("span", { class: "rl-repro-badge" }, [
-        svgIcon(clipSrc ? "video" : "activity", 12),
+      el("span", { class: `rl-repro-badge${repro.retroactive ? " is-replay" : ""}` }, [
+        svgIcon(repro.retroactive ? "replay" : clipSrc ? "video" : "activity", 12),
         el("span", { text: `${durSec}s` }),
       ]),
       el("span", { class: "rl-repro-mode", text: modeBadgeText }),
@@ -165,6 +252,10 @@ export function buildReproCard(repro, {
     headerActions,
   ]);
   card.appendChild(head);
+
+  const perfSummaryParts = [];
+  if (summary.totalCls > 0) perfSummaryParts.push(`CLS ${Number(summary.totalCls).toFixed(2)}`);
+  if (summary.maxJankMs > 0) perfSummaryParts.push(`${Math.round(summary.maxJankMs)}ms jank`);
 
   // Metric counters strip
   const stats = el("div", { class: "rl-repro-stats" }, [
@@ -184,10 +275,19 @@ export function buildReproCard(repro, {
     }),
     el("span", {
       class: `rl-repro-stat${summary.failedRequests > 0 ? " is-danger" : ""}`,
-      text: tr("reproStatNet", "{n} 4xx/5xx", { n: summary.failedRequests || 0 }),
+      text: summary.graphqlErrors > 0
+        ? tr("reproStatNetGql", "{n} net ({g} GQL)", { n: summary.failedRequests || 0, g: summary.graphqlErrors })
+        : tr("reproStatNet", "{n} 4xx/5xx", { n: summary.failedRequests || 0 }),
     }),
+    summary.perfIssues > 0
+      ? el("span", {
+          class: `rl-repro-stat${summary.totalCls >= 0.1 || summary.maxJankMs >= 200 ? " is-danger" : " is-warn"}`,
+          text: perfSummaryParts.join(" · ") || `${summary.perfIssues} perf`,
+        })
+      : null,
   ]);
   card.appendChild(stats);
+  card.appendChild(pwSlot);
 
   // Tab Video Clip Player OR Interactive Keyframe Filmstrip
   if (clipSrc) {
