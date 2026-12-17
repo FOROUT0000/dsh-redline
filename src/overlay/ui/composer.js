@@ -52,6 +52,10 @@ export function createComposer(root, { t, lang, getSimState, mountReproCard, onS
     const isGroup = groupElements.length >= 2;
     const anchorEl = isGroup ? groupElements[0] : target;
     if (!anchorEl) return;
+    const rawInitRect = anchorEl.getBoundingClientRect();
+    const initialRect = rawInitRect && rawInitRect.width > 0 && rawInitRect.height > 0
+      ? { left: rawInitRect.left, top: rawInitRect.top, width: rawInitRect.width, height: rawInitRect.height, right: rawInitRect.right, bottom: rawInitRect.bottom }
+      : null;
 
     const label = isGroup
       ? t("groupedElementsCount", "{n} elements grouped", { n: groupElements.length })
@@ -458,7 +462,8 @@ export function createComposer(root, { t, lang, getSimState, mountReproCard, onS
           summary: formatReferenceDeltaSummary(attachedReference),
         });
       }
-      const rect = anchorEl.getBoundingClientRect();
+      const liveRect = anchorEl.getBoundingClientRect();
+      const rect = liveRect && (liveRect.width > 0 || liveRect.height > 0) ? liveRect : (initialRect || liveRect);
       const relX =
         clickPoint && rect.width > 0
           ? Math.max(0.05, Math.min(0.96, (clickPoint.x - rect.left) / rect.width))
@@ -473,6 +478,7 @@ export function createComposer(root, { t, lang, getSimState, mountReproCard, onS
         tag: anchorEl?.tagName ? anchorEl.tagName.toLowerCase() : "",
         target: anchorEl,
         groupElements: isGroup ? [...groupElements] : [],
+        fallbackRect: initialRect,
         selector: cssPath(anchorEl),
         selectors: isGroup ? groupElements.map((n) => cssPath(n)) : [cssPath(anchorEl)],
         label,

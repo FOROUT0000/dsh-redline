@@ -599,7 +599,9 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         : draft.target
           ? [draft.target]
           : [];
-    const pinRect = captureTargets.length > 0 ? buildPinViewportRect(captureTargets, capOpts.padding) : null;
+    const rawFallback = draft.fallbackRect && Number(draft.fallbackRect.width) > 0 && Number(draft.fallbackRect.height) > 0 ? draft.fallbackRect : null;
+    const pinRect = (captureTargets.length > 0 ? buildPinViewportRect(captureTargets, capOpts.padding) : null)
+      || (rawFallback ? { x: Math.round(rawFallback.left), y: Math.round(rawFallback.top), w: Math.max(1, Math.round(rawFallback.width)), h: Math.max(1, Math.round(rawFallback.height)), padding: capOpts.padding } : null);
     const resolvedSelector =
       typeof draft.selector === "string" && draft.selector.trim() !== ""
         ? draft.selector.trim()
@@ -714,7 +716,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         toasts.show(t("pinSaved", "Pin #{n} sent to agent", { n: index }));
       }
 
-      const needsAsyncCrop = shotsEnabled && pin.kind !== "draw" && captureTargets.length > 0;
+      const needsAsyncCrop = shotsEnabled && pin.kind !== "draw" && (captureTargets.length > 0 || Boolean(rawFallback));
       if (!needsAsyncCrop) {
         await persistAnnotations(undefined, {
           viewportShot: pin.kind === "draw" && initialDrawShot ? initialDrawShot : null,
@@ -722,11 +724,18 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         return store.getState().pins.find((p) => p.id === id) || pin;
       }
 
-      // Immediately sync pin metadata to the host so the composer card appears right away
-      // without waiting for screenshot capture to complete.
-      const initialSyncPromise = persistAnnotations(undefined, { deferShotEnrich: true }).catch(() => null);
-      const capturedShot = await captureElementCrop(captureTargets, capOpts).catch(() => null);
-      await initialSyncPromise;
+      // Fast-path atomic sync: wait up to 900ms for crop capture so the pin lands with its screenshot in one submit;
+      // only emit an optimistic deferShotEnrich sync if capture is genuinely slow.
+      let optimisticSync = null;
+      const optTimer = setTimeout(() => {
+        if (store.getState().pins.some((p) => p.id === id)) {
+          optimisticSync = persistAnnotations(undefined, { deferShotEnrich: true }).catch(() => null);
+        }
+      }, 900);
+      const capturedShot = await captureElementCrop(captureTargets, rawFallback ? { ...capOpts, fallbackRect: rawFallback } : capOpts)
+        .catch(() => null)
+        .finally(() => clearTimeout(optTimer));
+      if (optimisticSync) await optimisticSync;
 
       const stillPresent = store.getState().pins.some((p) => p.id === id);
       if (stillPresent && capturedShot && capturedShot.dataUrl) {
@@ -2023,16 +2032,18 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     const sketchOverlay = sketch.dataUrl || sketch.fallbackDataUrl || null;
     const sketchFallback = sketch.fallbackDataUrl || sketch.dataUrl || null;
 
+    const isClientBridge = bridge && bridge.mode === "client";
     let compositedShot = null;
     if (shotsEnabled) {
       await waitTwoFrames();
-      compositedShot = await captureViewportWithSketch(
-        sketch.dataUrl,
-        getCaptureOptions({ redactions, ignoreBackoff: true })
-      ).catch(() => null);
+      const drawCapOpts = getCaptureOptions({ redactions, ignoreBackoff: true });
+      compositedShot = await captureViewportWithSketch(sketch.dataUrl, drawCapOpts).catch(() => null);
+      if ((!compositedShot || !compositedShot.dataUrl) && !isClientBridge) {
+        await new Promise((resolve) => setTimeout(resolve, 180));
+        compositedShot = await captureViewportWithSketch(sketch.dataUrl, drawCapOpts).catch(() => null);
+      }
     }
 
-    const isClientBridge = bridge && bridge.mode === "client";
     const finalShot = compositedShot && compositedShot.dataUrl
       ? compositedShot.dataUrl
       : shotsEnabled && isClientBridge
@@ -2747,7 +2758,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       } else {
         runWarm();
       }
-    }, 180);
+    }, 500);
   }
 
   void hydrateBaselinesOnBoot();

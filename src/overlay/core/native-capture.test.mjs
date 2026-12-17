@@ -509,4 +509,135 @@ test("captureNativeFrame with ignoreBackoff bypasses transient bridge backoff af
   }
 });
 
+test("captureNativeFrame does not poison client-mode backoff after a transient cold-start timeout", async () => {
+  resetNativeCaptureState();
+  let calls = 0;
+  const env = installMockDom({
+    bridgeMode: "client",
+    bridgeSend: async () => {
+      calls += 1;
+      if (calls === 1) {
+        return { ok: false, timedOut: true };
+      }
+      return { ok: true, engine: "electron-capture-page", dataUrl: FAKE_JPEG, clipped: false, width: 1440, height: 900 };
+    },
+  });
+
+  try {
+    const first = await captureNativeFrame({ viewport: { width: 1440, height: 900 } });
+    assert.equal(first, null);
+    assert.equal(calls, 1);
+
+    const immediateNext = await captureNativeFrame({ viewport: { width: 1440, height: 900 } });
+    assert.ok(immediateNext && immediateNext.dataUrl === FAKE_JPEG, "transient client timeout must not block the very next capture");
+    assert.equal(calls, 2);
+  } finally {
+    env.restore();
+  }
+});
+
+test("captureViewportWithSketch retries past an initial uniform gray native frame and rejects uniform html2canvas fallback in client mode", async () => {
+  resetNativeCaptureState();
+  const FAKE_GRAY = "data:image/jpeg;base64,R1JBWV9GTEFU";
+  const FAKE_REAL = "data:image/jpeg;base64,UkVBTF9QQUdF";
+  let nativeCalls = 0;
+
+  const env = installMockDom({
+    bridgeMode: "client",
+    bridgeSend: async () => {
+      nativeCalls += 1;
+      return {
+        ok: true,
+        engine: "electron-capture-page",
+        dataUrl: nativeCalls === 1 ? FAKE_GRAY : FAKE_REAL,
+        clipped: false,
+        width: 1440,
+        height: 900,
+      };
+    },
+  });
+
+  // Override canvas getImageData so FAKE_GRAY renders flat gray (128,128,128) and FAKE_REAL renders varied pixels
+  const origCreate = globalThis.document.createElement.bind(globalThis.document);
+  globalThis.document.createElement = (tag) => {
+    const node = origCreate(tag);
+    if (tag === "canvas") {
+      let drawnSrc = "";
+      node.getContext = () => ({
+        drawImage(src) {
+          if (src && typeof src.src === "string") drawnSrc = src.src;
+        },
+        getImageData(px, py) {
+          if (drawnSrc === FAKE_REAL) {
+            return { data: new Uint8ClampedArray([(px * 13) & 255, (py * 7) & 255, 190, 255]) };
+          }
+          return { data: new Uint8ClampedArray([128, 128, 128, 255]) };
+        },
+        fillRect() {},
+        strokeRect() {},
+      });
+    }
+    return node;
+  };
+
+  try {
+    const recovered = await captureViewportWithSketch("data:image/png;base64,U0tFVENI", { preset: "balanced" });
+    assert.ok(recovered && recovered.engine === "electron-capture-page");
+    assert.equal(nativeCalls, 2, "must retry when first cold native frame is uniform flat gray");
+
+    // Now test uniform gray html2canvas fallback in client mode -> must return null so host enrichment runs natively
+    globalThis.window.__LR_BRIDGE__ = {
+      mode: "client",
+      send: async () => ({ ok: true, unavailable: true, engine: null }),
+    };
+    globalThis.window.html2canvas = async () => ({
+      width: 1440,
+      height: 900,
+      getContext: () => ({
+        getImageData: () => ({ data: new Uint8ClampedArray([140, 140, 140, 255]) }),
+        drawImage() {},
+      }),
+      toDataURL: () => FAKE_GRAY,
+    });
+    const rejected = await captureViewportWithSketch("data:image/png;base64,U0tFVENI", { preset: "balanced" });
+    assert.equal(rejected, null, "uniform flat gray html2canvas canvas must be rejected in client mode so host captures natively");
+  } finally {
+    env.restore();
+  }
+});
+
+test("captureElementCrop uses fallbackRect when the commented target collapses to 0x0 while typing", async () => {
+  resetNativeCaptureState();
+  const capturedClips = [];
+  const env = installMockDom({
+    bridgeMode: "client",
+    bridgeSend: async (_type, payload) => {
+      capturedClips.push(payload.rect);
+      return { ok: true, engine: "electron-capture-page", dataUrl: FAKE_JPEG, clipped: true, width: 300, height: 140 };
+    },
+  });
+
+  try {
+    const collapsedEl = {
+      nodeType: 1,
+      parentElement: null,
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+    };
+    const res = await captureElementCrop(collapsedEl, {
+      padding: 40,
+      fallbackRect: { left: 160, top: 200, width: 220, height: 60 },
+    });
+    assert.ok(res && res.dataUrl, "comment crop must still succeed via fallbackRect when element unmounts/collapses");
+    assert.equal(res.engine, "electron-capture-page");
+    assert.equal(capturedClips.length, 1);
+    assert.equal(capturedClips[0].x, 120);
+    assert.equal(capturedClips[0].y, 160);
+    assert.equal(capturedClips[0].width, 300);
+    assert.equal(capturedClips[0].height, 140);
+  } finally {
+    env.restore();
+  }
+});
+
+
 

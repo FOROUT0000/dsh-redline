@@ -224,70 +224,7 @@ function encodeImageSourcePair(
 }
 
 export function pasteWorkerSource() {
-  return `
-const encodeOffscreen = async (canvas, preferredMime, quality) => {
-  const q = quality || 0.84;
-  const want = preferredMime || "image/webp";
-  if (want === "image/webp") {
-    try {
-      const webp = await canvas.convertToBlob({ type: "image/webp", quality: q });
-      if (webp && webp.type === "image/webp") return { blob: webp, mime: "image/webp" };
-    } catch {}
-  }
-  const fallbackMime = want === "image/webp" ? "image/jpeg" : want;
-  const out = await canvas.convertToBlob({ type: fallbackMime, quality: q });
-  return { blob: out, mime: (out && out.type) || fallbackMime };
-};
-self.onmessage = async (ev) => {
-  const msg = ev.data || {};
-  const id = msg.id;
-  let bmp = null;
-  try {
-    const { blob, maxEdge, quality, thumbEdge, thumbQuality, preferredMime } = msg;
-    bmp = await createImageBitmap(blob);
-    const longest = Math.max(bmp.width, bmp.height);
-    const scale = maxEdge > 0 && longest > maxEdge ? maxEdge / longest : 1;
-    const w = Math.max(1, Math.round(bmp.width * scale));
-    const h = Math.max(1, Math.round(bmp.height * scale));
-    const fullCanvas = new OffscreenCanvas(w, h);
-    const fullCtx = fullCanvas.getContext("2d");
-    fullCtx.imageSmoothingEnabled = true;
-    fullCtx.imageSmoothingQuality = "high";
-    fullCtx.drawImage(bmp, 0, 0, w, h);
-    bmp.close();
-    bmp = null;
-    const full = await encodeOffscreen(fullCanvas, preferredMime, quality || 0.84);
-    const fullBuf = await full.blob.arrayBuffer();
-    const tEdge = Number(thumbEdge) || 0;
-    if (tEdge > 0 && Math.max(w, h) > tEdge) {
-      const tScale = tEdge / Math.max(w, h);
-      const tw = Math.max(1, Math.round(w * tScale));
-      const th = Math.max(1, Math.round(h * tScale));
-      const thumbCanvas = new OffscreenCanvas(tw, th);
-      const thumbCtx = thumbCanvas.getContext("2d");
-      thumbCtx.imageSmoothingEnabled = true;
-      thumbCtx.imageSmoothingQuality = "high";
-      thumbCtx.drawImage(fullCanvas, 0, 0, tw, th);
-      const thumb = await encodeOffscreen(thumbCanvas, full.mime, thumbQuality || 0.78);
-      const thumbBuf = await thumb.blob.arrayBuffer();
-      self.postMessage(
-        { id, ok: true, width: w, height: h, mime: full.mime, buffer: fullBuf, thumbBuffer: thumbBuf, sameAsFull: false },
-        [fullBuf, thumbBuf]
-      );
-    } else {
-      self.postMessage(
-        { id, ok: true, width: w, height: h, mime: full.mime, buffer: fullBuf, sameAsFull: true },
-        [fullBuf]
-      );
-    }
-  } catch (err) {
-    if (bmp && typeof bmp.close === "function") {
-      try { bmp.close(); } catch {}
-    }
-    self.postMessage({ id, ok: false, error: String(err && err.message || err) });
-  }
-};
-`;
+  return `const encodeOffscreen=async(c,m,q=0.84)=>{const w=m||"image/webp";if(w==="image/webp"){try{const b=await c.convertToBlob({type:"image/webp",quality:q});if(b&&b.type==="image/webp")return{blob:b,mime:"image/webp"}}catch{}}const fm=w==="image/webp"?"image/jpeg":w;const o=await c.convertToBlob({type:fm,quality:q});return{blob:o,mime:(o&&o.type)||fm}};self.onmessage=async(ev)=>{const msg=ev.data||{};const id=msg.id;let bmp=null;try{const{blob,maxEdge,quality,thumbEdge,thumbQuality,preferredMime}=msg;bmp=await createImageBitmap(blob);const longest=Math.max(bmp.width,bmp.height);const scale=maxEdge>0&&longest>maxEdge?maxEdge/longest:1;const w=Math.max(1,Math.round(bmp.width*scale));const h=Math.max(1,Math.round(bmp.height*scale));const fc=new OffscreenCanvas(w,h);const fctx=fc.getContext("2d");fctx.imageSmoothingEnabled=true;fctx.imageSmoothingQuality="high";fctx.drawImage(bmp,0,0,w,h);bmp.close();bmp=null;const full=await encodeOffscreen(fc,preferredMime,quality||0.84);const fullBuf=await full.blob.arrayBuffer();const tEdge=Number(thumbEdge)||0;if(tEdge>0&&Math.max(w,h)>tEdge){const ts=tEdge/Math.max(w,h);const tw=Math.max(1,Math.round(w*ts));const th=Math.max(1,Math.round(h*ts));const tc=new OffscreenCanvas(tw,th);const tctx=tc.getContext("2d");tctx.imageSmoothingEnabled=true;tctx.imageSmoothingQuality="high";tctx.drawImage(fc,0,0,tw,th);const thumb=await encodeOffscreen(tc,full.mime,thumbQuality||0.78);const thumbBuf=await thumb.blob.arrayBuffer();self.postMessage({id,ok:true,width:w,height:h,mime:full.mime,buffer:fullBuf,thumbBuffer:thumbBuf,sameAsFull:false},[fullBuf,thumbBuf]);}else{self.postMessage({id,ok:true,width:w,height:h,mime:full.mime,buffer:fullBuf,sameAsFull:true},[fullBuf]);}}catch(err){if(bmp&&typeof bmp.close==="function"){try{bmp.close()}catch{}}self.postMessage({id,ok:false,error:String(err&&err.message||err)});}};`;
 }
 
 function canUsePasteWorker() {
@@ -967,14 +904,40 @@ async function renderDataUrlToCanvas(dataUrl, maxEdge = 0) {
   return drawResizedCanvas(img, natW, natH, maxEdge);
 }
 
+function isUniformCanvas(c) {
+  try {
+    const w = +c?.width || 0, h = +c?.height || 0;
+    if (w < 32 || h < 32) return false;
+    const ctx = c.getContext?.("2d");
+    if (!ctx?.getImageData) return false;
+    let r = -1, g = 0, b = 0;
+    for (let y = 0; y < 5; y++) {
+      const py = Math.min(h - 1, ((y + 0.5) * h / 5) | 0);
+      for (let x = 0; x < 5; x++) {
+        const d = ctx.getImageData(Math.min(w - 1, ((x + 0.5) * w / 5) | 0), py, 1, 1)?.data;
+        if (!d || d.length < 4) return false;
+        if (r < 0) { r = d[0]; g = d[1]; b = d[2]; }
+        else if (Math.abs(d[0] - r) > 2 || Math.abs(d[1] - g) > 2 || Math.abs(d[2] - b) > 2) return false;
+      }
+    }
+    return true;
+  } catch { return false; }
+}
+
 export async function captureElementCrop(elOrElements, options = {}) {
-  if (!elOrElements || typeof globalThis.window === "undefined" || typeof globalThis.document === "undefined") return null;
+  if (typeof globalThis.window === "undefined" || typeof globalThis.document === "undefined") return null;
+  if (!elOrElements && !options.fallbackRect) return null;
   const preset = capturePresetOf(options.preset || "balanced");
   const apiBase = options.apiBase || "";
   const padding = Number.isFinite(options.padding) ? options.padding : 72;
   const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : 12000;
 
-  const rawRect = computeElementGroupRect(elOrElements);
+  const fb = options.fallbackRect;
+  const rawRect = computeElementGroupRect(elOrElements) || (
+    fb && +fb.width > 0 && +fb.height > 0
+      ? { left: +fb.left || 0, top: +fb.top || 0, width: +fb.width, height: +fb.height, right: (+fb.left || 0) + +fb.width, bottom: (+fb.top || 0) + +fb.height }
+      : null
+  );
   if (!rawRect) return null;
 
   const docEl = document.documentElement;
@@ -1048,7 +1011,7 @@ export async function captureElementCrop(elOrElements, options = {}) {
     });
 
     if (nativeClip) {
-      const nativeBudget = timeoutMs > 0 ? Math.min(timeoutMs, 2200) : 2200;
+      const nativeBudget = timeoutMs > 0 ? Math.min(timeoutMs, 3500) : 3500;
       const native = await captureNativeFrame({
         rect: nativeClip,
         viewport: {
@@ -1058,6 +1021,7 @@ export async function captureElementCrop(elOrElements, options = {}) {
         },
         quality: preset.quality,
         timeoutMs: nativeBudget,
+        ignoreBackoff: options.ignoreBackoff === true || globalThis.window?.__LR_BRIDGE__?.mode === "client",
       });
       if (native && native.dataUrl) {
         try {
@@ -1215,6 +1179,7 @@ async function captureViewportInternal(sketchDataUrl, options, nativeCapMs) {
   const hasSketch = typeof sketchDataUrl === "string" && sketchDataUrl !== "";
   const hasRedactions = Array.isArray(options.redactions) && options.redactions.length > 0;
   const pairOpts = { maxEdge: preset.maxEdge, quality: preset.quality, thumbEdge: SHOT_THUMB_EDGE, thumbQuality: 0.78 };
+  const isClientBridge = globalThis.window?.__LR_BRIDGE__?.mode === "client";
 
   const finalizeCanvas = async (canvas, engine, alreadyResized = false) => {
     paintRedactionsIfAny(canvas, options, width);
@@ -1229,14 +1194,23 @@ async function captureViewportInternal(sketchDataUrl, options, nativeCapMs) {
   };
 
   if (!options.forceHtml2Canvas) {
-    const native = await captureNativeFrame({
-      rect: null,
-      viewport: { width, height, dpr: Math.min(preset.scale, window.devicePixelRatio || 1.5) },
-      quality: preset.quality,
-      timeoutMs: timeoutMs > 0 ? Math.min(timeoutMs, nativeCapMs) : nativeCapMs,
-      ignoreBackoff: options.ignoreBackoff === true,
-    });
-    if (native && native.dataUrl) {
+    const nativeAttempts = hasSketch ? 2 : 1;
+    let uniformFallback = null;
+    for (let attempt = 0; attempt < nativeAttempts; attempt += 1) {
+      if (attempt > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 160));
+      }
+      const native = await captureNativeFrame({
+        rect: null,
+        viewport: { width, height, dpr: Math.min(preset.scale, window.devicePixelRatio || 1.5) },
+        quality: preset.quality,
+        timeoutMs: timeoutMs > 0 ? Math.min(timeoutMs, nativeCapMs) : nativeCapMs,
+        ignoreBackoff: options.ignoreBackoff === true || attempt > 0,
+      });
+      if (!native || !native.dataUrl) {
+        if (!isClientBridge) break;
+        continue;
+      }
       try {
         if (!hasSketch && !hasRedactions) {
           const encoded = await encodeDataUrlPair(native.dataUrl, pairOpts);
@@ -1245,10 +1219,19 @@ async function captureViewportInternal(sketchDataUrl, options, nativeCapMs) {
           }
         } else {
           const canvas = await renderDataUrlToCanvas(native.dataUrl, preset.maxEdge);
-          if (canvas) return await finalizeCanvas(canvas, native.engine, true);
+          if (canvas) {
+            if (hasSketch && isUniformCanvas(canvas) && attempt + 1 < nativeAttempts) {
+              uniformFallback = { canvas, engine: native.engine };
+              continue;
+            }
+            return await finalizeCanvas(canvas, native.engine, true);
+          }
         }
       } catch {
       }
+    }
+    if (uniformFallback && !isClientBridge) {
+      return await finalizeCanvas(uniformFallback.canvas, uniformFallback.engine, true);
     }
   }
 
@@ -1262,6 +1245,9 @@ async function captureViewportInternal(sketchDataUrl, options, nativeCapMs) {
     timeoutMs,
   });
   if (!canvas) return null;
+  if (hasSketch && isClientBridge && isUniformCanvas(canvas)) {
+    return null;
+  }
 
   try {
     return await finalizeCanvas(canvas, "html2canvas", false);
@@ -1275,7 +1261,7 @@ export function captureViewportShot(options = {}) {
 }
 
 export function captureViewportWithSketch(sketchDataUrl, options = {}) {
-  return captureViewportInternal(sketchDataUrl, options, 3500);
+  return captureViewportInternal(sketchDataUrl, options, 4500);
 }
 
 export async function captureViewportBackdrop(options = {}) {

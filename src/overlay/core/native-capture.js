@@ -1,7 +1,7 @@
 import { OVERLAY_HOST_ID } from "./dom.js";
 
 const BRIDGE_NEGATIVE_TTL_MS = 15_000;
-const BRIDGE_CLIENT_BACKOFF_MS = 3_000;
+const BRIDGE_CLIENT_BACKOFF_MS = 800;
 
 let bridgeUnavailableUntil = 0;
 let lastNativeEngine = null;
@@ -331,7 +331,7 @@ async function grabFromBridge({ rect = null, viewport = {}, quality = 0.84, time
   const clip = clampViewportClipRect(rect, { width: vw, height: vh });
   const jpegQ = Math.max(40, Math.min(98, Math.round((Number(quality) || 0.84) * 100)));
   const url = pageUrl || (typeof globalThis.window !== "undefined" ? window.__LR__?.pageUrl || window.location?.href || "" : "");
-  const effectiveTimeoutMs = Math.max(500, Math.min(4500, Number(timeoutMs) || 2200));
+  const effectiveTimeoutMs = Math.max(500, Math.min(5000, Number(timeoutMs) || 2200));
   const clientManagedVisibility = bridge.mode === "client";
 
   const sendCapture = async () => {
@@ -345,7 +345,7 @@ async function grabFromBridge({ rect = null, viewport = {}, quality = 0.84, time
           timeoutMs: effectiveTimeoutMs,
           hostManagesVisibility: clientManagedVisibility,
         }),
-        effectiveTimeoutMs + 250
+        effectiveTimeoutMs + 600
       );
       if (
         response &&
@@ -364,11 +364,13 @@ async function grabFromBridge({ rect = null, viewport = {}, quality = 0.84, time
           height: Number(response.height) || (response.clipped && clip ? clip.height : vh),
         };
       }
-      const ttl = bridge.mode === "client" ? BRIDGE_CLIENT_BACKOFF_MS : BRIDGE_NEGATIVE_TTL_MS;
-      bridgeUnavailableUntil = Date.now() + ttl;
+      if (!(clientManagedVisibility && response?.timedOut === true)) {
+        const ttl = clientManagedVisibility ? BRIDGE_CLIENT_BACKOFF_MS : BRIDGE_NEGATIVE_TTL_MS;
+        bridgeUnavailableUntil = Date.now() + ttl;
+      }
       return null;
     } catch {
-      const ttl = bridge.mode === "client" ? BRIDGE_CLIENT_BACKOFF_MS : BRIDGE_NEGATIVE_TTL_MS;
+      const ttl = clientManagedVisibility ? BRIDGE_CLIENT_BACKOFF_MS : BRIDGE_NEGATIVE_TTL_MS;
       bridgeUnavailableUntil = Date.now() + ttl;
       return null;
     }
