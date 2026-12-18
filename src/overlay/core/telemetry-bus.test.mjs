@@ -8,9 +8,12 @@ import {
   scrubTelemetryUrl,
   formatConsoleArgs,
   detectSilentPayloadError,
+  readBoundedResponseText,
+  MAX_SILENT_INSPECT_BYTES,
 } from "./telemetry-bus.js";
 import { createPassiveErrorMonitor } from "./handoff-context.js";
 import { createReproRecorder } from "./repro-recorder.js";
+import { createInstantReplayBuffer } from "./instant-replay.js";
 
 function createFakeEnv() {
   const listeners = new Map();
@@ -433,6 +436,7 @@ test("telemetry-bus: fetch and XHR HTTP 200 silent GraphQL/RPC errors emit as fa
     network: true,
     networkDetail: true,
     networkSuccessApi: true,
+    networkSilentErrors: true,
     onEvent: (ev) => events.push(ev),
   });
 
@@ -469,4 +473,354 @@ test("telemetry-bus: fetch and XHR HTTP 200 silent GraphQL/RPC errors emit as fa
 
   unsub();
 });
+
+function createTrackedChunkStream(chunks) {
+  let index = 0;
+  let reads = 0;
+  let cancelled = false;
+  let released = false;
+  const body = {
+    getReader() {
+      return {
+        async read() {
+          reads += 1;
+          if (cancelled || index >= chunks.length) return { done: true, value: undefined };
+          return { done: false, value: chunks[index++] };
+        },
+        async cancel() {
+          cancelled = true;
+        },
+        releaseLock() {
+          released = true;
+        },
+      };
+    },
+  };
+  return {
+    body,
+    get reads() {
+      return reads;
+    },
+    get pulledChunks() {
+      return index;
+    },
+    get cancelled() {
+      return cancelled;
+    },
+    get released() {
+      return released;
+    },
+  };
+}
+
+test("telemetry-bus: silent 2xx inspection is OFF at boot (passive monitor + instantReplay) and activates on demand during Micro-Repro", async () => {
+  const env = createFakeEnv();
+  let fetchCloneCount = 0;
+  env.fakeWindow.fetch = async (url) => {
+    const u = String(url);
+    const body = JSON.stringify({ data: null, errors: [{ message: "Checkout blocked", extensions: { code: "BLOCKED" } }] });
+    return {
+      status: 200,
+      statusText: "OK",
+      url: u,
+      headers: { get: (k) => (k.toLowerCase() === "content-type" ? "application/json" : null) },
+      clone() {
+        fetchCloneCount += 1;
+        return { text: async () => body };
+      },
+    };
+  };
+
+  const busOpts = {
+    targetWindow: env.fakeWindow,
+    targetConsole: env.fakeConsole,
+    targetXhrProto: env.FakeXHR.prototype,
+  };
+  const bus = getTelemetryBus(busOpts);
+  const monitor = createPassiveErrorMonitor(busOpts);
+  const replay = createInstantReplayBuffer({
+    windowMs: 10_000,
+    targetDocument: null,
+    targetWindow: env.fakeWindow,
+    targetConsole: env.fakeConsole,
+    targetXhrProto: env.FakeXHR.prototype,
+  });
+  replay.start();
+
+  assert.equal(bus.getStats().subscribers.network, 2);
+  assert.equal(bus.getStats().subscribers.networkSilentErrors, 0, "boot subscribers must not enable 2xx body cloning");
+
+  // 2xx GraphQL fetch & XHR while idle -> ZERO clone() calls and ZERO responseText reads!
+  await env.fakeWindow.fetch("/graphql", { method: "POST" });
+  let xhrResponseTextReads = 0;
+  const idleXhr = new env.FakeXHR();
+  Object.defineProperty(idleXhr, "responseText", {
+    get() {
+      xhrResponseTextReads += 1;
+      return JSON.stringify({ jsonrpc: "2.0", error: { code: 500, message: "Idle" } });
+    },
+  });
+  idleXhr.open("POST", "/rpc/checkout");
+  idleXhr.getResponseHeader = (k) => (k.toLowerCase() === "content-type" ? "application/json" : null);
+  idleXhr.status = 200;
+  idleXhr.send();
+
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(fetchCloneCount, 0, "must NOT call res.clone() on 2xx responses while no silent-error subscriber is active");
+  assert.equal(xhrResponseTextReads, 0, "must NOT touch xhr.responseText on 2xx responses while no silent-error subscriber is active");
+
+  // Start Micro-Repro -> enables silent-error inspection on demand!
+  const recorder = createReproRecorder(busOpts);
+  const reproEvents = [];
+  await recorder.start({ maxDurationMs: 5000, onEvent: (ev) => reproEvents.push(ev) });
+  assert.equal(bus.getStats().subscribers.networkSilentErrors, 1);
+
+  await env.fakeWindow.fetch("/graphql", { method: "POST" });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(fetchCloneCount, 1, "active Micro-Repro must inspect matching GraphQL 2xx response");
+  assert.equal(reproEvents.some((e) => e.kind === "network" && e.failed && e.errorKind === "graphql"), true);
+
+  // Stop Micro-Repro -> immediately disables silent-error inspection again!
+  await recorder.cancel();
+  assert.equal(bus.getStats().subscribers.networkSilentErrors, 0);
+
+  await env.fakeWindow.fetch("/graphql", { method: "POST" });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(fetchCloneCount, 1, "stopping Micro-Repro must stop 2xx res.clone() immediately");
+
+  replay.destroy();
+  monitor.destroy();
+});
+
+test("telemetry-bus: skips res.clone() and xhr.responseText on endpoints outside SILENT_ERR_URL_RE and ineligible headers/statuses", async () => {
+  const env = createFakeEnv();
+  const clonedUrls = [];
+  env.fakeWindow.fetch = async (url, init) => {
+    const u = String(url);
+    const status = u.includes("/api/empty-204") ? 204 : 200;
+    const ct = u.includes("/api/binary") ? "image/png" : "application/json";
+    const cl = u.includes("/api/huge-cl") ? String(MAX_SILENT_INSPECT_BYTES + 1) : u.includes("/api/zero-cl") ? "0" : null;
+    return {
+      status,
+      statusText: "OK",
+      type: u.includes("/api/opaque") ? "opaque" : "basic",
+      bodyUsed: u.includes("/api/used"),
+      url: u,
+      headers: {
+        get: (k) => {
+          const lk = k.toLowerCase();
+          if (lk === "content-type") return ct;
+          if (lk === "content-length") return cl;
+          return null;
+        },
+      },
+      clone() {
+        clonedUrls.push(`${init?.method || "GET"} ${u}`);
+        return { text: async () => '{"data":{"ok":true}}' };
+      },
+    };
+  };
+
+  const bus = createTelemetryBus({
+    targetWindow: env.fakeWindow,
+    targetConsole: env.fakeConsole,
+    targetXhrProto: env.FakeXHR.prototype,
+  });
+  const unsub = bus.subscribe({
+    network: true,
+    networkSilentErrors: true,
+    networkSuccessApi: true,
+    onEvent: () => {},
+  });
+
+  // Endpoints NOT matching SILENT_ERR_URL_RE (even with application/json) must NEVER call res.clone()!
+  await env.fakeWindow.fetch("/locales/en.json", { method: "GET" });
+  await env.fakeWindow.fetch("/manifest.json", { method: "GET" });
+  await env.fakeWindow.fetch("/static/catalog.json", { method: "GET" });
+  await env.fakeWindow.fetch("/users/profile", { method: "POST" });
+
+  // Ineligible methods / statuses / headers / response types on /api/ must NEVER call res.clone()!
+  await env.fakeWindow.fetch("/api/health", { method: "HEAD" });
+  await env.fakeWindow.fetch("/api/cors", { method: "OPTIONS" });
+  await env.fakeWindow.fetch("/api/empty-204", { method: "POST" });
+  await env.fakeWindow.fetch("/api/binary", { method: "GET" });
+  await env.fakeWindow.fetch("/api/huge-cl", { method: "GET" });
+  await env.fakeWindow.fetch("/api/zero-cl", { method: "GET" });
+  await env.fakeWindow.fetch("/api/opaque", { method: "GET" });
+  await env.fakeWindow.fetch("/api/used", { method: "GET" });
+
+  // Matching API JSON endpoint DOES get cloned when active
+  await env.fakeWindow.fetch("/api/orders", { method: "GET" });
+
+  // XHR pre-filtering: non-matching URL, non-JSON content-type, oversized Content-Length must NOT read responseText!
+  let xhrReads = 0;
+  for (const cfg of [
+    { url: "/locales/pt.json", ct: "application/json", cl: null },
+    { url: "/api/image", ct: "image/webp", cl: null },
+    { url: "/api/export", ct: "application/json", cl: String(MAX_SILENT_INSPECT_BYTES + 100) },
+    { url: "/api/ping", method: "HEAD", ct: "application/json", cl: null },
+  ]) {
+    const xhr = new env.FakeXHR();
+    Object.defineProperty(xhr, "responseText", {
+      get() {
+        xhrReads += 1;
+        return '{"error":"should not be read"}';
+      },
+    });
+    xhr.open(cfg.method || "GET", cfg.url);
+    xhr.getResponseHeader = (k) => {
+      const lk = k.toLowerCase();
+      if (lk === "content-type") return cfg.ct;
+      if (lk === "content-length") return cfg.cl;
+      return null;
+    };
+    xhr.status = 200;
+    xhr.send();
+  }
+
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(clonedUrls, ["GET /api/orders"], "only eligible SILENT_ERR_URL_RE JSON endpoints may call res.clone()");
+  assert.equal(xhrReads, 0, "ineligible XHR 2xx responses must never touch xhr.responseText");
+
+  unsub();
+});
+
+test("telemetry-bus: chunked ReadableStream without Content-Length stops & cancels immediately past MAX_SILENT_INSPECT_BYTES or on non-JSON start", async () => {
+  const env = createFakeEnv();
+  const encoder = new TextEncoder();
+
+  // 1) Multi-MB chunked JSON response (NO Content-Length header!): 10 chunks of 100KB each (~1 MB total)
+  const chunk100k = encoder.encode('{"data":"' + "a".repeat(100_000 - 9));
+  const hugeStream = createTrackedChunkStream(Array.from({ length: 10 }, () => chunk100k));
+
+  // 2) Chunked non-JSON response (missing Content-Type) on /api/stream: starts with HTML
+  const nonJsonStream = createTrackedChunkStream([
+    encoder.encode("  <!DOCTYPE html><html>"),
+    encoder.encode("<body>huge html body that must never be pulled</body></html>"),
+  ]);
+
+  // 3) Chunked valid GraphQL silent error with UTF-8 BOM + split multi-byte char across chunks
+  const validJsonBytes = encoder.encode(
+    JSON.stringify({ data: null, errors: [{ message: "Preço inválido €", extensions: { code: "BAD_PRICE" } }] })
+  );
+  const bomPlusStart = new Uint8Array(3 + 25);
+  bomPlusStart.set([0xef, 0xbb, 0xbf], 0);
+  bomPlusStart.set(validJsonBytes.subarray(0, 25), 3);
+  const validRest = validJsonBytes.subarray(25);
+  const validStream = createTrackedChunkStream([bomPlusStart, validRest]);
+
+  // 4) Huge chunked 502 error body for networkDetail: must truncate & cancel instead of buffering full stream
+  const errChunk = encoder.encode("Gateway timeout detail Bearer secret_999 " + "x".repeat(6000));
+  const hugeErrStream = createTrackedChunkStream(Array.from({ length: 10 }, () => errChunk));
+
+  env.fakeWindow.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("/api/chunked-huge")) {
+      return {
+        status: 200,
+        statusText: "OK",
+        url: u,
+        headers: { get: (k) => (k.toLowerCase() === "content-type" ? "application/json" : null) }, // NO content-length (chunked!)
+        clone: () => ({ body: hugeStream.body }),
+      };
+    }
+    if (u.includes("/api/chunked-html")) {
+      return {
+        status: 200,
+        statusText: "OK",
+        url: u,
+        headers: { get: () => null },
+        clone: () => ({ body: nonJsonStream.body }),
+      };
+    }
+    if (u.includes("/graphql/chunked-err")) {
+      return {
+        status: 200,
+        statusText: "OK",
+        url: u,
+        headers: { get: (k) => (k.toLowerCase() === "content-type" ? "application/graphql-response+json" : null) },
+        clone: () => ({ body: validStream.body }),
+      };
+    }
+    if (u.includes("/api/chunked-502")) {
+      return {
+        status: 502,
+        statusText: "Bad Gateway",
+        url: u,
+        headers: { get: (k) => (k.toLowerCase() === "content-type" ? "text/plain" : null) },
+        clone: () => ({ body: hugeErrStream.body }),
+      };
+    }
+    return { status: 200, statusText: "OK", url: u };
+  };
+
+  const bus = createTelemetryBus({
+    targetWindow: env.fakeWindow,
+    targetConsole: env.fakeConsole,
+    targetXhrProto: env.FakeXHR.prototype,
+  });
+  const events = [];
+  const unsub = bus.subscribe({
+    network: true,
+    networkDetail: true,
+    networkSuccessApi: true,
+    networkSilentErrors: true,
+    onEvent: (ev) => events.push(ev),
+  });
+
+  await env.fakeWindow.fetch("/api/chunked-huge", { method: "GET" });
+  await env.fakeWindow.fetch("/api/chunked-html", { method: "GET" });
+  await env.fakeWindow.fetch("/graphql/chunked-err", { method: "POST" });
+  await env.fakeWindow.fetch("/api/chunked-502", { method: "POST" });
+
+  await new Promise((r) => setTimeout(r, 25));
+
+  // Chunked 1MB payload: 100k + 100k = 200k <= 256k; 3rd chunk crosses 256k -> cancels immediately at chunk 3 of 10!
+  assert.equal(hugeStream.cancelled, true, "chunked stream exceeding MAX_SILENT_INSPECT_BYTES must be cancelled");
+  assert.equal(hugeStream.released, true, "reader lock must always be released");
+  assert.equal(hugeStream.pulledChunks, 3, "must stop reading on the exact chunk that exceeds MAX_SILENT_INSPECT_BYTES (3 of 10)");
+  const hugeOk = events.find((e) => e.url.includes("/api/chunked-huge"));
+  assert.ok(hugeOk, "oversized chunked 200 API response must still emit networkSuccessApi");
+  assert.equal(hugeOk.failed, false);
+
+  // Non-JSON chunked response: cancelled on chunk 1 of 2!
+  assert.equal(nonJsonStream.cancelled, true, "non-JSON chunked stream must cancel immediately");
+  assert.equal(nonJsonStream.pulledChunks, 1, "must cancel on chunk 1 without pulling chunk 2");
+
+  // Valid chunked UTF-8 BOM + multi-byte GraphQL error detected cleanly!
+  const gqlErr = events.find((e) => e.url.includes("/graphql/chunked-err"));
+  assert.ok(gqlErr, "valid chunked GraphQL error within byte limit must be detected");
+  assert.equal(gqlErr.failed, true);
+  assert.equal(gqlErr.errorKind, "graphql");
+  assert.ok(gqlErr.detail.includes("[BAD_PRICE] Preço inválido €"), "UTF-8 chunks must decode cleanly across boundaries");
+  assert.equal(validStream.cancelled, false);
+
+  // Huge chunked 502 error detail: cancels after 2nd chunk (~8KB cap) and still delivers redacted snippet!
+  assert.equal(hugeErrStream.cancelled, true, "huge chunked 502 detail stream must cancel after detail byte cap");
+  assert.equal(hugeErrStream.pulledChunks, 2, "502 detail stream must stop at chunk 2 of 10");
+  const err502 = events.find((e) => e.url.includes("/api/chunked-502"));
+  assert.ok(err502 && err502.failed && err502.status === 502);
+  assert.ok(err502.detail.includes("Gateway timeout detail Bearer [redacted]"));
+  assert.equal(err502.detail.includes("secret_999"), false);
+
+  // Direct unit check on readBoundedResponseText with shouldAbort
+  let aborted = false;
+  const abortStream = createTrackedChunkStream([encoder.encode('{"a":1}'), encoder.encode(',"b":2}')]);
+  const abortRes = await readBoundedResponseText({ body: abortStream.body }, 1024, {
+    requireJsonStart: true,
+    shouldAbort: () => {
+      if (!aborted) {
+        aborted = true;
+        return false;
+      }
+      return true;
+    },
+  });
+  assert.equal(abortRes, null);
+  assert.equal(abortStream.cancelled, true);
+  assert.equal(abortStream.pulledChunks, 1);
+
+  unsub();
+});
+
 

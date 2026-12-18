@@ -123,7 +123,7 @@ export function createInstantReplayBuffer(opts = {}) {
     }
     win?.addEventListener?.("scroll", onScroll, { passive: true, capture: true });
     const bus = getTelemetryBus(opts.telemetryOptions || (opts.targetWindow ? { targetWindow: opts.targetWindow, targetConsole: opts.targetConsole, targetXhrProto: opts.targetXhrProto } : undefined));
-    unsubBus = bus.subscribe({ windowError: true, consoleError: true, consoleWarn: true, network: true, networkDetail: true, networkSuccessApi: true, onEvent: onTelemetry });
+    unsubBus = bus.subscribe({ windowError: true, consoleError: true, consoleWarn: true, network: true, networkDetail: true, networkSuccessApi: true, networkSilentErrors: opts.inspectSilentErrors === true, onEvent: onTelemetry });
 
     if (MutObs && doc?.body) {
       let burst = 0;

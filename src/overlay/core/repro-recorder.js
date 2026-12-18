@@ -1199,6 +1199,7 @@ export function createReproRecorder(recorderOptions = {}) {
       network: true,
       networkDetail: true,
       networkSuccessApi: true,
+      networkSilentErrors: true,
       onEvent: onTelemetryEvent,
     });
 
