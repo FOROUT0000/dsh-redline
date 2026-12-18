@@ -892,6 +892,55 @@ export function createAnimationController({
     });
   }
 
+  function pickElement(targetEl) {
+    setPaused(true);
+    if (!targetEl || typeof targetEl !== "object") {
+      return { matched: false, track: null, target: null, label: "", selector: "" };
+    }
+    let matched = state.tracks.find((t) => t.target === targetEl) || null;
+    if (!matched && typeof targetEl.contains === "function") {
+      matched = state.tracks.find((t) => t.target && targetEl.contains(t.target)) || null;
+    }
+    if (!matched) {
+      matched =
+        state.tracks.find((t) => t.target && typeof t.target.contains === "function" && t.target.contains(targetEl)) ||
+        null;
+    }
+    if (matched) {
+      state.focusedId = matched.id;
+      snapshot(true);
+      const fresh = state.tracks.find((t) => t.id === matched.id) || matched;
+      return {
+        matched: true,
+        track: fresh,
+        target: fresh.target || targetEl,
+        label: fresh.label || fresh.name,
+        selector: fresh.selector || "",
+      };
+    }
+    let selector = "";
+    let label = "";
+    try {
+      selector = typeof cssPath === "function" ? cssPath(targetEl) : targetEl.id ? `#${targetEl.id}` : String(targetEl.tagName || "").toLowerCase();
+    } catch {
+      selector = "";
+    }
+    try {
+      label = typeof quickLabel === "function" ? quickLabel(targetEl) : selector || String(targetEl.tagName || "element").toLowerCase();
+    } catch {
+      label = selector;
+    }
+    state.focusedId = null;
+    snapshot(true);
+    return {
+      matched: false,
+      track: null,
+      target: targetEl,
+      label,
+      selector,
+    };
+  }
+
   function destroy() {
     destroyed = true;
     stopLoop();
@@ -913,6 +962,7 @@ export function createAnimationController({
     stepFrames,
     reset,
     freezeTrackForPin,
+    pickElement,
     getActiveFrameForElement,
     destroy,
   };

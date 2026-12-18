@@ -254,6 +254,9 @@ export function createDock(root, { store, t, actions }) {
     } else if (mode === "reference-snap") {
       tag = t("modeRefSnap", "Align Mockup");
       hint = t("hintRefSnap", "Click any element to align the reference overlay over it · Esc cancels");
+    } else if (mode === "motion-pick") {
+      tag = t("modeMotionPick", "Pick Animation");
+      hint = t("hintMotionPick", "Animations frozen · Click an element to inspect & scrub its frame · Esc cancels");
     } else if (mode === "comment") {
       tag = t("modeComment", "Comment");
       hint = t("hintComment", "Click any element to drop a pin · Hold Alt to measure");
@@ -716,7 +719,7 @@ export function createDock(root, { store, t, actions }) {
         icon: "motion",
         label: t("motionShort", "Slow-Mo"),
         sub: formatHotkey(hk.motion || "m"),
-        active: Boolean(state.motionOpen || msMobile.paused),
+        active: Boolean(state.motionOpen || msMobile.paused || state.mode === "motion-pick"),
         passive: Boolean(!state.motionOpen && msMobile.isModified),
         badge: msMobile.paused ? "⏸" : msMobile.rate > 0 && msMobile.rate < 0.995 ? formatPlaybackRate(msMobile.rate) : "",
         prefetch: "motion",
@@ -1017,7 +1020,7 @@ export function createDock(root, { store, t, actions }) {
       const motionBtn = toolBtn({
         icon: "motion",
         iconOnly: true,
-        active: Boolean(state.motionOpen || msDock.paused),
+        active: Boolean(state.motionOpen || msDock.paused || mode === "motion-pick"),
         passive: Boolean(!state.motionOpen && !msDock.paused && msDock.isModified),
         title: `${t("toolMotion", "Animation Inspector & Slow-Mo")} (${formatHotkey(hk.motion || "m")})`,
         prefetch: "motion",

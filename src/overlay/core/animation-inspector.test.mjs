@@ -339,3 +339,63 @@ test("buildAnimationPinContext: builds timeline-level fallback when paused witho
   assert.equal(ctx.trackedCount, 3);
   assert.equal(buildAnimationPinContext(null, { rate: 1, paused: false }), null);
 });
+
+test("createAnimationController.pickElement: freezes and focuses exact, descendant, ancestor, or reports no animation", () => {
+  const wrapper = createFakeElement("div", "motion-stage");
+  const orb = createFakeElement("span", "motion-pulse-orb");
+  const childIcon = createFakeElement("svg", "orb-icon");
+  const staticCard = createFakeElement("article", "static-card");
+  wrapper.contains = (node) => node === orb || node === childIcon;
+  orb.contains = (node) => node === childIcon;
+  staticCard.contains = () => false;
+
+  const orbAnim = createFakeAnimation({
+    target: orb,
+    animationName: "demoPulseOrb",
+    duration: 1800,
+    iterations: Infinity,
+    currentTime: 450,
+  });
+
+  const doc = createFakeDoc([orbAnim]);
+  const ctrl = createAnimationController({
+    doc,
+    win: { getComputedStyle: () => null },
+    isOverlayNode: () => false,
+    cssPath: (el) => `#${el.id}`,
+    quickLabel: (el) => `${el.tagName.toLowerCase()}#${el.id}`,
+  });
+
+  ctrl.setOpen(true);
+
+  // 1. Exact element match freezes animations and focuses track
+  const exactRes = ctrl.pickElement(orb);
+  assert.equal(exactRes.matched, true);
+  assert.equal(exactRes.track.name, "demoPulseOrb");
+  assert.equal(ctrl.getSnapshot().paused, true);
+  assert.equal(ctrl.getSnapshot().focusedId, exactRes.track.id);
+
+  // 2. Wrapper (ancestor of animated orb) matches descendant animation
+  ctrl.focusTrack(null);
+  const descRes = ctrl.pickElement(wrapper);
+  assert.equal(descRes.matched, true);
+  assert.equal(descRes.target, orb);
+  assert.equal(ctrl.getSnapshot().focusedId, descRes.track.id);
+
+  // 3. Child inside animated orb matches ancestor animation
+  ctrl.focusTrack(null);
+  const ancRes = ctrl.pickElement(childIcon);
+  assert.equal(ancRes.matched, true);
+  assert.equal(ancRes.target, orb);
+
+  // 4. Static element with no active animation stays paused without matching a track
+  const missRes = ctrl.pickElement(staticCard);
+  assert.equal(missRes.matched, false);
+  assert.equal(missRes.track, null);
+  assert.equal(missRes.label, "article#static-card");
+  assert.equal(ctrl.getSnapshot().paused, true);
+  assert.equal(ctrl.getSnapshot().focusedId, null);
+
+  ctrl.destroy();
+});
+

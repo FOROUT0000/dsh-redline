@@ -1214,12 +1214,17 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     }
   }
 
+  function closePopovers(hideReticle = true) {
+    composer.close();
+    styleInspector.close(true);
+    pinInspector.close();
+    visualDiff.close();
+    if (hideReticle) reticle.hide();
+  }
+
   const actions = {
     toggleMode(nextMode) {
-      composer.close();
-      styleInspector.close(true);
-      pinInspector.close();
-      visualDiff.close();
+      closePopovers(false);
       const cur = store.getState().mode;
       const mode = cur === nextMode ? "idle" : nextMode;
       // Fast-path: if the feature chunk is already warm, instantiate before setState
@@ -1252,10 +1257,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       }
       const prevPending = store.getState().pendingRepro;
       if (prevPending) releaseReproMedia(prevPending);
-      composer.close();
-      styleInspector.close(true);
-      pinInspector.close();
-      visualDiff.close();
+      closePopovers(false);
       store.setState({
         mode: "idle",
         rulerOn: false,
@@ -1272,11 +1274,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     },
     async startReproRecording(options = {}) {
       if (reproRecorder.isRecording()) return false;
-      composer.close();
-      styleInspector.close(true);
-      pinInspector.close();
-      visualDiff.close();
-      reticle.hide();
+      closePopovers();
 
       const prevPending = store.getState().pendingRepro;
       if (prevPending) releaseReproMedia(prevPending);
@@ -1675,52 +1673,74 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       return referenceOverlay.loadFromDataUrl(dataUrl, options);
     },
     startReferenceSnapPick() {
-      composer.close();
-      styleInspector.close(true);
-      pinInspector.close();
-      visualDiff.close();
-      reticle.hide();
+      closePopovers();
       store.setState({ mode: "reference-snap", selectedPinId: null, activeDiffId: null });
-      toasts.show(t("hintRefSnap", "Click any element to align the reference overlay over it · Esc cancels"));
+      toasts.show(t("hintRefSnap"));
     },
     startReferenceDivergencePin() {
-      composer.close();
-      styleInspector.close(true);
-      pinInspector.close();
-      visualDiff.close();
-      reticle.hide();
+      closePopovers();
       store.setState({ mode: "comment", selectedPinId: null, activeDiffId: null });
-      toasts.show(t("refAnnotateHint", "Reference locked · Click any misaligned element to drop a pin"));
+      toasts.show(t("refAnnotateHint"));
     },
     toggleMotionInspector() {
-      motionStudio.toggle();
+      if (motionStudio.isOpen() || store.getState().motionOpen) actions.closeMotionInspector();
+      else actions.openMotionInspector();
     },
     openMotionInspector() {
+      closePopovers();
+      const st = store.getState();
+      if (st.mode !== "idle" || st.viewportMenuOpen || st.moreMenuOpen || st.selectedPinId || st.activeDiffId) {
+        store.setState({
+          mode: "idle",
+          selectedPinId: null,
+          activeDiffId: null,
+          viewportMenuOpen: false,
+          moreMenuOpen: false,
+          groupSelection: [],
+        });
+        reticle.renderGroupSelection([]);
+      }
       motionStudio.open();
     },
     closeMotionInspector() {
+      if (store.getState().mode === "motion-pick") {
+        store.setState({ mode: "idle" });
+        reticle.hide();
+      }
       motionStudio.close();
     },
     resetMotionInspector() {
+      if (store.getState().mode === "motion-pick") {
+        store.setState({ mode: "idle" });
+        reticle.hide();
+      }
       motionStudio.reset();
     },
     freezeAndPick() {
-      composer.close();
-      styleInspector.close(true);
-      pinInspector.close();
-      visualDiff.close();
-      reticle.hide();
-      store.setState({ mode: "comment", selectedPinId: null, activeDiffId: null, viewportMenuOpen: false, moreMenuOpen: false });
-      toasts.show(t("motionPickHint", "Animations frozen · Click any element to pin the glitch frame"));
+      closePopovers();
+      if (store.getState().mode === "motion-pick") {
+        store.setState({ mode: "idle", viewportMenuOpen: false, moreMenuOpen: false });
+        return;
+      }
+      motionStudio.setPaused(true);
+      store.setState({
+        mode: "motion-pick",
+        selectedPinId: null,
+        activeDiffId: null,
+        viewportMenuOpen: false,
+        moreMenuOpen: false,
+        groupSelection: [],
+      });
+      reticle.renderGroupSelection([]);
+      toasts.show(t("motionPickHint"));
     },
     pinFrozenAnimation(payload) {
       if (!payload || !payload.target) return;
       const target = payload.target;
-      composer.close();
-      styleInspector.close(true);
-      pinInspector.close();
-      visualDiff.close();
-      reticle.hide();
+      closePopovers();
+      if (store.getState().mode !== "idle") {
+        store.setState({ mode: "idle", selectedPinId: null, activeDiffId: null, viewportMenuOpen: false, moreMenuOpen: false });
+      }
       lockedRefEl = target;
       snapshotClickErrors();
       const rect = typeof target.getBoundingClientRect === "function" ? target.getBoundingClientRect() : null;
@@ -2119,6 +2139,10 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     setPaused: (p) => motionMod.sync()?.setPaused(p) ?? motionMod.load().then((i) => (!destroyed ? i?.setPaused(p) : null)),
     scrubTo: (ms) => motionMod.sync()?.scrubTo(ms) ?? null,
     stepFrames: (n) => motionMod.sync()?.stepFrames(n) ?? null,
+    pickElement: (targetEl) =>
+      motionMod.sync()?.pickElement(targetEl) ??
+      motionMod.load().then((i) => (!destroyed ? i?.pickElement(targetEl) : null)),
+    setPicking: (picking) => motionMod.get()?.setPicking?.(Boolean(picking)),
     getActiveFrameForElement: (elTarget) => motionMod.get()?.getActiveFrameForElement(elTarget) || null,
     isOpen: () => Boolean(motionMod.get()?.isOpen()),
     refresh() {
@@ -2129,6 +2153,9 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       motionMod.clear();
     },
   };
+  store.subscribe((nextSt) => {
+    motionStudio.setPicking(nextSt.mode === "motion-pick");
+  });
   async function waitTwoFrames() {
     if (typeof requestAnimationFrame !== "function") return;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
@@ -2416,6 +2443,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       (state.mode === "comment" ||
         state.mode === "repro-pick" ||
         state.mode === "reference-snap" ||
+        state.mode === "motion-pick" ||
         state.mode === "adjust" ||
         state.mode === "group" ||
         state.rulerOn)
@@ -2464,6 +2492,24 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       reticle.hide();
       referenceOverlay.alignToElement(target, cssPath(target), "match-width");
       store.setState({ mode: "idle" });
+    } else if (state.mode === "motion-pick") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const target = pickPointAt(ev.clientX, ev.clientY);
+      if (!target) return;
+      reticle.hide();
+      store.setState({ mode: "idle" });
+      if (!motionStudio.isOpen()) motionStudio.open();
+      Promise.resolve(motionStudio.pickElement(target)).then((res) => {
+        if (destroyed || !res) return;
+        const focusEl = res.target && res.target.isConnected ? res.target : target;
+        if (focusEl && focusEl.isConnected) reticle.pulseElement(focusEl);
+        if (res.matched && res.track) {
+          toasts.show(t("motionPickedTrackToast", { name: res.track.name, pct: res.track.progressPct }));
+        } else {
+          toasts.show(t("motionPickedNoAnimToast", { label: res.label || quickLabel(target) || "element" }));
+        }
+      });
     } else if (state.mode === "repro-pick") {
       ev.preventDefault();
       ev.stopPropagation();

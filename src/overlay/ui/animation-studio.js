@@ -35,7 +35,10 @@ export function createAnimationStudio(root, { t, actions, onStateChange }) {
   let timeReadout = null;
   let frameTelemetry = null;
   let listHost = null;
+  let pickPinBtn = null;
+  let pickPinLabel = null;
   let resetBtn = null;
+  let isPicking = false;
 
   const controller = createAnimationController({
     doc: document,
@@ -49,7 +52,7 @@ export function createAnimationStudio(root, { t, actions, onStateChange }) {
     },
     onCaught: (track) => {
       actions.showToast?.(
-        t("motionCaughtToast", {
+        t("motionCaughtToast", "Frozen mid-frame: {name} ({pct}%)", {
           name: track.name,
           pct: track.progressPct,
         })
@@ -245,18 +248,21 @@ export function createAnimationStudio(root, { t, actions, onStateChange }) {
 
     listHost = el("div", { class: "rl-motion-list", role: "list" });
 
-    const pickPinBtn = el(
+    pickPinLabel = el("span", { text: t("motionFreezeAndPick", "Freeze & Pick Element") });
+    pickPinBtn = el(
       "button",
       {
         type: "button",
         class: "rl-btn rl-btn-primary rl-motion-pick-btn",
         "data-rl-action": "motion-freeze-pick",
-        onclick: () => {
-          controller.setPaused(true);
+        "aria-pressed": "false",
+        onclick: (ev) => {
+          ev.stopPropagation();
+          if (!isPicking) controller.setPaused(true);
           actions.freezeAndPick?.();
         },
       },
-      [svgIcon("comment", 14), el("span", { text: t("motionFreezeAndPick") })]
+      [svgIcon("focus", 14), pickPinLabel]
     );
 
     resetBtn = el(
@@ -265,9 +271,12 @@ export function createAnimationStudio(root, { t, actions, onStateChange }) {
         type: "button",
         class: "rl-btn rl-btn-ghost rl-motion-reset-btn",
         "data-rl-action": "motion-reset",
-        onclick: () => controller.reset(),
+        onclick: (ev) => {
+          ev.stopPropagation();
+          actions.resetMotionInspector ? actions.resetMotionInspector() : controller.reset();
+        },
       },
-      [svgIcon("refresh", 13), el("span", { text: t("motionReset") })]
+      [svgIcon("refresh", 13), el("span", { text: t("motionReset", "Resume 1×") })]
     );
 
     const footer = el("div", { class: "rl-motion-ftr" }, [pickPinBtn, resetBtn]);
@@ -277,11 +286,15 @@ export function createAnimationStudio(root, { t, actions, onStateChange }) {
       {
         class: "rl-motion-studio",
         role: "dialog",
-        "aria-label": t("motionTitle"),
+        "aria-label": t("motionTitle", "Animation Inspector"),
         tabindex: "-1",
       },
       [header, transport, scrubber, listHost, footer]
     );
+
+    card.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+    });
 
     card.addEventListener("keydown", (ev) => {
       if (ev.key === " " && ev.target?.tagName !== "BUTTON") {
@@ -486,9 +499,24 @@ export function createAnimationStudio(root, { t, actions, onStateChange }) {
     }
   }
 
+  function syncPickingUi() {
+    if (!pickPinBtn || !pickPinLabel) return;
+    pickPinBtn.classList.toggle("is-picking", isPicking);
+    pickPinBtn.setAttribute("aria-pressed", isPicking ? "true" : "false");
+    pickPinLabel.textContent = isPicking
+      ? t("motionPickingActive", "Click element… (Esc)")
+      : t("motionFreezeAndPick", "Freeze & Pick Element");
+  }
+
+  function setPicking(nextPicking) {
+    isPicking = Boolean(nextPicking);
+    syncPickingUi();
+  }
+
   function open() {
     buildCard();
     card.classList.add("is-open");
+    syncPickingUi();
     const snap = controller.setOpen(true);
     syncView(snap);
   }
@@ -532,6 +560,8 @@ export function createAnimationStudio(root, { t, actions, onStateChange }) {
     stepFrames: (n) => controller.stepFrames(n),
     reset: () => controller.reset(),
     freezeTrackForPin: (id) => controller.freezeTrackForPin(id),
+    pickElement: (targetEl) => controller.pickElement(targetEl),
+    setPicking,
     getActiveFrameForElement: (elTarget) => controller.getActiveFrameForElement(elTarget),
     getSnapshot: () => controller.getSnapshot(),
     destroy,

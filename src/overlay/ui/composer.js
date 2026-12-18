@@ -92,7 +92,14 @@ export function createComposer(root, { t, lang, getSimState, getAnimationFrame, 
 
     const head = el("div", { class: "rl-pop-head" }, [
       el("div", { class: "rl-pop-title-wrap" }, [
-        el("div", { class: "rl-pop-title", text: isGroup ? t("groupNoteTitle", "Group Feedback") : t("commentTitle", "Redline Note") }),
+        el("div", {
+          class: "rl-pop-title",
+          text: isGroup
+            ? t("groupNoteTitle", "Group Feedback")
+            : attachedAnimFrame
+              ? t("motionPinContextLabel", "Frozen Animation Frame")
+              : t("commentTitle", "Redline Note"),
+        }),
         el("div", {
           class: "rl-pop-sub",
           title: source?.location || label,
