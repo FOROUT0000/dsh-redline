@@ -1,6 +1,7 @@
 import { el, clear, svgIcon, makeDraggable, copyText } from "./dom-builder.js";
 import { locate, ancestorTrail, quickLabel, cssPath } from "../core/dom.js";
 import { inspectElementSource, frameworkDisplayName, hasSourceInfo } from "../core/component-source.js";
+import { formatSnapshotEntries } from "../core/component-props.js";
 import { placePopover, roundPx } from "../core/geometry.js";
 import { buildCssPatch } from "../core/css-patch.js";
 import { auditElement, imageFormatHint, imageScaleNote } from "../core/color-a11y.js";
@@ -143,28 +144,34 @@ export function createPinInspector(root, { store, t, actions }) {
       }
 
       // Direct Component & Source-File Mapping card
+      const propsSnap = latest.componentSnapshot || null;
+      const propsLine = propsSnap ? formatSnapshotEntries(propsSnap.props) : "";
+      const stateLine = propsSnap ? formatSnapshotEntries(propsSnap.state) : "";
+      const hasPropsSnap = Boolean(propsLine || stateLine);
       const pinSource = hasSourceInfo(latest.source)
         ? latest.source
         : liveTarget
           ? inspectElementSource(liveTarget)
-          : latest.component
-            ? { framework: "dom", component: latest.component, file: "", location: "", shortLocation: "", testId: "", stack: [] }
+          : latest.component || propsSnap?.component
+            ? { framework: propsSnap?.framework || "dom", component: latest.component || propsSnap?.component, file: "", location: "", shortLocation: "", testId: "", stack: [] }
             : null;
       const copyableSource = pinSource?.location || (pinSource?.component ? `<${pinSource.component}>` : "");
 
-      if (pinSource && hasSourceInfo(pinSource)) {
-        const fwLabel = frameworkDisplayName(pinSource.framework, pinSource.rsc);
+      if ((pinSource && hasSourceInfo(pinSource)) || hasPropsSnap) {
+        const fw = pinSource?.framework || propsSnap?.framework || "dom";
+        const compName = pinSource?.component || propsSnap?.component || "";
+        const fwLabel = frameworkDisplayName(fw, pinSource?.rsc);
         const stackText =
-          Array.isArray(pinSource.stack) && pinSource.stack.length > 1
+          Array.isArray(pinSource?.stack) && pinSource.stack.length > 1
             ? pinSource.stack.join(" ‹ ")
             : "";
         body.appendChild(
           el("div", { class: "rl-source-card" }, [
             el("div", { class: "rl-source-head" }, [
               el("div", { class: "rl-source-ident" }, [
-                fwLabel ? el("span", { class: `rl-source-fw is-${pinSource.framework}`, text: fwLabel }) : null,
-                pinSource.component
-                  ? el("span", { class: "rl-source-comp", text: `<${pinSource.component}>` })
+                fwLabel ? el("span", { class: `rl-source-fw is-${fw}`, text: fwLabel }) : null,
+                compName
+                  ? el("span", { class: "rl-source-comp", text: `<${compName}>` })
                   : el("span", { class: "rl-source-comp", text: t("sourceLocation", "Source location") }),
               ]),
               copyableSource
@@ -179,10 +186,10 @@ export function createPinInspector(root, { store, t, actions }) {
                   }, [svgIcon("copy", 13)])
                 : null,
             ]),
-            pinSource.location
+            pinSource?.location
               ? el("div", { class: "rl-source-loc", title: pinSource.location, text: pinSource.location })
               : null,
-            pinSource.testId
+            pinSource?.testId
               ? el("div", {
                   class: "rl-source-meta",
                   text: `${pinSource.testIdAttr || "data-testid"}="${pinSource.testId}"`,
@@ -194,6 +201,28 @@ export function createPinInspector(root, { store, t, actions }) {
                   title: t("componentStack", "Component stack"),
                   text: stackText,
                 })
+              : null,
+            hasPropsSnap
+              ? el("div", { class: "rl-source-props" }, [
+                  propsLine
+                    ? el("div", { class: "rl-props-line", title: propsLine }, [
+                        el("span", { class: "rl-props-k", text: `${t("propsSnapProps", "props")}: ` }),
+                        el("span", { text: propsLine }),
+                      ])
+                    : null,
+                  stateLine
+                    ? el("div", { class: "rl-props-line", title: stateLine }, [
+                        el("span", { class: "rl-props-k", text: `${t("propsSnapState", "state")}: ` }),
+                        el("span", { text: stateLine }),
+                      ])
+                    : null,
+                  propsSnap.redactedCount > 0
+                    ? el("div", {
+                        class: "rl-props-redact-note",
+                        text: t("propsSnapRedacted", "{n} redacted", { n: propsSnap.redactedCount }),
+                      })
+                    : null,
+                ])
               : null,
           ])
         );

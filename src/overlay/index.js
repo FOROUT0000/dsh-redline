@@ -184,6 +184,15 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     };
     return { get: () => inst, clear: () => { inst = null; }, sync, load };
   };
+  const compPropsMod = lazyMod("pins", "core/component-props.js", (m) => m);
+  const extractPropsSync = (targetEl, opts) => {
+    const mod = compPropsMod.sync();
+    return mod ? mod.extractComponentSnapshot(targetEl, opts) : null;
+  };
+  const extractPropsAsync = async (targetEl, opts) => {
+    const mod = compPropsMod.sync() || (await compPropsMod.load());
+    return mod ? mod.extractComponentSnapshot(targetEl, opts) : null;
+  };
   const inFlightPinIds = new Set();
   const syncedPinIds = new Set();
   const mediaSync = createMediaSyncState();
@@ -509,6 +518,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
           utilityDiff: p.utilityDiff || null,
           tokenDriftPlan: p.tokenDriftPlan || null,
           domContext: p.domContext || null,
+          componentSnapshot: p.componentSnapshot || null,
           recentErrors: Array.isArray(p.recentErrors) && p.recentErrors.length ? p.recentErrors : undefined,
           stepNotes: Array.isArray(p.stepNotes) && p.stepNotes.length ? p.stepNotes : undefined,
           redactionCount: p.redactionCount > 0 ? p.redactionCount : undefined,
@@ -678,11 +688,18 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     const stSettings = store.getState().settings;
     const smartBudgetOn = stSettings.smartContextBudget !== false;
     const autoErrorsOn = stSettings.autoCaptureErrors !== false;
+    const capturePropsOn = stSettings.captureComponentProps !== false;
     const resolvedDomContext =
       draft.domContext !== undefined
         ? draft.domContext
         : draft.kind !== "draw" && draft.target && draft.target.nodeType === 1
           ? extractSmartDomContext(draft.target, { smartContextBudget: smartBudgetOn })
+          : null;
+    const resolvedComponentSnapshot =
+      draft.componentSnapshot !== undefined
+        ? draft.componentSnapshot
+        : capturePropsOn && draft.kind !== "draw" && draft.target && draft.target.nodeType === 1
+          ? extractPropsSync(draft.target, { smartContextBudget: smartBudgetOn })
           : null;
     const resolvedRecentErrors = Array.isArray(draft.recentErrors)
       ? draft.recentErrors
@@ -722,6 +739,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       repro: draft.repro || null,
       reference: draft.reference || null,
       domContext: resolvedDomContext,
+      componentSnapshot: resolvedComponentSnapshot,
       recentErrors: resolvedRecentErrors,
       stepNotes: Array.isArray(draft.stepNotes) ? draft.stepNotes : [],
       redactionCount: Number.isFinite(draft.redactionCount) ? draft.redactionCount : 0,
@@ -870,6 +888,10 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         reflow: store.getState().envReflow,
       }),
     getAnimationFrame: (targetEl) => motionStudio.getActiveFrameForElement(targetEl),
+    getCapturePropsDefault: () => store.getState().settings.captureComponentProps !== false,
+    getSmartContextBudget: () => store.getState().settings.smartContextBudget !== false,
+    getComponentProps: (targetEl, opts) => extractPropsSync(targetEl, opts),
+    loadComponentProps: (targetEl, opts) => extractPropsAsync(targetEl, opts),
     onSubmit: async (payload) => {
       store.setState({ mode: "idle", groupSelection: [], pendingRepro: null });
       reticle.renderGroupSelection([]);

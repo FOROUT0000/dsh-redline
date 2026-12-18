@@ -1609,6 +1609,92 @@
   flex-shrink: 0;
 }
 
+.rl-props-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--rl-recessed);
+  border: 1px solid var(--rl-border);
+  font-family: var(--rl-font-mono);
+  font-size: 10.5px;
+  min-width: 0;
+  flex-shrink: 0;
+  transition: opacity 0.14s ease;
+}
+
+.rl-props-strip.is-excluded {
+  opacity: 0.56;
+  border-style: dashed;
+}
+
+.rl-props-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rl-props-ident {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rl-props-title {
+  font-family: var(--rl-font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--rl-text-soft);
+  letter-spacing: 0.02em;
+}
+
+.rl-props-redact-badge {
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--rl-amber, #f59e0b);
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.rl-props-toggle {
+  padding: 1px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--rl-border);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font-family: var(--rl-font-sans);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rl-props-toggle.is-on {
+  color: var(--rl-emerald, #22c55e);
+  border-color: rgba(34, 197, 94, 0.38);
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.rl-props-line {
+  color: var(--rl-text);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.38;
+}
+
+.rl-props-k {
+  color: var(--rl-text-muted);
+  font-weight: 600;
+}
+
 /* @rl-chunk:pins */
 .rl-source-card {
   display: flex;
@@ -1627,6 +1713,22 @@
   justify-content: space-between;
   gap: 6px;
   min-width: 0;
+}
+
+.rl-source-props {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 3px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--rl-border);
+  font-family: var(--rl-font-mono);
+  font-size: 10.5px;
+}
+
+.rl-props-redact-note {
+  font-size: 9.5px;
+  color: var(--rl-amber, #f59e0b);
 }
 /* @rl-chunk-end */
 

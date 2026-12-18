@@ -712,6 +712,55 @@
   body.demo-agent-patched #plan-heading {
     color: #15803d;
   }
+  .upgrade-btn[data-variant="ghost"] {
+    background: transparent;
+    color: var(--brand-vermilion);
+    box-shadow: inset 0 0 0 1.5px rgba(200, 20, 36, 0.35);
+  }
+  .upgrade-btn[data-variant="outline"] {
+    background: var(--surface-card);
+    color: var(--ink-primary);
+    box-shadow: inset 0 0 0 1.5px var(--line-strong);
+  }
+  .upgrade-btn[data-size="sm"] {
+    height: 34px;
+    padding: 0 13px;
+    font-size: 13px;
+  }
+  .upgrade-btn[data-size="lg"] {
+    height: 46px;
+    padding: 0 24px;
+    font-size: 15.5px;
+  }
+  .upgrade-btn[data-loading="true"] {
+    opacity: 0.82;
+    cursor: progress;
+  }
+  .props-branch-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--line-hair);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--ink-muted);
+  }
+  .props-branch-btn {
+    border: 1px solid var(--line-strong);
+    background: var(--surface-subtle);
+    color: var(--ink-primary);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .props-branch-btn:hover {
+    border-color: var(--brand-vermilion);
+    color: var(--brand-vermilion);
+  }
 
   /* Box-Model & Spacing Strip */
   .layout-strip {
@@ -1375,8 +1424,15 @@
         </div>
 
         <div class="plan-cta-row">
-          <button class="upgrade-btn" id="hero-cta-btn" data-testid="upgrade-workspace-btn" type="button">Upgrade Workspace</button>
+          <button class="upgrade-btn" id="hero-cta-btn" data-testid="upgrade-workspace-btn" data-variant="solid" data-size="md" data-loading="false" type="button">Upgrade Workspace</button>
           <span style="font-size: 13px; color: var(--ink-muted);">Force :hover, :focus-visible, :active &amp; :disabled in Style Workbench</span>
+        </div>
+
+        <div class="props-branch-bar" id="demo-props-bar" aria-label="React dev props simulator">
+          <span>React props:</span>
+          <button class="props-branch-btn" id="prop-cycle-variant" type="button">variant="solid"</button>
+          <button class="props-branch-btn" id="prop-cycle-size" type="button">size="md"</button>
+          <button class="props-branch-btn" id="prop-toggle-loading" type="button">isLoading=false</button>
         </div>
       </article>
 
@@ -1634,6 +1690,7 @@
           smartContextBudget: true,
           autoCaptureErrors: true,
           groupByComponent: true,
+          captureComponentProps: true,
           tourSeen: true
         };
       }
@@ -1655,6 +1712,7 @@
         smartContextBudget: saved.smartContextBudget !== false,
         autoCaptureErrors: saved.autoCaptureErrors !== false,
         groupByComponent: saved.groupByComponent !== false,
+        captureComponentProps: saved.captureComponentProps !== false,
         keys: saved.keys || undefined,
         tourSeen: saved.tourDone !== false
       };
@@ -1842,6 +1900,7 @@
               smartContextBudget: payload.smartContextBudget !== undefined ? Boolean(payload.smartContextBudget) : prev.smartContextBudget,
               autoCaptureErrors: payload.autoCaptureErrors !== undefined ? Boolean(payload.autoCaptureErrors) : prev.autoCaptureErrors,
               groupByComponent: payload.groupByComponent !== undefined ? Boolean(payload.groupByComponent) : prev.groupByComponent,
+              captureComponentProps: payload.captureComponentProps !== undefined ? Boolean(payload.captureComponentProps) : prev.captureComponentProps,
               tourDone: payload.tourDone !== undefined ? Boolean(payload.tourDone) : prev.tourDone
             };
             localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
@@ -2176,14 +2235,56 @@
 
       const pageFiber = { type: PlaygroundPage, return: null };
       const billingSectionFiber = { type: BillingSection, return: pageFiber };
+      const noopDispatch = () => {};
       const planCardFiber = {
         type: PlanCard,
         _debugSource: { fileName: "src/components/PlanCard.tsx", lineNumber: 24, columnNumber: 5 },
+        _debugHookTypes: ["useState", "useState"],
+        memoizedProps: {
+          plan: "atelier-team",
+          seats: 12,
+          billingCycle: "annual",
+          items: ["CSS Diff Engine", "Optical Box-Model", "Vector Canvas"],
+          apiKey: "dsh_live_9f3a8c2e41b7",
+          customerEmail: "billing@atelier-demo.dev",
+        },
+        memoizedState: {
+          memoizedState: "annual",
+          debugLabel: "billingCycle",
+          queue: { pending: null, dispatch: noopDispatch },
+          next: {
+            memoizedState: false,
+            debugLabel: "confirmOpen",
+            queue: { pending: null, dispatch: noopDispatch },
+            next: null,
+          },
+        },
         return: billingSectionFiber,
       };
+      const btnState = { variant: "solid", size: "md", isLoading: false };
       const upgradeButtonFiber = {
         type: UpgradeButton,
         _debugSource: { fileName: "src/components/UpgradeButton.tsx", lineNumber: 42, columnNumber: 9 },
+        _debugHookTypes: ["useState", "useState"],
+        memoizedProps: {
+          variant: btnState.variant,
+          size: btnState.size,
+          isLoading: btnState.isLoading,
+          items: ["CSS Diff Engine", "Optical Box-Model", "Vector Canvas"],
+          apiKey: "dsh_live_9f3a8c2e41b7",
+          customerEmail: "billing@atelier-demo.dev",
+        },
+        memoizedState: {
+          memoizedState: "annual",
+          debugLabel: "billingCycle",
+          queue: { pending: null, dispatch: noopDispatch },
+          next: {
+            memoizedState: false,
+            debugLabel: "confirmOpen",
+            queue: { pending: null, dispatch: noopDispatch },
+            next: null,
+          },
+        },
         return: planCardFiber,
       };
 
@@ -2198,6 +2299,46 @@
       }
 
       const heroBtn = document.getElementById("hero-cta-btn");
+      const varBtn = document.getElementById("prop-cycle-variant");
+      const sizeBtn = document.getElementById("prop-cycle-size");
+      const loadBtn = document.getElementById("prop-toggle-loading");
+      function syncUpgradeButtonProps() {
+        upgradeButtonFiber.memoizedProps = {
+          ...upgradeButtonFiber.memoizedProps,
+          variant: btnState.variant,
+          size: btnState.size,
+          isLoading: btnState.isLoading,
+        };
+        if (heroBtn) {
+          heroBtn.dataset.variant = btnState.variant;
+          heroBtn.dataset.size = btnState.size;
+          heroBtn.dataset.loading = String(btnState.isLoading);
+          heroBtn.textContent = btnState.isLoading ? "Upgrading…" : "Upgrade Workspace";
+        }
+        if (varBtn) varBtn.textContent = `variant="${btnState.variant}"`;
+        if (sizeBtn) sizeBtn.textContent = `size="${btnState.size}"`;
+        if (loadBtn) loadBtn.textContent = `isLoading=${btnState.isLoading}`;
+      }
+      if (varBtn) {
+        const variants = ["solid", "ghost", "outline"];
+        varBtn.addEventListener("click", () => {
+          btnState.variant = variants[(variants.indexOf(btnState.variant) + 1) % variants.length];
+          syncUpgradeButtonProps();
+        });
+      }
+      if (sizeBtn) {
+        const sizes = ["md", "sm", "lg"];
+        sizeBtn.addEventListener("click", () => {
+          btnState.size = sizes[(sizes.indexOf(btnState.size) + 1) % sizes.length];
+          syncUpgradeButtonProps();
+        });
+      }
+      if (loadBtn) {
+        loadBtn.addEventListener("click", () => {
+          btnState.isLoading = !btnState.isLoading;
+          syncUpgradeButtonProps();
+        });
+      }
       if (heroBtn) {
         heroBtn.__reactFiber$demo = {
           type: "button",
@@ -2228,14 +2369,40 @@
       }
 
       const vueBoard = { type: { __name: "ReleaseBoard", __file: "src/views/ReleaseBoard.vue" }, parent: null };
-      const vueChecklist = { type: { __name: "ReleaseChecklist", __file: "src/components/ReleaseChecklist.vue" }, parent: vueBoard };
-      const vueRow = { type: { __name: "ChecklistRow", __file: "src/components/ChecklistRow.vue" }, parent: vueChecklist };
+      const vueChecklist = {
+        type: { __name: "ReleaseChecklist", __file: "src/components/ReleaseChecklist.vue" },
+        props: {
+          env: "staging",
+          showResolved: false,
+          items: ["Header Navigation Alignment", "Checkout Button Hover Elevation", "Mobile 390px Drawer Rhythm"],
+        },
+        setupState: {
+          filterMode: { __v_isRef: true, value: "open" },
+          authToken: { __v_isRef: true, value: "eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYWRtaW4ifQ.demo" },
+        },
+        parent: vueBoard,
+      };
+      const vueRowMeta = {
+        "check-item-1": { status: "ready", index: 0, priority: "high" },
+        "check-item-2": { status: "in-review", index: 1, priority: "medium" },
+        "check-item-3": { status: "verify", index: 2, priority: "high" },
+      };
 
       const releaseCard = document.getElementById("release-card");
       if (releaseCard) releaseCard.__vueParentComponent = vueChecklist;
       for (const id of ["check-item-1", "check-item-2", "check-item-3"]) {
         const node = document.getElementById(id);
-        if (node) node.__vueParentComponent = vueRow;
+        if (node) {
+          node.__vueParentComponent = {
+            type: { __name: "ChecklistRow", __file: "src/components/ChecklistRow.vue" },
+            props: { ...vueRowMeta[id], env: "staging", items: vueChecklist.props.items },
+            setupState: {
+              expanded: { __v_isRef: true, value: false },
+              authToken: { __v_isRef: true, value: "eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYWRtaW4ifQ.demo" },
+            },
+            parent: vueChecklist,
+          };
+        }
       }
 
       const svelteStripParent = {

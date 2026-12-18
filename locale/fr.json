@@ -826,5 +826,12 @@
   "motionRibbonCatch": "Capturer Suiv.",
   "motionRibbonCatchHint": "Déclenchez un tooltip, modal ou transition pour le figer à mi-course",
   "motionRibbonSlow": "Ralenti",
-  "motionRibbonSlowHint": "Animations de la page à {rate} · Touche M pour le curseur"
+  "motionRibbonSlowHint": "Animations de la page à {rate} · Touche M pour le curseur",
+  "propsSnapTitle": "Props / State",
+  "propsSnapProps": "props",
+  "propsSnapState": "state",
+  "propsSnapRedacted": "{n} masqués",
+  "propsSnapOn": "Joint",
+  "propsSnapOff": "Exclu",
+  "propsSnapToggleTip": "Inclure les props et états assainis du composant dans le handoff"
 }

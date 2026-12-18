@@ -49,6 +49,7 @@ const CORE_MODULES = [
 const FEATURE_CHUNKS = {
   pins: [
     "core/color-a11y.js",
+    "core/component-props.js",
     "ui/pin-ledger.js",
     "ui/pin-inspector.js",
   ],

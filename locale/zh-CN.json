@@ -826,5 +826,12 @@
   "motionRibbonCatch": "捕获下一个",
   "motionRibbonCatchHint": "触发提示框、弹窗或过渡即可在中途自动冻结",
   "motionRibbonSlow": "慢动作",
-  "motionRibbonSlowHint": "页面动画正以 {rate} 运行 · 按 M 打开时间轴"
+  "motionRibbonSlowHint": "页面动画正以 {rate} 运行 · 按 M 打开时间轴",
+  "propsSnapTitle": "Props / State",
+  "propsSnapProps": "props",
+  "propsSnapState": "state",
+  "propsSnapRedacted": "已脱敏 {n} 项",
+  "propsSnapOn": "已附带",
+  "propsSnapOff": "已排除",
+  "propsSnapToggleTip": "在交付上下文中附带脱敏后的组件 props 与 state"
 }

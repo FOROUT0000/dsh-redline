@@ -18,7 +18,9 @@ const QUICK_TEMPLATE_DEFS = [
   { id: "responsive", labelKey: "tmplMobileLabel", fallbackLabel: "Mobile wrap", textKey: "tmplMobileText", fallbackText: "Check mobile wrapping and prevent horizontal overflow." },
 ];
 
-export function createComposer(root, { t, lang, getSimState, getAnimationFrame, mountReproCard, onSubmit, onCancel, onRecordRepro, onInstantReplay, onCopyTrace, onHighlightSelector, onClearHighlight }) {
+const fmtPropEntries = (list) => (Array.isArray(list) ? list.map((e) => `${e.key}=${e.value}`).join(", ") : "");
+
+export function createComposer(root, { t, lang, getSimState, getAnimationFrame, getCapturePropsDefault, getSmartContextBudget, getComponentProps, loadComponentProps, mountReproCard, onSubmit, onCancel, onRecordRepro, onInstantReplay, onCopyTrace, onHighlightSelector, onClearHighlight }) {
   let card = null;
   let cleanupDrag = null;
   let recognition = null;
@@ -77,6 +79,14 @@ export function createComposer(root, { t, lang, getSimState, getAnimationFrame, 
     let attachedSimState = typeof getSimState === "function" ? getSimState() : null;
     let attachedAnimFrame =
       animationFrame || (typeof getAnimationFrame === "function" ? getAnimationFrame(anchorEl) : null);
+    const smartBudgetOn = typeof getSmartContextBudget !== "function" || getSmartContextBudget();
+    const defaultIncludeProps = typeof getCapturePropsDefault !== "function" || getCapturePropsDefault();
+    let detectedPropsSnap =
+      !isGroup && typeof getComponentProps === "function"
+        ? getComponentProps(anchorEl, { smartContextBudget: smartBudgetOn })
+        : null;
+    let includePropsSnap = Boolean(detectedPropsSnap && defaultIncludeProps);
+    let userToggledProps = false;
 
     card = el("section", { class: "rl-card", role: "dialog", "aria-label": t("composerTitle", "New Redline Note") });
 
@@ -120,6 +130,69 @@ export function createComposer(root, { t, lang, getSimState, getAnimationFrame, 
               : null,
         ])
       );
+    }
+
+    const propsSlot = el("div");
+    if (!isGroup) body.appendChild(propsSlot);
+
+    function renderPropsStrip() {
+      clear(propsSlot);
+      if (!detectedPropsSnap) return;
+      const propsSummary = fmtPropEntries(detectedPropsSnap.props);
+      const stateSummary = fmtPropEntries(detectedPropsSnap.state);
+      if (!propsSummary && !stateSummary) return;
+      propsSlot.appendChild(
+        el("div", { class: `rl-props-strip${includePropsSnap ? "" : " is-excluded"}` }, [
+          el("div", { class: "rl-props-head" }, [
+            el("div", { class: "rl-props-ident" }, [
+              el("span", { class: "rl-props-title", text: t("propsSnapTitle", "Props / State") }),
+              detectedPropsSnap.redactedCount > 0
+                ? el("span", {
+                    class: "rl-props-redact-badge",
+                    text: t("propsSnapRedacted", "{n} redacted", { n: detectedPropsSnap.redactedCount }),
+                  })
+                : null,
+            ]),
+            el("button", {
+              class: `rl-props-toggle${includePropsSnap ? " is-on" : ""}`,
+              type: "button",
+              "data-rl-action": "toggle-props-snap",
+              "aria-pressed": includePropsSnap ? "true" : "false",
+              title: t("propsSnapToggleTip", "Include sanitized component props & state in handoff"),
+              text: includePropsSnap ? t("propsSnapOn", "Attached") : t("propsSnapOff", "Excluded"),
+              onClick: () => {
+                userToggledProps = true;
+                includePropsSnap = !includePropsSnap;
+                renderPropsStrip();
+              },
+            }),
+          ]),
+          propsSummary
+            ? el("div", { class: "rl-props-line", title: propsSummary }, [
+                el("span", { class: "rl-props-k", text: `${t("propsSnapProps", "props")}: ` }),
+                el("span", { text: propsSummary }),
+              ])
+            : null,
+          stateSummary
+            ? el("div", { class: "rl-props-line", title: stateSummary }, [
+                el("span", { class: "rl-props-k", text: `${t("propsSnapState", "state")}: ` }),
+                el("span", { text: stateSummary }),
+              ])
+            : null,
+        ])
+      );
+    }
+
+    if (!isGroup && !detectedPropsSnap && typeof loadComponentProps === "function") {
+      const activeCard = card;
+      void Promise.resolve(loadComponentProps(anchorEl, { smartContextBudget: smartBudgetOn }))
+        .then((snap) => {
+          if (!snap || card !== activeCard) return;
+          detectedPropsSnap = snap;
+          if (!userToggledProps) includePropsSnap = defaultIncludeProps;
+          renderPropsStrip();
+        })
+        .catch(() => {});
     }
 
     // Scope row: pseudo toggle + spacing context toggle
@@ -539,6 +612,7 @@ export function createComposer(root, { t, lang, getSimState, getAnimationFrame, 
         reference: attachedReference || null,
         simState: attachedSimState || null,
         animationFrame: attachedAnimFrame || null,
+        componentSnapshot: includePropsSnap ? detectedPropsSnap : null,
         preserveBaseline: Boolean(preserveBaseline),
         relX,
         relY,
@@ -582,12 +656,13 @@ export function createComposer(root, { t, lang, getSimState, getAnimationFrame, 
       textarea.value = draftComment;
       updateCharMeter();
     }
+    renderPropsStrip();
     renderReferenceStrip();
     renderSimStrip();
     renderAnimStrip();
     renderRepro();
 
-    const hasExtraStrip = Boolean(attachedReference || attachedSimState || attachedAnimFrame);
+    const hasExtraStrip = Boolean(attachedReference || attachedSimState || attachedAnimFrame || detectedPropsSnap);
     const cardW = attachedRepro ? 396 : 356;
     const cardMaxH = Math.min(
       attachedRepro ? 536 : hasExtraStrip ? 476 : 380,

@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   smartContextBudget: true,
   autoCaptureErrors: true,
   groupByComponent: true,
+  captureComponentProps: true,
   viewportPresets: [390, 768, 1280, 1440],
   hotkeys: {
     comment: "c",
@@ -130,6 +131,7 @@ function mergeNormalizedSettings(base, patch = {}) {
   merged.smartContextBudget = typeof merged.smartContextBudget === "boolean" ? merged.smartContextBudget : true;
   merged.autoCaptureErrors = typeof merged.autoCaptureErrors === "boolean" ? merged.autoCaptureErrors : true;
   merged.groupByComponent = typeof merged.groupByComponent === "boolean" ? merged.groupByComponent : true;
+  merged.captureComponentProps = typeof merged.captureComponentProps === "boolean" ? merged.captureComponentProps : true;
   if (src.tourDone !== undefined && src.tourSeen === undefined) {
     merged.tourSeen = Boolean(src.tourDone);
   }
@@ -164,6 +166,7 @@ export function settingsEqual(a, b) {
     Boolean(a.smartContextBudget) !== Boolean(b.smartContextBudget) ||
     Boolean(a.autoCaptureErrors) !== Boolean(b.autoCaptureErrors) ||
     Boolean(a.groupByComponent) !== Boolean(b.groupByComponent) ||
+    Boolean(a.captureComponentProps) !== Boolean(b.captureComponentProps) ||
     Boolean(a.tourSeen) !== Boolean(b.tourSeen)
   ) {
     return false;

@@ -826,5 +826,12 @@
   "motionRibbonCatch": "Capturar Próx.",
   "motionRibbonCatchHint": "Dispare um tooltip, modal ou transição para congelar no meio do frame",
   "motionRibbonSlow": "Câmera Lenta",
-  "motionRibbonSlowHint": "Animações da página em {rate} · Pressione M para o scrubber"
+  "motionRibbonSlowHint": "Animações da página em {rate} · Pressione M para o scrubber",
+  "propsSnapTitle": "Props / State",
+  "propsSnapProps": "props",
+  "propsSnapState": "state",
+  "propsSnapRedacted": "{n} ocultados",
+  "propsSnapOn": "Anexado",
+  "propsSnapOff": "Omitido",
+  "propsSnapToggleTip": "Anexar snapshot sanitizado de props e state no handoff"
 }

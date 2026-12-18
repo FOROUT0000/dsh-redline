@@ -826,5 +826,12 @@
   "motionRibbonCatch": "次を自動停止",
   "motionRibbonCatchHint": "ツールチップ・モーダル・トランジションを操作すると自動で途中停止します",
   "motionRibbonSlow": "スロー再生",
-  "motionRibbonSlowHint": "ページアニメーションを {rate} で再生中 · M でスクラバー表示"
+  "motionRibbonSlowHint": "ページアニメーションを {rate} で再生中 · M でスクラバー表示",
+  "propsSnapTitle": "Props / State",
+  "propsSnapProps": "props",
+  "propsSnapState": "state",
+  "propsSnapRedacted": "{n} 件マスク",
+  "propsSnapOn": "添付",
+  "propsSnapOff": "除外",
+  "propsSnapToggleTip": "機密を除去したコンポーネントの props / state を受け渡しに含める"
 }

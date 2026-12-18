@@ -826,5 +826,12 @@
   "motionRibbonCatch": "Capturar Sig.",
   "motionRibbonCatchHint": "Activa un tooltip, modal o transición para congelarlo a mitad",
   "motionRibbonSlow": "Cámara Lenta",
-  "motionRibbonSlowHint": "Animaciones de la página a {rate} · Pulsa M para el scrubber"
+  "motionRibbonSlowHint": "Animaciones de la página a {rate} · Pulsa M para el scrubber",
+  "propsSnapTitle": "Props / State",
+  "propsSnapProps": "props",
+  "propsSnapState": "state",
+  "propsSnapRedacted": "{n} ocultados",
+  "propsSnapOn": "Adjunto",
+  "propsSnapOff": "Excluido",
+  "propsSnapToggleTip": "Incluir props y state sanitizados del componente en la entrega"
 }

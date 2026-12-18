@@ -826,5 +826,12 @@
   "motionRibbonCatch": "Nächste fangen",
   "motionRibbonCatchHint": "Tooltip, Modal oder Übergang auslösen, um ihn mittig einzufrieren",
   "motionRibbonSlow": "Zeitlupe",
-  "motionRibbonSlowHint": "Seitenanimationen laufen mit {rate} · M für Zeitachse"
+  "motionRibbonSlowHint": "Seitenanimationen laufen mit {rate} · M für Zeitachse",
+  "propsSnapTitle": "Props / State",
+  "propsSnapProps": "props",
+  "propsSnapState": "state",
+  "propsSnapRedacted": "{n} geschwärzt",
+  "propsSnapOn": "Angehängt",
+  "propsSnapOff": "Ausgelassen",
+  "propsSnapToggleTip": "Bereinigte Komponenten-Props & State im Handoff mitgeben"
 }

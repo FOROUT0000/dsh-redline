@@ -826,5 +826,12 @@
   "motionRibbonCatch": "Поймать след.",
   "motionRibbonCatchHint": "Запустите тултип, модал или переход для заморозки в середине",
   "motionRibbonSlow": "Слоу-мо",
-  "motionRibbonSlowHint": "Анимации страницы идут на {rate} · Нажмите M для шкалы"
+  "motionRibbonSlowHint": "Анимации страницы идут на {rate} · Нажмите M для шкалы",
+  "propsSnapTitle": "Props / State",
+  "propsSnapProps": "props",
+  "propsSnapState": "state",
+  "propsSnapRedacted": "скрыто: {n}",
+  "propsSnapOn": "Прикреплено",
+  "propsSnapOff": "Исключено",
+  "propsSnapToggleTip": "Прикреплять очищенный снимок props и state компонента в handoff"
 }

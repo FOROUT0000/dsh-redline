@@ -826,5 +826,12 @@
   "motionRibbonCatch": "Catch Next",
   "motionRibbonCatchHint": "Trigger a tooltip, modal or transition to auto-freeze mid-frame",
   "motionRibbonSlow": "Slow-Mo",
-  "motionRibbonSlowHint": "Page animations running at {rate} · Press M for scrubber"
+  "motionRibbonSlowHint": "Page animations running at {rate} · Press M for scrubber",
+  "propsSnapTitle": "Props / State",
+  "propsSnapProps": "props",
+  "propsSnapState": "state",
+  "propsSnapRedacted": "{n} redacted",
+  "propsSnapOn": "Attached",
+  "propsSnapOff": "Excluded",
+  "propsSnapToggleTip": "Include sanitized component props & state in handoff"
 }
