@@ -11,6 +11,7 @@ export const FEATURE_CHUNKS = Object.freeze([
   "repro",
   "diff",
   "reference",
+  "motion",
 ]);
 
 export const LOCALE_CHUNKS = Object.freeze([

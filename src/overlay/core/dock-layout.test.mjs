@@ -128,6 +128,10 @@ test("dock-layout: overflow activity tracks active tools and pending visual diff
     hasActiveTool: true,
     hasPendingDiff: false,
   });
+  assert.deepEqual(getOverflowActivity({ motionActive: true }), {
+    hasActiveTool: true,
+    hasPendingDiff: false,
+  });
 });
 
 test("dock-layout: clamps anchored popovers cleanly within narrow viewports", () => {

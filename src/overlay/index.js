@@ -26,7 +26,6 @@ import {
   withOriginalElementState,
   resolveBaselineDataUrl,
 } from "./core/baseline-diff-meta.js";
-import { applyAuditFixLive } from "./core/color-a11y.js";
 import { createChunkLoader } from "./core/chunk-loader.js";
 import {
   releaseReproMedia,
@@ -55,6 +54,7 @@ import {
   serializeSimStateForTransport,
   isEnvSimActive,
 } from "./core/state-simulator-meta.js";
+import { serializeAnimationFrameForTransport } from "./core/animation-meta.js";
 
 const THEMES = ["dark", "light", "hc"];
 
@@ -503,6 +503,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
           repro: p.repro ? serializeReproIfLoaded(p.repro) : null,
           reference: p.reference ? serializeReferenceForTransport(p.reference) : null,
           simState: p.simState ? serializeSimStateForTransport(p.simState) : null,
+          animationFrame: p.animationFrame ? serializeAnimationFrameForTransport(p.animationFrame) : null,
           viewportWidth: Number.isFinite(Number(p.viewportWidth)) && Number(p.viewportWidth) > 0 ? Math.round(Number(p.viewportWidth)) : null,
           responsive: p.responsive || null,
           utilityDiff: p.utilityDiff || null,
@@ -740,6 +741,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       responsive: draft.responsive || null,
       utilityDiff: draft.utilityDiff || null,
       tokenDriftPlan: draft.tokenDriftPlan || null,
+      animationFrame: draft.animationFrame || null,
       resolved: false,
       relX: draft.relX ?? 0.92,
       relY: draft.relY ?? 0.14,
@@ -867,6 +869,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         envSim: store.getState().envSim,
         reflow: store.getState().envReflow,
       }),
+    getAnimationFrame: (targetEl) => motionStudio.getActiveFrameForElement(targetEl),
     onSubmit: async (payload) => {
       store.setState({ mode: "idle", groupSelection: [], pendingRepro: null });
       reticle.renderGroupSelection([]);
@@ -1007,9 +1010,15 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
 
   const liveFixReverts = new Map();
 
+  function runApplyAuditFixLive(target, fix) {
+    if (!chunkLoader.hasModule("core/color-a11y.js")) return null;
+    const mod = chunkLoader.requireModule("core/color-a11y.js");
+    return typeof mod?.applyAuditFixLive === "function" ? mod.applyAuditFixLive(target, fix) : null;
+  }
+
   function previewAuditFix(target, finding) {
     if (!target || !finding || !finding.fix) return () => {};
-    return applyAuditFixLive(target, finding.fix).revert;
+    return runApplyAuditFixLive(target, finding.fix)?.revert || (() => {});
   }
 
   function registerLiveFixUndo(pin, entry, toastMsg) {
@@ -1036,7 +1045,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         captureElementCrop(target, getCaptureOptions({ flushPaint: true })).catch(() => null)
       ).catch(() => null);
     }
-    const applied = applyAuditFixLive(target, finding.fix);
+    const applied = runApplyAuditFixLive(target, finding.fix) || { edits: {}, changes: [], revert: () => {} };
     const { prop, after, summary } = finding.fix;
 
     reticle.hide();
@@ -1508,8 +1517,10 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
             liveEntry.reapply();
             liveFixReverts.set(id, liveEntry);
           } else if (liveEntry && liveEntry.target && liveEntry.fix) {
-            const reapplied = applyAuditFixLive(liveEntry.target, liveEntry.fix);
-            liveFixReverts.set(id, { target: liveEntry.target, fix: liveEntry.fix, revert: reapplied.revert });
+            const reapplied = runApplyAuditFixLive(liveEntry.target, liveEntry.fix);
+            if (reapplied) {
+              liveFixReverts.set(id, { target: liveEntry.target, fix: liveEntry.fix, revert: reapplied.revert });
+            }
           }
           store.restorePin(removed.pin, removed.index);
           persistAnnotations();
@@ -1659,6 +1670,46 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       store.setState({ mode: "comment", selectedPinId: null, activeDiffId: null });
       toasts.show(t("refAnnotateHint", "Reference locked · Click any misaligned element to drop a pin"));
     },
+    toggleMotionInspector() {
+      motionStudio.toggle();
+    },
+    openMotionInspector() {
+      motionStudio.open();
+    },
+    closeMotionInspector() {
+      motionStudio.close();
+    },
+    resetMotionInspector() {
+      motionStudio.reset();
+    },
+    freezeAndPick() {
+      composer.close();
+      styleInspector.close(true);
+      pinInspector.close();
+      visualDiff.close();
+      reticle.hide();
+      store.setState({ mode: "comment", selectedPinId: null, activeDiffId: null, viewportMenuOpen: false, moreMenuOpen: false });
+      toasts.show(t("motionPickHint", "Animations frozen · Click any element to pin the glitch frame"));
+    },
+    pinFrozenAnimation(payload) {
+      if (!payload || !payload.target) return;
+      const target = payload.target;
+      composer.close();
+      styleInspector.close(true);
+      pinInspector.close();
+      visualDiff.close();
+      reticle.hide();
+      lockedRefEl = target;
+      snapshotClickErrors();
+      const rect = typeof target.getBoundingClientRect === "function" ? target.getBoundingClientRect() : null;
+      composer.open({
+        target,
+        clickPoint: rect ? { x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.5 } : null,
+        reference: referenceOverlay.getAnnotationMetaForElement(target),
+        animationFrame: payload.frame || null,
+      });
+    },
+    showToast: (msg, opts) => toasts.show(msg, opts),
     findBaselineForPin: (pin) => findBaselineForPin(store.getState().baselines, pin),
     highlightElement(target) {
       if (target) reticle.showHover(target, { rulerOn: true });
@@ -1992,6 +2043,68 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         referenceOverlayInst.destroy();
         referenceOverlayInst = null;
       }
+    },
+  };
+
+  // Lazy Animation Inspector & Slow-Motion Studio ("motion" chunk)
+  const motionMod = lazyMod("motion", "ui/animation-studio.js", (m) =>
+    m.createAnimationStudio(root, {
+      t,
+      actions,
+      onStateChange: (nextMotion) => {
+        if (destroyed) return;
+        store.setState({
+          motionOpen: Boolean(nextMotion.open),
+          motionState: {
+            paused: Boolean(nextMotion.paused),
+            rate: Number(nextMotion.rate) || 1,
+            catchNext: Boolean(nextMotion.catchNext),
+            activeCount: Number(nextMotion.activeCount) || 0,
+            isModified: Boolean(nextMotion.isModified),
+          },
+        });
+      },
+    })
+  );
+
+  const motionStudio = {
+    open() {
+      const ready = motionMod.sync();
+      if (ready) return ready.open();
+      store.setState({ motionOpen: true });
+      void motionMod.load().then((inst) => {
+        if (destroyed) return;
+        if (!inst) store.setState({ motionOpen: false });
+        else if (store.getState().motionOpen) inst.open();
+      });
+    },
+    close() {
+      store.setState({ motionOpen: false });
+      motionMod.get()?.close();
+    },
+    toggle() {
+      const ready = motionMod.sync();
+      if (ready) return ready.toggle();
+      if (store.getState().motionOpen) motionStudio.close();
+      else motionStudio.open();
+    },
+    reset() {
+      const cur = motionMod.get();
+      if (cur) cur.reset();
+      else store.setState({ motionState: { paused: false, rate: 1, catchNext: false, activeCount: 0, isModified: false } });
+    },
+    setRate: (rate) => motionMod.sync()?.setRate(rate) ?? motionMod.load().then((i) => (!destroyed ? i?.setRate(rate) : null)),
+    setPaused: (p) => motionMod.sync()?.setPaused(p) ?? motionMod.load().then((i) => (!destroyed ? i?.setPaused(p) : null)),
+    scrubTo: (ms) => motionMod.sync()?.scrubTo(ms) ?? null,
+    stepFrames: (n) => motionMod.sync()?.stepFrames(n) ?? null,
+    getActiveFrameForElement: (elTarget) => motionMod.get()?.getActiveFrameForElement(elTarget) || null,
+    isOpen: () => Boolean(motionMod.get()?.isOpen()),
+    refresh() {
+      if (motionMod.get()?.isOpen()) motionMod.get().refresh();
+    },
+    destroy() {
+      motionMod.get()?.destroy();
+      motionMod.clear();
     },
   };
   async function waitTwoFrames() {
@@ -2410,6 +2523,9 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       ) {
         ev.preventDefault();
         actions.exitMode();
+      } else if (state.motionOpen) {
+        ev.preventDefault();
+        motionStudio.close();
       } else if (state.referenceOpen) {
         ev.preventDefault();
         store.setState({ referenceOpen: false });
@@ -2440,6 +2556,9 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     } else if (hotkeyMatches(ev, hk.reference || "o")) {
       ev.preventDefault();
       actions.toggleReferenceOverlay();
+    } else if (hotkeyMatches(ev, hk.motion || "m")) {
+      ev.preventDefault();
+      actions.toggleMotionInspector();
     } else if (hotkeyMatches(ev, hk.states || "s")) {
       ev.preventDefault();
       actions.toggleEnvMenu();
@@ -2485,6 +2604,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     pinInspector.refresh();
     visualDiff.refresh();
     referenceOverlay.refresh();
+    motionStudio.refresh();
     tour.refresh();
   }
   onLocaleRegistered = refreshAllUi;
@@ -2699,7 +2819,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     }
   }
 
-  const IDLE_WARM_CHUNKS = ["pins", "audit", "reference", "style", "repro", "draw", "diff"];
+  const IDLE_WARM_CHUNKS = ["pins", "audit", "reference", "motion", "style", "repro", "draw", "diff"];
   let idleWarmTimer = null;
   let idleWarmHandle = null;
 
@@ -2755,6 +2875,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     visualDiff,
     reproRecorder,
     referenceOverlay,
+    motionStudio,
     pageEnv,
     errorMonitor,
     instantReplay,
@@ -2780,6 +2901,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       pageEnv.destroy();
       reproRecorder.destroy();
       referenceOverlay.destroy();
+      motionStudio.destroy();
       stopDeliveredPoll();
       revealRoot();
       unsubIframePick();

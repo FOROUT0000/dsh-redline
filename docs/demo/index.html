@@ -1155,6 +1155,81 @@
     display: flex;
   }
 
+  /* Animation & Slow-Mo Glitch Lab */
+  @keyframes demoPulseOrb {
+    0%, 100% { transform: scale(1); opacity: 0.95; box-shadow: 0 0 0 0 rgba(200, 20, 36, 0.45); }
+    50% { transform: scale(1.18); opacity: 0.65; box-shadow: 0 0 0 10px rgba(200, 20, 36, 0); }
+  }
+  @keyframes demoTooltipGlitch {
+    0% { opacity: 0; transform: translateY(14px) scale(0.92); }
+    45% { opacity: 0.68; transform: translateY(-14px) skewX(-6deg) scale(1.07); }
+    72% { opacity: 0.92; transform: translateY(4px) skewX(2deg) scale(0.98); }
+    100% { opacity: 1; transform: translateY(0) skewX(0deg) scale(1); }
+  }
+  .motion-stage {
+    position: relative;
+    min-height: 76px;
+    padding: 12px 14px;
+    border-radius: 11px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--line-hair);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 12px;
+    overflow: visible;
+  }
+  .motion-orb-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink-primary);
+  }
+  .motion-orb {
+    width: 11px;
+    height: 11px;
+    border-radius: 999px;
+    background: var(--brand-vermilion);
+    animation: demoPulseOrb 1.8s ease-in-out infinite;
+    flex-shrink: 0;
+  }
+  .motion-glitch-tooltip {
+    padding: 9px 12px;
+    border-radius: 10px;
+    background: #14161b;
+    color: #f6f4ef;
+    border: 1px solid rgba(240, 77, 58, 0.45);
+    font-size: 12px;
+    font-weight: 500;
+    box-shadow: 0 10px 24px -8px rgba(0, 0, 0, 0.35);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .motion-glitch-tooltip.is-playing {
+    pointer-events: auto;
+    animation: demoTooltipGlitch 700ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+  }
+  .motion-slide-pill {
+    padding: 8px 12px;
+    border-radius: 9px;
+    background: var(--surface-card);
+    border: 1px solid var(--line-strong);
+    color: var(--ink-primary);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    transform: translateX(0);
+    opacity: 1;
+    transition: transform 650ms cubic-bezier(0.22, 1, 0.36, 1), opacity 650ms ease;
+  }
+  .motion-slide-pill.is-shifted {
+    transform: translateX(48px) rotate(-3deg);
+    opacity: 0.45;
+  }
+
   @media (max-width: 900px) {
     .hero, .workspace-grid, .repro-lab-grid { grid-template-columns: 1fr; }
     .layout-strip, .qa-grid { grid-template-columns: 1fr; }
@@ -1389,6 +1464,30 @@
           <button class="repro-trigger-btn is-ghost" id="repro-popover-close" type="button" style="height:26px;padding:0 9px;font-size:11.5px;">Close</button>
         </div>
       </article>
+
+      <article class="repro-lab-card" id="motion-glitch-card" data-testid="motion-glitch-card" style="grid-column: 1 / -1;">
+        <div>
+          <h3>Animation &amp; Slow-Motion Glitch Lab (Web Animations API)</h3>
+          <p>Press <strong>M</strong> to open the Animation Inspector, slow page playback to <strong>0.25× / 0.1×</strong> or arm <strong>Catch Next</strong>, then trigger the tooltip overshoot glitch below to freeze and scrub the broken 45% mid-frame.</p>
+        </div>
+        <div class="repro-lab-controls">
+          <button class="repro-trigger-btn" id="motion-glitch-btn" data-testid="motion-glitch-trigger" type="button">Play Tooltip Glitch (700ms)</button>
+          <button class="repro-trigger-btn is-ghost" id="motion-slide-btn" data-testid="motion-slide-trigger" type="button">Toggle CSS Transition</button>
+          <button class="repro-trigger-btn is-ghost" id="motion-studio-launch" type="button">Open Animation Inspector (M)</button>
+        </div>
+        <div class="motion-stage">
+          <span class="motion-orb-badge">
+            <span class="motion-orb" id="motion-pulse-orb" aria-hidden="true"></span>
+            <span>Live @keyframes pulse</span>
+          </span>
+          <div class="motion-glitch-tooltip" id="motion-glitch-tooltip" data-testid="motion-glitch-tooltip" role="tooltip">
+            Tooltip skews &amp; overshoots at 45% mid-frame
+          </div>
+          <div class="motion-slide-pill" id="motion-slide-pill" data-testid="motion-slide-pill">
+            transform · 650ms ease-out
+          </div>
+        </div>
+      </article>
     </div>
   </section>
 
@@ -1486,6 +1585,7 @@
       <div class="key-item"><span>Multi-Element Group</span><kbd>G</kbd></div>
       <div class="key-item"><span>Optical Ruler</span><kbd>R</kbd></div>
       <div class="key-item"><span>A11y &amp; Overflow Audit</span><kbd>A</kbd></div>
+      <div class="key-item"><span>Animation Inspector &amp; Slow-Mo</span><kbd>M</kbd></div>
       <div class="key-item"><span>Pin Ledger Drawer</span><kbd>L</kbd></div>
       <div class="key-item"><span>Hide / Show Pins</span><kbd>H</kbd></div>
     </div>
@@ -1998,6 +2098,31 @@
           setTimeout(() => setPopoverOpen(true), 180);
           setTimeout(() => setPopoverOpen(false), 270);
           setTimeout(() => setPopoverOpen(true), 360);
+        });
+      }
+
+      // Animation & Slow-Motion Glitch Lab triggers
+      const glitchBtn = document.getElementById("motion-glitch-btn");
+      const glitchTooltip = document.getElementById("motion-glitch-tooltip");
+      const slideBtn = document.getElementById("motion-slide-btn");
+      const slidePill = document.getElementById("motion-slide-pill");
+      const motionLaunch = document.getElementById("motion-studio-launch");
+
+      if (glitchBtn && glitchTooltip) {
+        glitchBtn.addEventListener("click", () => {
+          glitchTooltip.classList.remove("is-playing");
+          void glitchTooltip.offsetWidth;
+          glitchTooltip.classList.add("is-playing");
+        });
+      }
+      if (slideBtn && slidePill) {
+        slideBtn.addEventListener("click", () => {
+          slidePill.classList.toggle("is-shifted");
+        });
+      }
+      if (motionLaunch) {
+        motionLaunch.addEventListener("click", () => {
+          window.__LR_OVERLAY__?.actions?.openMotionInspector?.();
         });
       }
     })();

@@ -123,6 +123,8 @@ export function getOverflowActivity({
   rulerOn = false,
   referenceOpen = false,
   referenceActive = false,
+  motionOpen = false,
+  motionActive = false,
   pinsHidden = false,
   activeDiffId = null,
   baselineCount = 0,
@@ -134,6 +136,8 @@ export function getOverflowActivity({
       rulerOn ||
       referenceOpen ||
       referenceActive ||
+      motionOpen ||
+      motionActive ||
       pinsHidden ||
       activeDiffId
   );

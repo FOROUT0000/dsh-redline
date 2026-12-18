@@ -7,6 +7,7 @@ import { dictateLocale } from "../core/i18n.js";
 import { releaseReproMedia } from "../core/repro-meta.js";
 import { formatReferenceDeltaSummary } from "../core/reference-overlay-meta.js";
 import { formatSimStateSummary } from "../core/state-simulator-meta.js";
+import { formatAnimationFrameSummary } from "../core/animation-meta.js";
 
 const MAX_CHARS = 300;
 
@@ -17,7 +18,7 @@ const QUICK_TEMPLATE_DEFS = [
   { id: "responsive", labelKey: "tmplMobileLabel", fallbackLabel: "Mobile wrap", textKey: "tmplMobileText", fallbackText: "Check mobile wrapping and prevent horizontal overflow." },
 ];
 
-export function createComposer(root, { t, lang, getSimState, mountReproCard, onSubmit, onCancel, onRecordRepro, onInstantReplay, onCopyTrace, onHighlightSelector, onClearHighlight }) {
+export function createComposer(root, { t, lang, getSimState, getAnimationFrame, mountReproCard, onSubmit, onCancel, onRecordRepro, onInstantReplay, onCopyTrace, onHighlightSelector, onClearHighlight }) {
   let card = null;
   let cleanupDrag = null;
   let recognition = null;
@@ -47,7 +48,7 @@ export function createComposer(root, { t, lang, getSimState, mountReproCard, onS
     dictating = false;
   }
 
-  function open({ target, groupElements = [], clickPoint, repro = null, reference = null, draftComment = "", preserveBaseline = false }) {
+  function open({ target, groupElements = [], clickPoint, repro = null, reference = null, animationFrame = null, draftComment = "", preserveBaseline = false }) {
     close();
     const isGroup = groupElements.length >= 2;
     const anchorEl = isGroup ? groupElements[0] : target;
@@ -74,6 +75,8 @@ export function createComposer(root, { t, lang, getSimState, mountReproCard, onS
     let attachedRepro = repro || null;
     let attachedReference = reference || null;
     let attachedSimState = typeof getSimState === "function" ? getSimState() : null;
+    let attachedAnimFrame =
+      animationFrame || (typeof getAnimationFrame === "function" ? getAnimationFrame(anchorEl) : null);
 
     card = el("section", { class: "rl-card", role: "dialog", "aria-label": t("composerTitle", "New Redline Note") });
 
@@ -256,8 +259,45 @@ export function createComposer(root, { t, lang, getSimState, mountReproCard, onS
     const simSlot = el("div");
     body.appendChild(simSlot);
 
+    const animSlot = el("div");
+    body.appendChild(animSlot);
+
     const reproSlot = el("div");
     body.appendChild(reproSlot);
+
+    function renderAnimStrip() {
+      clear(animSlot);
+      const summary = formatAnimationFrameSummary(attachedAnimFrame);
+      if (!summary) return;
+      animSlot.appendChild(
+        el("div", { class: "rl-anim-pin-strip" }, [
+          el("div", { class: "rl-ref-pin-strip-head" }, [
+            el("span", { class: "rl-ref-pin-strip-title" }, [
+              svgIcon("motion", 12),
+              el("span", { text: t("motionPinContextLabel", "Frozen Animation Frame") }),
+            ]),
+            el(
+              "button",
+              {
+                class: "rl-icon-btn",
+                type: "button",
+                title: t("motionDetachFrame", "Detach animation frame"),
+                "aria-label": t("motionDetachFrame", "Detach animation frame"),
+                onClick: () => {
+                  attachedAnimFrame = null;
+                  renderAnimStrip();
+                },
+              },
+              [svgIcon("close", 12)]
+            ),
+          ]),
+          el("div", {
+            class: "rl-sim-pin-strip-meta rl-mono",
+            text: summary,
+          }),
+        ])
+      );
+    }
 
     function renderSimStrip() {
       clear(simSlot);
@@ -443,7 +483,7 @@ export function createComposer(root, { t, lang, getSimState, mountReproCard, onS
 
     function submit() {
       let comment = textarea.value.trim();
-      if (!comment && !attachment && !attachedRepro && !attachedReference) {
+      if (!comment && !attachment && !attachedRepro && !attachedReference && !attachedAnimFrame) {
         textarea.focus();
         return;
       }
@@ -455,6 +495,10 @@ export function createComposer(root, { t, lang, getSimState, mountReproCard, onS
           act: s.interactions || 0,
           err: s.consoleErrors || 0,
           net: s.failedRequests || 0,
+        });
+      } else if (!comment && attachedAnimFrame) {
+        comment = t("motionAutoComment", "Animation glitch at frozen frame: {summary}", {
+          summary: formatAnimationFrameSummary(attachedAnimFrame),
         });
       } else if (!comment && attachedReference) {
         comment = t("refAutoComment", "Alignment divergence vs {name}: {summary}", {
@@ -494,6 +538,7 @@ export function createComposer(root, { t, lang, getSimState, mountReproCard, onS
         repro: attachedRepro || null,
         reference: attachedReference || null,
         simState: attachedSimState || null,
+        animationFrame: attachedAnimFrame || null,
         preserveBaseline: Boolean(preserveBaseline),
         relX,
         relY,
@@ -539,9 +584,10 @@ export function createComposer(root, { t, lang, getSimState, mountReproCard, onS
     }
     renderReferenceStrip();
     renderSimStrip();
+    renderAnimStrip();
     renderRepro();
 
-    const hasExtraStrip = Boolean(attachedReference || attachedSimState);
+    const hasExtraStrip = Boolean(attachedReference || attachedSimState || attachedAnimFrame);
     const cardW = attachedRepro ? 396 : 356;
     const cardMaxH = Math.min(
       attachedRepro ? 536 : hasExtraStrip ? 476 : 380,

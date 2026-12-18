@@ -20,7 +20,6 @@ const CORE_MODULES = [
   "core/telemetry-bus.js",
   "core/handoff-context.js",
   "core/geometry.js",
-  "core/color-a11y.js",
   "core/css-patch.js",
   "core/state-simulator-meta.js",
   "core/native-capture.js",
@@ -30,6 +29,7 @@ const CORE_MODULES = [
   "core/instant-replay.js",
   "core/baseline-diff-meta.js",
   "core/reference-overlay-meta.js",
+  "core/animation-meta.js",
   "core/store.js",
   "core/dock-layout.js",
   "core/raf.js",
@@ -48,6 +48,7 @@ const CORE_MODULES = [
 // Heavy feature modules & their chunk CSS loaded strictly on demand when activated
 const FEATURE_CHUNKS = {
   pins: [
+    "core/color-a11y.js",
     "ui/pin-ledger.js",
     "ui/pin-inspector.js",
   ],
@@ -58,6 +59,7 @@ const FEATURE_CHUNKS = {
     "ui/draw-studio.js",
   ],
   audit: [
+    "core/color-a11y.js",
     "core/audit-engine.js",
     "core/token-drift.js",
     "core/time-slice.js",
@@ -68,6 +70,7 @@ const FEATURE_CHUNKS = {
     "ui/tour.js",
   ],
   style: [
+    "core/color-a11y.js",
     "core/css-engine.js",
     "core/state-simulator.js",
     "core/workbench-engine.js",
@@ -87,6 +90,10 @@ const FEATURE_CHUNKS = {
     "core/baseline-diff.js",
     "core/reference-overlay.js",
     "ui/reference-overlay.js",
+  ],
+  motion: [
+    "core/animation-inspector.js",
+    "ui/animation-studio.js",
   ],
 };
 

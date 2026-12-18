@@ -16,6 +16,7 @@ import {
   isEnvSimActive,
   formatSimStateSummary,
 } from "../core/state-simulator-meta.js";
+import { formatPlaybackRate } from "../core/animation-meta.js";
 
 export function createDock(root, { store, t, actions }) {
   const wrap = el("div", { class: "rl-dock-wrap" });
@@ -279,6 +280,26 @@ export function createDock(root, { store, t, actions }) {
     } else if (rulerOn) {
       tag = t("ruler", "Optical Ruler");
       hint = t("hintRuler", "Hover elements to inspect Margin, Padding & Flex Gaps");
+    } else if (state.motionState && state.motionState.isModified) {
+      const ms = state.motionState;
+      const rateLabel = formatPlaybackRate(ms.rate);
+      tag = ms.paused
+        ? t("motionRibbonFrozen", "Motion Frozen")
+        : ms.catchNext
+          ? t("motionRibbonCatch", "Catch Next")
+          : `${t("motionRibbonSlow", "Slow-Mo")} ${rateLabel}`;
+      hint = ms.paused
+        ? t("motionRibbonFrozenHint", "Paused at {rate} · Pin any glitch or press M", { rate: rateLabel })
+        : ms.catchNext
+          ? t("motionRibbonCatchHint", "Trigger a tooltip, modal or transition to auto-freeze mid-frame")
+          : t("motionRibbonSlowHint", "Page animations running at {rate} · Press M for scrubber", { rate: rateLabel });
+      extraBtn = el("button", {
+        class: "rl-ribbon-action is-primary",
+        type: "button",
+        "data-rl-action": "motion-reset",
+        text: t("motionReset", "Resume 1×"),
+        onClick: () => actions.resetMotionInspector(),
+      });
     } else if (isEnvSimActive(state.envSim) || viewportWidth) {
       const simSummary = formatSimStateSummary(state.envSim);
       const parts = [];
@@ -429,6 +450,29 @@ export function createDock(root, { store, t, actions }) {
             el("span", { class: "rl-env-toggle-sub rl-mono", text: "prefers-reduced-motion: reduce" }),
           ]),
           el("span", { class: "rl-env-switch", text: env.reducedMotion ? t("toggleOn", "On") : t("toggleOff", "Off") }),
+        ]),
+        el("button", {
+          class: `rl-env-toggle-row${state.motionOpen || state.motionState?.isModified ? " is-active" : ""}`,
+          type: "button",
+          onPointerenter: () => actions.prefetchChunk?.("motion"),
+          onFocus: () => actions.prefetchChunk?.("motion"),
+          onClick: () => {
+            store.setState({ viewportMenuOpen: false });
+            actions.openMotionInspector();
+          },
+        }, [
+          el("div", { class: "rl-env-toggle-copy" }, [
+            el("span", { class: "rl-env-toggle-title", text: t("motionTitle", "Animation Inspector") }),
+            el("span", { class: "rl-env-toggle-sub rl-mono", text: "0.25× / 0.1× · scrubber · freeze" }),
+          ]),
+          el("span", {
+            class: "rl-env-switch rl-mono",
+            text: state.motionState?.paused
+              ? t("motionPausedBadge", "PAUSED")
+              : state.motionState?.rate < 0.995
+                ? formatPlaybackRate(state.motionState.rate)
+                : formatHotkey(state.settings.hotkeys.motion || "m"),
+          }),
         ]),
       ])
     );
@@ -664,6 +708,19 @@ export function createDock(root, { store, t, actions }) {
         passive: Boolean(!state.referenceOpen && state.referenceActive),
         prefetch: "reference",
         onClick: () => actions.toggleReferenceOverlay(),
+      })
+    );
+    const msMobile = state.motionState || {};
+    grid.appendChild(
+      makeTile({
+        icon: "motion",
+        label: t("motionShort", "Slow-Mo"),
+        sub: formatHotkey(hk.motion || "m"),
+        active: Boolean(state.motionOpen || msMobile.paused),
+        passive: Boolean(!state.motionOpen && msMobile.isModified),
+        badge: msMobile.paused ? "⏸" : msMobile.rate > 0 && msMobile.rate < 0.995 ? formatPlaybackRate(msMobile.rate) : "",
+        prefetch: "motion",
+        onClick: () => actions.toggleMotionInspector(),
       })
     );
     if (baselineCount > 0) {
@@ -956,6 +1013,24 @@ export function createDock(root, { store, t, actions }) {
       if (state.referenceActive) {
         refBtn.classList.add("has-ref-active");
       }
+      const msDock = state.motionState || {};
+      const motionBtn = toolBtn({
+        icon: "motion",
+        iconOnly: true,
+        active: Boolean(state.motionOpen || msDock.paused),
+        passive: Boolean(!state.motionOpen && !msDock.paused && msDock.isModified),
+        title: `${t("toolMotion", "Animation Inspector & Slow-Mo")} (${formatHotkey(hk.motion || "m")})`,
+        prefetch: "motion",
+        onClick: () => actions.toggleMotionInspector(),
+      });
+      if (msDock.isModified) {
+        motionBtn.appendChild(
+          el("span", {
+            class: `rl-tool-dot${msDock.paused ? " is-danger" : ""}`,
+            "aria-hidden": "true",
+          })
+        );
+      }
       const diffBtn =
         baselineCount > 0
           ? el(
@@ -996,6 +1071,7 @@ export function createDock(root, { store, t, actions }) {
       dockEl.appendChild(rulerBtn);
       dockEl.appendChild(auditBtn);
       dockEl.appendChild(refBtn);
+      dockEl.appendChild(motionBtn);
       dockEl.appendChild(ledgerBtn);
       if (diffBtn) dockEl.appendChild(diffBtn);
       dockEl.appendChild(el("span", { class: "rl-divider" }));
@@ -1009,6 +1085,8 @@ export function createDock(root, { store, t, actions }) {
         rulerOn,
         referenceOpen: state.referenceOpen,
         referenceActive: state.referenceActive,
+        motionOpen: state.motionOpen,
+        motionActive: Boolean(state.motionState?.isModified),
         pinsHidden,
         activeDiffId,
         baselineCount,
@@ -1133,6 +1211,8 @@ export function createDock(root, { store, t, actions }) {
       state.referenceOpen,
       state.referenceActive,
       state.referenceLocked,
+      state.motionOpen,
+      state.motionState,
       state.envSim,
       state.envSchemeRules,
       state.envReflow?.clippedCount || 0,

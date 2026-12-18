@@ -227,6 +227,8 @@ test("built overlay bundle separates heavy modules, lazy CSS, and non-English lo
     '"ui/repro-card.js"',
     '"ui/visual-diff.js"',
     '"ui/reference-overlay.js"',
+    '"core/animation-inspector.js"',
+    '"ui/animation-studio.js"',
   ];
   for (const modId of forbiddenInCore) {
     assert.equal(
@@ -244,6 +246,7 @@ test("built overlay bundle separates heavy modules, lazy CSS, and non-English lo
     ".rl-boxmodel{",
     ".rl-draw-canvas{",
     ".rl-diff-table{",
+    ".rl-motion-studio{",
   ];
   for (const selector of forbiddenCssInCore) {
     assert.equal(

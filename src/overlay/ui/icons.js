@@ -56,4 +56,9 @@ export const ICONS = Object.freeze({
   stepArrow: '<circle cx="6.5" cy="17.5" r="3.5"/><path d="M9.5 14.5 19 5M13 5h6v6"/>',
   replay: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
   code: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
+  motion: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9 2h6"/>',
+  play: '<polygon points="7 4 20 12 7 20 7 4" fill="currentColor" stroke="none"/>',
+  pause: '<rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/>',
+  stepBack: '<path d="M6 5v14"/><polygon points="18 5 9 12 18 19 18 5" fill="currentColor" stroke="none"/>',
+  stepFwd: '<path d="M18 5v14"/><polygon points="6 5 15 12 6 19 6 5" fill="currentColor" stroke="none"/>',
 });
