@@ -59,6 +59,7 @@ const FEATURE_CHUNKS = {
   ],
   audit: [
     "core/audit-engine.js",
+    "core/token-drift.js",
     "core/time-slice.js",
     "ui/audit-drawer.js",
   ],

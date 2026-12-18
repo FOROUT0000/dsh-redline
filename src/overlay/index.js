@@ -506,6 +506,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
           viewportWidth: Number.isFinite(Number(p.viewportWidth)) && Number(p.viewportWidth) > 0 ? Math.round(Number(p.viewportWidth)) : null,
           responsive: p.responsive || null,
           utilityDiff: p.utilityDiff || null,
+          tokenDriftPlan: p.tokenDriftPlan || null,
           domContext: p.domContext || null,
           recentErrors: Array.isArray(p.recentErrors) && p.recentErrors.length ? p.recentErrors : undefined,
           stepNotes: Array.isArray(p.stepNotes) && p.stepNotes.length ? p.stepNotes : undefined,
@@ -738,6 +739,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
             : null,
       responsive: draft.responsive || null,
       utilityDiff: draft.utilityDiff || null,
+      tokenDriftPlan: draft.tokenDriftPlan || null,
       resolved: false,
       relX: draft.relX ?? 0.92,
       relY: draft.relY ?? 0.14,
@@ -1097,6 +1099,29 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         p: pin?.index,
       })
     );
+    return pin;
+  }
+
+  async function commitTokenDriftPlan(prepared) {
+    if (!prepared?.draft || !prepared.clusterCount) return null;
+    reticle.hide();
+    const list = prepared.targets || [];
+    for (let i = 0; i < Math.min(8, list.length); i += 1) reticle.pulseElement(list[i], "fix");
+    const pin = await addPinFromDraft(prepared.draft);
+    const toastMsg = t(
+      "tokenDriftPlanSentToast",
+      "Token Drift refactoring plan ({n} clusters) sent · Pin #{p}",
+      { n: prepared.clusterCount, p: pin?.index }
+    );
+    if (typeof prepared.revert === "function") {
+      registerLiveFixUndo(
+        pin,
+        { revert: prepared.revert, reapply: prepared.reapply },
+        toastMsg
+      );
+    } else {
+      toasts.show(toastMsg);
+    }
     return pin;
   }
 
@@ -1647,6 +1672,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     previewAuditFix,
     commitAuditFix,
     commitBatchSafeAuditFixes,
+    commitTokenDriftPlan,
     mountReproCard,
     prefetchChunk: (name) => {
       if (typeof name === "string" && name) {
@@ -1726,7 +1752,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   };
 
   // Lazy A11y Audit Drawer ("audit" chunk)
-  const auditMod = lazyMod("audit", "ui/audit-drawer.js", (m) => m.createAuditDrawer(root, { store, t, actions, apiBase }));
+  const auditMod = lazyMod("audit", "ui/audit-drawer.js", (m) => m.createAuditDrawer(root, { store, t, actions, apiBase: cfg.apiBase || "" }));
 
   const unsubAuditLazy = store.subscribe((st, changed) => {
     if (auditMod.get()) return;

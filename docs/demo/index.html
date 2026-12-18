@@ -869,6 +869,25 @@
     gap: 12px;
     white-space: nowrap;
   }
+  /* Intentional near-duplicate Token Drift chips (#6b7280, #6d7280, #717684 vs :root --ink-muted) */
+  .qa-drift-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .qa-drift-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 5px 10px;
+    background: #ffffff;
+    border: 1px solid var(--line-hair);
+    font-family: "Inter", sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .qa-drift-chip.is-a { color: #6b7280; border-radius: 9px; }
+  .qa-drift-chip.is-b { color: #6d7280; border-radius: 10px; }
+  .qa-drift-chip.is-c { color: #717684; border-radius: 11px; }
 
   /* Keyboard Reference Grid */
   .keys-strip {
@@ -1437,6 +1456,15 @@
         <h3>Fixed-Height Clipping (WCAG 1.4.4 / 1.4.12)</h3>
         <div class="qa-clip-box" id="wcag-clip-box" data-testid="wcag-clip-target">
           Fits cleanly at 100% scale, but clips vertically when Zoom 200% or WCAG 1.4.12 Text Spacing expands line-height to 1.5×.
+        </div>
+      </div>
+
+      <div class="qa-card">
+        <h3>Design System Token Drift</h3>
+        <div class="qa-drift-row" id="qa-token-drift-sample">
+          <span class="qa-drift-chip is-a">#6b7280 · 9px</span>
+          <span class="qa-drift-chip is-b">#6d7280 · 10px</span>
+          <span class="qa-drift-chip is-c">#717684 · 11px</span>
         </div>
       </div>
     </div>

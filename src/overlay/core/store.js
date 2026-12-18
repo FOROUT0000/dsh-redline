@@ -199,7 +199,10 @@ export function createStore(initial = {}) {
     spotlightPinId: null,
     selectedPinId: null,
     hoveredPinId: null,
+    auditSection: "a11y", // a11y | tokens
     auditFilter: "all",
+    auditDriftFilter: "all", // all | color | radius | spacing | font
+    auditDriftReport: null,
     auditMode: "single", // single | batch
     auditBpFilter: "all", // all | mobile | desktop | both
     auditBatchCounts: null,

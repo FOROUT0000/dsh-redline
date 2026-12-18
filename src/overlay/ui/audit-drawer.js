@@ -29,6 +29,14 @@ import {
   runTimeSliced,
   yieldToFrame,
 } from "../core/time-slice.js";
+import {
+  collectRootDesignTokens,
+  buildTokenizedPropIndex,
+  createTokenDriftCollector,
+  analyzeTokenDrift,
+  applyTokenDriftClusterLive,
+  buildTokenDriftRefactorPlan,
+} from "../core/token-drift.js";
 
 const CHECK_TITLE_KEYS = {
   contrast: ["auditCheckContrast", "Low text contrast"],
@@ -94,6 +102,9 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
   let tabOrderRaf = 0;
   let tabListenersOn = false;
   let tabSummary = null;
+  let selectedDriftIds = new Set();
+  let driftTargetOverrides = Object.create(null);
+  let activeDriftPreviews = new Map();
   let scanUi = {
     mounted: false,
     fillEl: null,
@@ -101,6 +112,24 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
     phaseEl: null,
     metaEl: null,
   };
+
+  function revertAllDriftPreviews() {
+    if (!activeDriftPreviews.size) return;
+    for (const entry of activeDriftPreviews.values()) {
+      try {
+        entry.revert();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    activeDriftPreviews.clear();
+  }
+
+  function resetDriftStateForReport(report) {
+    revertAllDriftPreviews();
+    selectedDriftIds = new Set((report?.clusters || []).map((c) => c.id));
+    driftTargetOverrides = Object.create(null);
+  }
 
   function resetScanUiRefs() {
     scanUi = {
@@ -382,6 +411,7 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
 
   function close() {
     stopScan();
+    revertAllDriftPreviews();
     tabOrderOn = false;
     clearTabOrderOverlay();
     resetScanUiRefs();
@@ -420,12 +450,17 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
     };
   }
 
-  async function scanPassAsync({ token, signal, viewportBounds, progressStart = 0, progressEnd = 100, focusIndex }) {
+  async function scanPassAsync({ token, signal, viewportBounds, progressStart = 0, progressEnd = 100, focusIndex, collectDrift = false }) {
     const rawNodes = document.body ? document.body.querySelectorAll("*") : [];
     const total = Math.max(1, rawNodes.length);
     const collected = [];
     const headingEntries = [];
     const idEntries = [];
+    const rootTokens = collectDrift ? collectRootDesignTokens(document, window) : null;
+    const tokenizedPropIndex = collectDrift ? buildTokenizedPropIndex(document, window) : null;
+    const driftCollector = collectDrift
+      ? createTokenDriftCollector(rootTokens, tokenizedPropIndex, { cssPath })
+      : null;
 
     // Pre-index non-empty <label for="..."> targets once per pass for O(1) form-label lookup
     const labelForSet = new Set();
@@ -494,6 +529,9 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
         }
 
         const cs = cachedGetStyle(node);
+        if (driftCollector) {
+          driftCollector.sampleElement(node, cs, rect, cachedGetStyle);
+        }
         const contained = isOverflowContainedByAncestor(node, viewportBounds, cachedGetStyle, {
           getRect: cachedGetRect,
           cache: overflowContainCache,
@@ -674,11 +712,14 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
       delete cleaned._overflowMeta;
       return cleaned;
     });
-    return [...headingFindings, ...dupIdFindings, ...nonOverflow, ...prunedOverflow];
+    const findings = [...headingFindings, ...dupIdFindings, ...nonOverflow, ...prunedOverflow];
+    const driftReport = driftCollector ? analyzeTokenDrift(driftCollector, rootTokens) : null;
+    return { findings, driftReport };
   }
 
   async function runScan() {
     stopScan();
+    revertAllDriftPreviews();
     const token = ++cancelToken;
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     activeAbortController = controller;
@@ -700,22 +741,25 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
     const focusIndex = buildFocusStyleIndex(document);
     if (token !== cancelToken) return;
 
-    const collected = await scanPassAsync({
+    const pass = await scanPassAsync({
       token,
       signal,
       viewportBounds,
       progressStart: 0,
       progressEnd: 100,
       focusIndex,
+      collectDrift: true,
     });
-    if (token !== cancelToken || !collected) return;
+    if (token !== cancelToken || !pass) return;
     if (activeAbortController === controller) activeAbortController = null;
 
+    resetDriftStateForReport(pass.driftReport);
     store.setState({
       auditScanning: false,
       auditProgress: 100,
       auditPhase: "",
-      auditFindings: collected,
+      auditFindings: pass.findings,
+      auditDriftReport: pass.driftReport,
     });
   }
 
@@ -788,15 +832,16 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
       if (token !== cancelToken) return;
 
       const mobileBounds = activeViewportBounds(mobileVp.width);
-      const mobileFindings = await scanPassAsync({
+      const mobilePass = await scanPassAsync({
         token,
         signal,
         viewportBounds: mobileBounds,
         progressStart: 0,
         progressEnd: 50,
         focusIndex,
+        collectDrift: false,
       });
-      if (token !== cancelToken || !mobileFindings) return;
+      if (token !== cancelToken || !mobilePass) return;
 
       // Pass 2: Desktop 1440px
       removeOverrideStyle();
@@ -823,22 +868,24 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
 
       const desktopTargetWidth = naturalWidth >= 1280 ? naturalWidth : desktopVp.width;
       const desktopBounds = activeViewportBounds(desktopTargetWidth);
-      const desktopFindings = await scanPassAsync({
+      const desktopPass = await scanPassAsync({
         token,
         signal,
         viewportBounds: desktopBounds,
         progressStart: 52,
         progressEnd: 100,
         focusIndex,
+        collectDrift: true,
       });
-      if (token !== cancelToken || !desktopFindings) return;
+      if (token !== cancelToken || !desktopPass) return;
 
-      const merged = mergeBatchAuditFindings(mobileFindings, desktopFindings);
+      const merged = mergeBatchAuditFindings(mobilePass.findings, desktopPass.findings);
       restoreBatchViewport();
       await waitFrames(1);
       if (token !== cancelToken) return;
 
       if (activeAbortController === controller) activeAbortController = null;
+      resetDriftStateForReport(desktopPass.driftReport);
       store.setState({
         auditScanning: false,
         auditProgress: 100,
@@ -846,6 +893,7 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
         auditMode: "batch",
         auditBatchCounts: merged.counts,
         auditFindings: merged.findings,
+        auditDriftReport: desktopPass.driftReport,
       });
     } finally {
       if (activeAbortController === controller) activeAbortController = null;
@@ -956,6 +1004,287 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
     );
   }
 
+  function effectiveDriftTarget(cluster) {
+    return driftTargetOverrides[cluster.id] || cluster.target;
+  }
+
+  function toggleClusterPreview(cluster) {
+    const existing = activeDriftPreviews.get(cluster.id);
+    if (existing) {
+      try {
+        existing.revert();
+      } catch {
+        // ignore
+      }
+      activeDriftPreviews.delete(cluster.id);
+      render();
+      return;
+    }
+    const target = effectiveDriftTarget(cluster);
+    const res = applyTokenDriftClusterLive(cluster, target);
+    if (res.appliedCount > 0) {
+      activeDriftPreviews.set(cluster.id, { revert: res.revert, cluster, target });
+    }
+    render();
+  }
+
+  function togglePreviewAllSelected(report) {
+    const clusters = (report?.clusters || []).filter((c) => selectedDriftIds.has(c.id));
+    if (!clusters.length) return;
+    if (activeDriftPreviews.size > 0) {
+      revertAllDriftPreviews();
+      render();
+      return;
+    }
+    for (const c of clusters) {
+      const target = effectiveDriftTarget(c);
+      const res = applyTokenDriftClusterLive(c, target);
+      if (res.appliedCount > 0) {
+        activeDriftPreviews.set(c.id, { revert: res.revert, cluster: c, target });
+      }
+    }
+    render();
+  }
+
+  async function sendTokenDriftPlan(report) {
+    if (!report || typeof actions.commitTokenDriftPlan !== "function") return;
+    const chosenIds = Array.from(selectedDriftIds);
+    const chosenClusters = (report.clusters || []).filter((c) => selectedDriftIds.has(c.id));
+    if (!chosenClusters.length) return;
+
+    const built = buildTokenDriftRefactorPlan(report, chosenIds, driftTargetOverrides);
+    const targets = [];
+    const targetSet = new Set();
+    const sources = [];
+    const srcSet = new Set();
+
+    for (const c of chosenClusters) {
+      for (const node of c.elements || []) {
+        if (!node || node.isConnected === false) continue;
+        if (!targetSet.has(node)) {
+          targetSet.add(node);
+          targets.push(node);
+          if (sources.length < 16) {
+            const src = inspectElementSource(node, { fresh: true });
+            if (src) {
+              const key = `${src.component || ""}|${src.file || ""}|${src.line || ""}`;
+              if (!srcSet.has(key)) {
+                srcSet.add(key);
+                sources.push(src);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const primary = targets[0] || document.body;
+    const rect = primary ? getViewportRect(primary) || primary.getBoundingClientRect() : { right: 120, top: 80 };
+
+    // Transfer any active live previews to the pin's Undo lifecycle
+    const previewEntries = Array.from(activeDriftPreviews.values());
+    activeDriftPreviews.clear();
+    const hasLivePreviews = previewEntries.length > 0;
+    const revert = hasLivePreviews
+      ? () => {
+          for (let i = previewEntries.length - 1; i >= 0; i -= 1) {
+            try {
+              previewEntries[i].revert();
+            } catch {
+              // ignore
+            }
+          }
+        }
+      : null;
+    const reapply = hasLivePreviews
+      ? () => {
+          for (let i = 0; i < previewEntries.length; i += 1) {
+            const item = previewEntries[i];
+            const re = applyTokenDriftClusterLive(item.cluster, item.target);
+            previewEntries[i] = { ...item, revert: re.revert };
+          }
+        }
+      : null;
+
+    await actions.commitTokenDriftPlan({
+      targets,
+      clusterCount: built.tokenDriftPlan.clusterCount,
+      revert,
+      reapply,
+      draft: {
+        kind: "group",
+        tag: "token-drift",
+        target: primary,
+        targets,
+        selector: built.selectors[0] || "body",
+        selectors: built.selectors.length ? built.selectors : ["body"],
+        label: t("tokenDriftPinLabel", "Token Drift Plan ({n} clusters)", { n: built.tokenDriftPlan.clusterCount }),
+        component: sources[0]?.component || null,
+        source: sources[0] || null,
+        sources: sources.length > 1 ? sources : undefined,
+        comment: built.comment,
+        changes: built.changes,
+        tokenDriftPlan: built.tokenDriftPlan,
+        edits: {},
+        silentToast: true,
+        relX: 0.92,
+        relY: 0.14,
+        pageX: Math.round((rect.right || 120) + (window.scrollX || 0)),
+        pageY: Math.round((rect.top || 80) + (window.scrollY || 0)),
+      },
+    });
+    render();
+  }
+
+  function renderDriftClusterCard(cluster) {
+    const selected = selectedDriftIds.has(cluster.id);
+    const target = effectiveDriftTarget(cluster);
+    const isPreviewing = activeDriftPreviews.has(cluster.id);
+    const firstEl = (cluster.elements || []).find((n) => n && n.isConnected !== false) || null;
+    const isColor = cluster.category === "color";
+
+    const kindLabel =
+      cluster.kind === "near-duplicate"
+        ? t("tokenDriftKindNearDup", "Near-duplicate")
+        : cluster.kind === "hardcoded-token"
+          ? t("tokenDriftKindHardcoded", "Hardcoded")
+          : t("tokenDriftKindOffToken", "Off-token");
+
+    const catLabelMap = {
+      color: t("tokenDriftCatColor", "Color"),
+      radius: t("tokenDriftCatRadius", "Radius"),
+      spacing: t("tokenDriftCatSpacing", "Spacing"),
+      font: cluster.subCategory === "font-family"
+        ? t("tokenDriftCatFontFamily", "Font")
+        : t("tokenDriftCatFontSize", "Type size"),
+    };
+
+    const variantChips = cluster.variants.slice(0, 6).map((v) =>
+      el("span", { class: "rl-drift-chip", title: `${v.value} (${v.count}×)` }, [
+        isColor ? el("span", { class: "rl-swatch-dot", style: { background: v.value } }) : null,
+        el("span", { class: "rl-mono", text: v.value }),
+        v.count > 1 ? el("span", { class: "rl-drift-chip-cnt rl-mono", text: `×${v.count}` }) : null,
+      ])
+    );
+
+    const hasAlts = Array.isArray(cluster.alternatives) && cluster.alternatives.length > 1;
+    const targetRow = el("div", { class: "rl-drift-target-row" }, [
+      el("span", { class: "rl-drift-arrow", text: "→", "aria-hidden": "true" }),
+      isColor && target?.resolvedValue
+        ? el("span", { class: "rl-swatch-dot", style: { background: target.resolvedValue } })
+        : null,
+      hasAlts
+        ? el(
+            "select",
+            {
+              class: "rl-drift-select is-inline rl-mono",
+              "aria-label": t("tokenDriftPickToken", "Select :root token"),
+              onChange: (ev) => {
+                const chosenName = ev.target.value;
+                const match = cluster.alternatives.find((a) => a.name === chosenName);
+                if (match) {
+                  driftTargetOverrides[cluster.id] = { kind: "root-token", ...match };
+                  if (activeDriftPreviews.has(cluster.id)) {
+                    const prev = activeDriftPreviews.get(cluster.id);
+                    try { prev.revert(); } catch {}
+                    const nextRes = applyTokenDriftClusterLive(cluster, driftTargetOverrides[cluster.id]);
+                    activeDriftPreviews.set(cluster.id, { revert: nextRes.revert, cluster, target: driftTargetOverrides[cluster.id] });
+                  }
+                  render();
+                }
+              },
+            },
+            cluster.alternatives.map((alt) => {
+              const opt = el("option", {
+                value: alt.name,
+                text: `var(${alt.name}) · ${alt.resolvedValue}`,
+              });
+              if (target?.name === alt.name) opt.selected = true;
+              return opt;
+            })
+          )
+        : el("span", {
+            class: `rl-drift-token-pill rl-mono${target?.kind === "root-token" ? " is-root" : ""}`,
+            text: target?.cssValue || "",
+          }),
+      !hasAlts && target?.name && target?.resolvedValue
+        ? el("span", { class: "rl-drift-resolved rl-mono", text: target.resolvedValue })
+        : null,
+      target?.deltaLabel
+        ? el("span", { class: "rl-drift-delta rl-mono", text: target.deltaLabel })
+        : null,
+    ]);
+
+    const canPreviewLive = Boolean(firstEl && cluster.primaryProp !== "padding");
+
+    return el(
+      "div",
+      {
+        class: `rl-list-item rl-drift-card${selected ? " is-checked" : ""}`,
+        "data-drift-cluster": cluster.id,
+        onMouseenter: () => firstEl && actions.highlightElement(firstEl),
+        onMouseleave: () => actions.clearHighlight(),
+      },
+      [
+        el("div", { class: "rl-list-top rl-drift-card-top" }, [
+          el("label", { class: "rl-drift-check-label" }, [
+            el("input", {
+              type: "checkbox",
+              class: "rl-drift-checkbox",
+              checked: selected ? "checked" : null,
+              onChange: () => {
+                if (selectedDriftIds.has(cluster.id)) selectedDriftIds.delete(cluster.id);
+                else selectedDriftIds.add(cluster.id);
+                render();
+              },
+            }),
+            el("span", { class: `rl-drift-cat is-${cluster.category}`, text: catLabelMap[cluster.category] || cluster.category }),
+            el("span", { class: "rl-drift-kind", text: kindLabel }),
+          ]),
+          el("span", {
+            class: "rl-mono rl-drift-el-count",
+            text: t("tokenDriftElsCount", "{n} el", { n: cluster.elementCount }),
+          }),
+        ]),
+        el("div", { class: "rl-drift-variants" }, variantChips),
+        targetRow,
+        cluster.selectors?.length
+          ? el("div", {
+              class: "rl-mono rl-list-selector",
+              title: cluster.selectors.join(", "),
+              text: cluster.selectors.slice(0, 2).join(", ") + (cluster.selectors.length > 2 ? ` +${cluster.selectors.length - 2}` : ""),
+            })
+          : null,
+        el("div", { class: "rl-list-foot" }, [
+          el("div", { class: "rl-audit-foot-left" }, [
+            firstEl
+              ? el("button", {
+                  class: "rl-btn is-sm",
+                  type: "button",
+                  text: t("jump", "Jump"),
+                  onClick: () => {
+                    firstEl.scrollIntoView({ behavior: "smooth", block: "center" });
+                    actions.pulseElement(firstEl);
+                  },
+                })
+              : null,
+            canPreviewLive
+              ? el("button", {
+                  class: `rl-btn is-sm${isPreviewing ? " is-primary" : ""}`,
+                  type: "button",
+                  "data-drift-preview": cluster.id,
+                  "aria-pressed": isPreviewing ? "true" : "false",
+                  text: isPreviewing ? t("tokenDriftPreviewing", "Previewing") : t("tokenDriftPreview", "Preview"),
+                  onClick: () => toggleClusterPreview(cluster),
+                })
+              : null,
+          ]),
+          el("span", { class: "rl-mono", style: { fontSize: "10.5px", color: "var(--rl-text-muted)" }, text: cluster.props.slice(0, 2).join(" · ") }),
+        ]),
+      ]
+    );
+  }
+
   function render() {
     const state = store.getState();
     if (state.mode !== "audit" || state.minimized) {
@@ -1015,10 +1344,22 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
     const visible = categoryMap[filter] || bpFiltered;
     const safeFixes = selectSafeAutoFixFindings(allFindings);
 
+    const section = state.auditSection === "tokens" ? "tokens" : "a11y";
+    const driftReport = state.auditDriftReport;
+    const driftClusters = driftReport?.clusters || [];
+    const driftFilter = state.auditDriftFilter || "all";
+    const visibleDrift = driftFilter === "all"
+      ? driftClusters
+      : driftClusters.filter((c) => c.category === driftFilter);
+
     const head = el("div", { class: "rl-drawer-head" }, [
       el("div", { class: "rl-drawer-title" }, [
         svgIcon("audit", 16),
-        el("span", { text: t("auditTitle", "A11y & Overflow Audit") }),
+        el("span", {
+          text: section === "tokens"
+            ? t("tokenDriftTitle", "Design System Audit")
+            : t("auditTitle", "A11y & Overflow Audit"),
+        }),
       ]),
       el("div", { class: "rl-pop-actions" }, [
         state.auditScanning
@@ -1028,13 +1369,15 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
               text: t("cancel", "Cancel"),
               onClick: stopScan,
             })
-          : el("button", {
-              class: `rl-btn is-sm${isBatch ? " is-primary" : ""}`,
-              type: "button",
-              title: t("auditBatchTitle", "Scan Mobile (390px) and Desktop (1440px) together"),
-              text: t("auditBatchBtn", "390 + 1440"),
-              onClick: runBatchScan,
-            }),
+          : section === "a11y"
+            ? el("button", {
+                class: `rl-btn is-sm${isBatch ? " is-primary" : ""}`,
+                type: "button",
+                title: t("auditBatchTitle", "Scan Mobile (390px) and Desktop (1440px) together"),
+                text: t("auditBatchBtn", "390 + 1440"),
+                onClick: runBatchScan,
+              })
+            : null,
         !state.auditScanning
           ? el("button", {
               class: "rl-btn is-sm",
@@ -1049,6 +1392,31 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
           title: t("close", "Close"),
           onClick: () => actions.exitMode(),
         }, [svgIcon("close", 15)]),
+      ]),
+    ]);
+
+    const sectionSwitch = el("div", { class: "rl-audit-mode-switch", role: "tablist", "aria-label": t("auditModeSwitchLabel", "Audit View") }, [
+      el("button", {
+        class: `rl-audit-mode-btn${section === "a11y" ? " is-active" : ""}`,
+        type: "button",
+        role: "tab",
+        "aria-selected": section === "a11y" ? "true" : "false",
+        "data-audit-section": "a11y",
+        onClick: () => store.setState({ auditSection: "a11y" }),
+      }, [
+        el("span", { text: t("auditModeA11y", "A11y & Overflow") }),
+        el("span", { class: "rl-tab-count", text: String(allFindings.length) }),
+      ]),
+      el("button", {
+        class: `rl-audit-mode-btn${section === "tokens" ? " is-active" : ""}`,
+        type: "button",
+        role: "tab",
+        "aria-selected": section === "tokens" ? "true" : "false",
+        "data-audit-section": "tokens",
+        onClick: () => store.setState({ auditSection: "tokens" }),
+      }, [
+        el("span", { text: t("auditModeTokenDrift", "Token Drift") }),
+        el("span", { class: "rl-tab-count", text: String(driftClusters.length) }),
       ]),
     ]);
 
@@ -1330,12 +1698,128 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
     }
 
     drawerEl.appendChild(head);
+    drawerEl.appendChild(sectionSwitch);
     if (progressBar) drawerEl.appendChild(progressBar);
+
+    if (section === "tokens") {
+      const driftScore = driftReport?.consistencyScore ?? 100;
+      const scoreTone = driftScore >= 85 ? "is-good" : driftScore >= 65 ? "is-warn" : "is-bad";
+      const driftCounts = driftReport?.counts || { all: 0, color: 0, radius: 0, spacing: 0, font: 0 };
+
+      const summaryCard = !state.auditScanning && driftReport
+        ? el("div", { class: "rl-drift-summary" }, [
+            el("div", { class: "rl-drift-summary-top" }, [
+              el("div", { class: "rl-drift-score-wrap" }, [
+                el("span", { class: `rl-drift-score-num rl-mono ${scoreTone}`, text: `${driftScore}%` }),
+                el("span", { class: "rl-drift-score-lbl", text: t("tokenDriftScoreLabel", "Consistency") }),
+              ]),
+              el("span", {
+                class: "rl-drift-root-badge rl-mono",
+                text: t("tokenDriftRootBadge", "{n} :root tokens", { n: driftReport.rootTokens?.total || 0 }),
+              }),
+            ]),
+            el("div", { class: "rl-drift-score-bar" }, [
+              el("div", { class: `rl-drift-score-fill ${scoreTone}`, style: { width: `${driftScore}%` } }),
+            ]),
+            el("div", { class: "rl-drift-summary-meta" }, [
+              el("span", {
+                text: t("tokenDriftSummaryMeta", "{v} drifted values · {e} elements", {
+                  v: driftReport.driftedVariants || 0,
+                  e: driftReport.affectedElements || 0,
+                }),
+              }),
+              driftClusters.length > 0
+                ? el("button", {
+                    type: "button",
+                    class: "rl-audit-group-act",
+                    text: selectedDriftIds.size === driftClusters.length
+                      ? t("tokenDriftSelectNone", "Deselect all")
+                      : t("tokenDriftSelectAll", "Select all"),
+                    onClick: () => {
+                      if (selectedDriftIds.size === driftClusters.length) selectedDriftIds.clear();
+                      else selectedDriftIds = new Set(driftClusters.map((c) => c.id));
+                      render();
+                    },
+                  })
+                : null,
+            ]),
+          ])
+        : null;
+
+      const driftTabs = el("div", { class: "rl-drawer-tabs", role: "tablist" }, [
+        driftCatTab("all", t("all", "All"), driftCounts.all, driftFilter),
+        driftCatTab("color", t("tokenDriftTabColors", "Colors"), driftCounts.color, driftFilter),
+        driftCatTab("radius", t("tokenDriftTabRadius", "Radius"), driftCounts.radius, driftFilter),
+        driftCatTab("spacing", t("tokenDriftTabSpacing", "Spacing"), driftCounts.spacing, driftFilter),
+        driftCatTab("font", t("tokenDriftTabFonts", "Fonts"), driftCounts.font, driftFilter),
+      ]);
+
+      const driftBody = el("div", { class: "rl-drawer-body" });
+      if (state.auditScanning) {
+        driftBody.appendChild(body.firstChild || el("div", { class: "rl-empty-state", text: t("auditScanningProgress", "Scanning DOM… {p}%", { p: state.auditProgress }) }));
+      } else if (!visibleDrift.length) {
+        driftBody.appendChild(
+          el("div", { class: "rl-empty-state" }, [
+            svgIcon("check", 22),
+            el("div", { style: { fontWeight: "600", color: "var(--rl-text)" }, text: t("tokenDriftClean", "No token drift in this category") }),
+            el("div", { style: { fontSize: "12px" }, text: t("tokenDriftCleanHint", "All scanned styles align with your :root design tokens.") }),
+          ])
+        );
+      } else {
+        for (const cluster of visibleDrift) {
+          driftBody.appendChild(renderDriftClusterCard(cluster));
+        }
+      }
+
+      const selectedCount = driftClusters.filter((c) => selectedDriftIds.has(c.id)).length;
+      const driftFooter = !state.auditScanning && driftClusters.length > 0
+        ? el("div", { class: "rl-drift-footer" }, [
+            el("button", {
+              type: "button",
+              class: `rl-btn is-sm${activeDriftPreviews.size > 0 ? " is-primary" : ""}`,
+              disabled: selectedCount === 0 && activeDriftPreviews.size === 0 ? "disabled" : null,
+              text: activeDriftPreviews.size > 0
+                ? t("tokenDriftRevertPreview", "Revert preview")
+                : t("tokenDriftPreviewAll", "Preview all"),
+              onClick: () => togglePreviewAllSelected(driftReport),
+            }),
+            el("button", {
+              type: "button",
+              class: "rl-btn is-primary is-sm rl-drift-send-btn",
+              "data-testid": "token-drift-send-plan",
+              disabled: selectedCount === 0 ? "disabled" : null,
+              text: t("tokenDriftSendPlan", "Send Refactoring Plan ({n})", { n: selectedCount }),
+              onClick: () => void sendTokenDriftPlan(driftReport),
+            }),
+          ])
+        : null;
+
+      if (summaryCard) drawerEl.appendChild(summaryCard);
+      drawerEl.appendChild(driftTabs);
+      drawerEl.appendChild(driftBody);
+      if (driftFooter) drawerEl.appendChild(driftFooter);
+      if (tabOrderOn) scheduleTabOrderSync();
+      return;
+    }
+
     if (toolsBar) drawerEl.appendChild(toolsBar);
     if (bpBar) drawerEl.appendChild(bpBar);
     drawerEl.appendChild(tabs);
     drawerEl.appendChild(body);
     if (tabOrderOn) scheduleTabOrderSync();
+  }
+
+  function driftCatTab(id, label, count, current) {
+    return el("button", {
+      class: `rl-filter-tab${current === id ? " is-active" : ""}`,
+      type: "button",
+      role: "tab",
+      "aria-selected": current === id ? "true" : "false",
+      onClick: () => store.setState({ auditDriftFilter: id }),
+    }, [
+      el("span", { text: label }),
+      el("span", { class: "rl-tab-count", text: String(count) }),
+    ]);
   }
 
   function bpPill(id, label, count, current, uniqueCount) {
@@ -1393,7 +1877,10 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
           "auditScanning",
           "auditProgress",
           "auditFindings",
+          "auditSection",
           "auditFilter",
+          "auditDriftFilter",
+          "auditDriftReport",
           "auditMode",
           "auditBpFilter",
           "auditBatchCounts",
