@@ -263,7 +263,33 @@ export function extractAnimationDescriptor(anim, opts = {}) {
   };
 }
 
-export function collectPageAnimations({ doc, isOverlayNode, includeIframes = true } = {}) {
+function isHiddenOrDetachedTarget(target) {
+  if (!target || typeof target !== "object") return true;
+  if (target.isConnected === false) return true;
+  try {
+    const cs = target.ownerDocument?.defaultView?.getComputedStyle?.(target);
+    if (cs && cs.display === "none") return true;
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (typeof target.getBoundingClientRect === "function") {
+      const r = target.getBoundingClientRect();
+      if (r && r.width <= 0 && r.height <= 0) return true;
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
+export function collectPageAnimations({
+  doc,
+  isOverlayNode,
+  includeIframes = true,
+  controlledSet = null,
+  includeDormant = false,
+} = {}) {
   const results = [];
   const seen = new Set();
   const excluded = typeof isOverlayNode === "function" ? isOverlayNode : () => false;
@@ -283,10 +309,28 @@ export function collectPageAnimations({ doc, isOverlayNode, includeIframes = tru
     if (!Array.isArray(anims)) return;
     for (const anim of anims) {
       if (!anim || seen.has(anim)) continue;
-      if (anim.playState === "idle") continue;
+      const ps = anim.playState;
+      if (ps === "idle") continue;
+      if (anim.replaceState === "removed") continue;
+      const isControlled = Boolean(controlledSet && controlledSet.has(anim));
+      if (!includeDormant && !isControlled && (ps === "finished" || ps === "paused")) {
+        continue;
+      }
       const target = anim.effect?.target || null;
-      if (!target) continue;
+      if (!target || target.isConnected === false) continue;
       if (excluded(target)) continue;
+      if (!isControlled && isHiddenOrDetachedTarget(target)) continue;
+      if (!isControlled && !anim.animationName && !anim.transitionProperty) {
+        try {
+          const eff = anim.effect;
+          const ct = eff && typeof eff.getComputedTiming === "function" ? eff.getComputedTiming() : null;
+          const tm = eff && typeof eff.getTiming === "function" ? eff.getTiming() : null;
+          const dur = normalizeNumericMs(ct?.duration ?? tm?.duration, 0);
+          if (dur <= 0) continue;
+        } catch {
+          /* ignore */
+        }
+      }
       // Extra guard: if target lives inside a ShadowRoot whose host is an overlay node, exclude it
       try {
         const rootNode = typeof target.getRootNode === "function" ? target.getRootNode() : null;
@@ -581,8 +625,24 @@ export function createAnimationController({
     return false;
   }
 
+  function collectActive() {
+    const rawAnims = collectPageAnimations({
+      doc,
+      isOverlayNode,
+      includeIframes: true,
+      controlledSet: controlled,
+    });
+    if (controlled.size > 0) {
+      const liveSet = new Set(rawAnims);
+      for (const anim of controlled) {
+        if (!liveSet.has(anim)) controlled.delete(anim);
+      }
+    }
+    return rawAnims;
+  }
+
   function snapshot(emit = true) {
-    const rawAnims = collectPageAnimations({ doc, isOverlayNode, includeIframes: true });
+    const rawAnims = collectActive();
     let caughtTrack = null;
 
     for (const anim of rawAnims) {
@@ -731,7 +791,7 @@ export function createAnimationController({
     const n = Number(nextRate);
     const clamped = Number.isFinite(n) && n > 0 ? Math.max(0.05, Math.min(4, n)) : 1;
     state.rate = clamped;
-    const rawAnims = collectPageAnimations({ doc, isOverlayNode, includeIframes: true });
+    const rawAnims = collectActive();
     for (const anim of rawAnims) {
       rememberOriginal(anim);
       try {
@@ -747,7 +807,7 @@ export function createAnimationController({
 
   function setPaused(nextPaused) {
     state.paused = Boolean(nextPaused);
-    const rawAnims = collectPageAnimations({ doc, isOverlayNode, includeIframes: true });
+    const rawAnims = collectActive();
     for (const anim of rawAnims) {
       rememberOriginal(anim);
       try {
@@ -790,7 +850,7 @@ export function createAnimationController({
   function scrubTo(timeMs) {
     state.paused = true;
     // Refresh tracks right before scrubbing so all active animations are remembered
-    const rawAnims = collectPageAnimations({ doc, isOverlayNode, includeIframes: true });
+    const rawAnims = collectActive();
     for (const anim of rawAnims) rememberOriginal(anim);
     if (state.tracks.length === 0 && rawAnims.length > 0) {
       snapshot(false);
@@ -803,7 +863,7 @@ export function createAnimationController({
 
   function stepFrames(deltaFrames) {
     state.paused = true;
-    const rawAnims = collectPageAnimations({ doc, isOverlayNode, includeIframes: true });
+    const rawAnims = collectActive();
     for (const anim of rawAnims) rememberOriginal(anim);
     if (state.tracks.length === 0 && rawAnims.length > 0) {
       snapshot(false);
@@ -820,7 +880,7 @@ export function createAnimationController({
     state.catchNext = false;
     state.focusedId = null;
 
-    const rawAnims = collectPageAnimations({ doc, isOverlayNode, includeIframes: true });
+    const rawAnims = collectActive();
     const allToRestore = new Set([...controlled, ...rawAnims]);
     for (const anim of allToRestore) {
       const orig = originals.get(anim);

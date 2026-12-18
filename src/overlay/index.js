@@ -2495,6 +2495,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     } else if (state.mode === "motion-pick") {
       ev.preventDefault();
       ev.stopPropagation();
+      ev.stopImmediatePropagation?.();
       const target = pickPointAt(ev.clientX, ev.clientY);
       if (!target) return;
       reticle.hide();

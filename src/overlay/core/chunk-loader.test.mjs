@@ -256,6 +256,14 @@ test("built overlay bundle separates heavy modules, lazy CSS, and non-English lo
     );
   }
 
+  // Built bundles must reflect latest motion-pick & component-props fixes (prevents stale lib/ artifacts)
+  assert.ok(coreSrc.includes('"motion-pick"'), "lib/overlay.js must include dedicated motion-pick mode");
+  const motionChunkSrc = readFileSync(path.join(ROOT, "lib", "chunks", "motion.js"), "utf8");
+  assert.ok(motionChunkSrc.includes("pickElement"), "lib/chunks/motion.js must include pickElement");
+  assert.ok(motionChunkSrc.includes("isHiddenOrDetachedTarget"), "lib/chunks/motion.js must include dormant/hidden animation filter");
+  const pinsChunkSrc = readFileSync(path.join(ROOT, "lib", "chunks", "pins.js"), "utf8");
+  assert.ok(pinsChunkSrc.includes("core/component-props.js"), "lib/chunks/pins.js must include component-props.js");
+
   // Every feature and locale chunk must exist, parse cleanly, and feature chunks must register CSS
   for (const name of [...FEATURE_CHUNKS, ...LOCALE_CHUNKS]) {
     const chunkFile = path.join(ROOT, "lib", "chunks", `${name}.js`);

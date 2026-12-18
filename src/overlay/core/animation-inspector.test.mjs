@@ -399,3 +399,119 @@ test("createAnimationController.pickElement: freezes and focuses exact, descenda
   ctrl.destroy();
 });
 
+test("animation-inspector: excludes externally pre-paused dormant WAAPI, finished, removed, detached, and zero-size tracks by default", () => {
+  const liveOrb = createFakeElement("span", "live-orb");
+  const dormantHost = createFakeElement("div", "dormant-waapi");
+  const finishedHost = createFakeElement("div", "finished-waapi");
+  const detachedHost = createFakeElement("div", "detached-waapi");
+  detachedHost.isConnected = false;
+  const zeroBoxHost = createFakeElement("div", "zero-box");
+  zeroBoxHost.getBoundingClientRect = () => ({ x: 0, y: 0, width: 0, height: 0 });
+  const hiddenHost = createFakeElement("div", "hidden-box");
+  hiddenHost.ownerDocument = { defaultView: { getComputedStyle: () => ({ display: "none" }) } };
+
+  const liveAnim = createFakeAnimation({
+    target: liveOrb,
+    animationName: "demoPulseOrb",
+    duration: 1800,
+    iterations: Infinity,
+    currentTime: 300,
+    playState: "running",
+  });
+  // Simulates Google/Material pre-paused 1000ms/1000ms dormant WAAPI animations
+  const dormantWaapi1 = createFakeAnimation({
+    target: dormantHost,
+    duration: 1000,
+    currentTime: 1000,
+    playState: "paused",
+  });
+  const dormantWaapi2 = createFakeAnimation({
+    target: dormantHost,
+    duration: 1000,
+    currentTime: 1000,
+    playState: "paused",
+  });
+  const finishedWaapi = createFakeAnimation({
+    target: finishedHost,
+    duration: 1000,
+    currentTime: 1000,
+    playState: "finished",
+  });
+  const removedWaapi = createFakeAnimation({
+    target: liveOrb,
+    duration: 1000,
+    currentTime: 500,
+    playState: "running",
+  });
+  removedWaapi.replaceState = "removed";
+  const detachedAnim = createFakeAnimation({
+    target: detachedHost,
+    animationName: "orphanSpin",
+    duration: 800,
+    currentTime: 200,
+    playState: "running",
+  });
+  const zeroBoxAnim = createFakeAnimation({
+    target: zeroBoxHost,
+    duration: 1000,
+    currentTime: 200,
+    playState: "running",
+  });
+  const hiddenAnim = createFakeAnimation({
+    target: hiddenHost,
+    duration: 1000,
+    currentTime: 200,
+    playState: "running",
+  });
+  const zeroDurWaapi = createFakeAnimation({
+    target: liveOrb,
+    duration: 0,
+    currentTime: 0,
+    playState: "running",
+  });
+
+  const doc = createFakeDoc([
+    liveAnim,
+    dormantWaapi1,
+    dormantWaapi2,
+    finishedWaapi,
+    removedWaapi,
+    detachedAnim,
+    zeroBoxAnim,
+    hiddenAnim,
+    zeroDurWaapi,
+  ]);
+
+  const ctrl = createAnimationController({
+    doc,
+    win: null,
+    isOverlayNode: () => false,
+    cssPath: (el) => `#${el.id}`,
+    quickLabel: (el) => `${el.tagName.toLowerCase()}#${el.id}`,
+  });
+
+  // Opening inspector shows ONLY the genuinely running visible animation
+  const openSnap = ctrl.setOpen(true);
+  assert.equal(openSnap.tracks.length, 1);
+  assert.equal(openSnap.tracks[0].name, "demoPulseOrb");
+
+  // Pressing Freeze/Pause freezes the live animation and keeps it visible, without adopting dormant ghosts
+  const pausedSnap = ctrl.setPaused(true);
+  assert.equal(pausedSnap.tracks.length, 1);
+  assert.equal(pausedSnap.tracks[0].name, "demoPulseOrb");
+  assert.equal(pausedSnap.tracks[0].playState, "paused");
+
+  // Reset resumes the live animation and still never surfaces dormant ghosts
+  const resetSnap = ctrl.reset();
+  assert.equal(resetSnap.tracks.length, 1);
+  assert.equal(resetSnap.tracks[0].playState, "running");
+
+  // If the only live animation finishes without Redline holding it, inspector becomes cleanly empty
+  liveAnim.playState = "finished";
+  const emptySnap = ctrl.refresh();
+  assert.equal(emptySnap.tracks.length, 0);
+
+  ctrl.destroy();
+});
+
+
