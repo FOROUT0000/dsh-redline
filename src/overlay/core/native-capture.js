@@ -220,6 +220,7 @@ async function grabFromScreenCapture({ rect = null, viewport = {}, quality = 0.8
   if (!track) return null;
 
   if (typeof globalThis.document === "undefined") return null;
+  const hideClip = rect ? clampViewportClipRect(rect, viewport) : null;
 
   return withOverlayHidden(async () => {
     let source = null;
@@ -320,7 +321,7 @@ async function grabFromScreenCapture({ rect = null, viewport = {}, quality = 0.8
     } finally {
       if (closeBitmap) closeBitmap();
     }
-  });
+  }, { clip: hideClip });
 }
 
 async function grabFromBridge({ rect = null, viewport = {}, quality = 0.84, timeoutMs = 2200, pageUrl = "", ignoreBackoff = false, flushPaint = false, rejectUniform = false } = {}) {

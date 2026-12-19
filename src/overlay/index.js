@@ -1059,13 +1059,19 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         liveFixReverts.delete(pin.id);
         store.removePin(pin.id);
         persistAnnotations(undefined, { cleared: true });
-        if (store.getState().mode === "audit") auditDrawer.runScan();
+        if (store.getState().mode === "audit") auditDrawer.runScan({ quiet: true });
       },
     });
   }
 
   async function commitAuditFix(target, finding) {
     if (!target || !finding || !finding.fix) return null;
+    reticle.hide();
+    const r0 = getViewportRect(target) || target.getBoundingClientRect();
+    if ((!r0 || r0.bottom <= 0 || r0.top >= (window.innerHeight || 800) || r0.right <= 0 || r0.left >= (window.innerWidth || 1280)) && typeof target.scrollIntoView === "function") {
+      try { target.scrollIntoView({ behavior: "instant", block: "center" }); } catch { target.scrollIntoView({ block: "center" }); }
+      await new Promise((r) => requestAnimationFrame(r));
+    }
     const existingBaseline = findExistingBaselineForTarget(target);
     let preFixShot = existingBaseline ? await baselineRecordToShot(existingBaseline) : null;
     if (!preFixShot && store.getState().settings.screenshot !== false) {
@@ -1075,11 +1081,6 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     }
     const applied = runApplyAuditFixLive(target, finding.fix) || { edits: {}, changes: [], revert: () => {} };
     const { prop, after, summary } = finding.fix;
-
-    reticle.hide();
-    if (typeof target.scrollIntoView === "function") target.scrollIntoView({ behavior: "smooth", block: "center" });
-    reticle.pulseElement(target, "fix");
-    setTimeout(() => reticle.pulseElement(target, "fix"), 300);
 
     const rect = getViewportRect(target) || target.getBoundingClientRect();
     const fixSource = inspectElementSource(target, { fresh: true });
@@ -1112,6 +1113,8 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       pageX: Math.round(rect.right + (window.scrollX || 0)),
       pageY: Math.round(rect.top + (window.scrollY || 0)),
     });
+
+    if (target.isConnected !== false) reticle.pulseElement(target, "fix");
 
     registerLiveFixUndo(
       pin,
@@ -1533,7 +1536,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       if (liveEntry) {
         liveEntry.revert();
         liveFixReverts.delete(id);
-        if (store.getState().mode === "audit") auditDrawer.runScan();
+        if (store.getState().mode === "audit") auditDrawer.runScan({ quiet: true });
       }
       persistAnnotations(undefined, { cleared: true });
       toasts.show(t("deletedPinToast", "Deleted Pin #{n}", { n: removed.pin.index || "" }), {
@@ -1550,7 +1553,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
           }
           store.restorePin(removed.pin, removed.index);
           persistAnnotations();
-          if (store.getState().mode === "audit") auditDrawer.runScan();
+          if (store.getState().mode === "audit") auditDrawer.runScan({ quiet: true });
         },
       });
     },
@@ -1873,13 +1876,13 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
 
   const auditDrawer = {
     render: () => auditMod.get()?.render(),
-    runScan() {
+    runScan(opts) {
       const cur = auditMod.get();
-      if (cur) return cur.runScan();
+      if (cur) return cur.runScan(opts);
       void auditMod.load().then((inst) => {
         if (inst && !destroyed && store.getState().mode === "audit" && !store.getState().minimized) {
           inst.render();
-          inst.runScan();
+          inst.runScan(opts);
         }
       });
     },

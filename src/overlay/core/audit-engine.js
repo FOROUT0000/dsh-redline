@@ -756,6 +756,72 @@ export function mergeBatchAuditFindings(mobileFindings = [], desktopFindings = [
   };
 }
 
+/**
+ * Surgically removes resolved finding(s) from the active audit list in place and
+ * recomputes batch breakpoint counts when needed, avoiding destructive full-DOM rescans.
+ */
+export function reconcileAuditFindingsAfterFix(findings, resolvedItems, { isBatch = false } = {}) {
+  const list = Array.isArray(findings) ? findings : [];
+  const targets = Array.isArray(resolvedItems)
+    ? resolvedItems.filter(Boolean)
+    : resolvedItems
+      ? [resolvedItems]
+      : [];
+
+  if (!list.length || !targets.length) {
+    return {
+      findings: list,
+      removedCount: 0,
+      batchCounts: isBatch ? computeBatchAuditCounts(list) : null,
+    };
+  }
+
+  const isResolved = (candidate) => {
+    if (!candidate) return false;
+    for (const item of targets) {
+      if (candidate === item) return true;
+      if (candidate.check !== item.check) continue;
+      if (item.element && candidate.element) {
+        if (candidate.element === item.element) return true;
+        continue;
+      }
+      if (item.selector && candidate.selector && candidate.selector === item.selector) {
+        const itemProp = item.fix?.prop || "";
+        const candProp = candidate.fix?.prop || "";
+        if (!itemProp || !candProp || itemProp === candProp) return true;
+      }
+    }
+    return false;
+  };
+
+  const remaining = list.filter((f) => !isResolved(f));
+  return {
+    findings: remaining,
+    removedCount: list.length - remaining.length,
+    batchCounts: isBatch ? computeBatchAuditCounts(remaining) : null,
+  };
+}
+
+function computeBatchAuditCounts(findings) {
+  let mobileOnly = 0;
+  let desktopOnly = 0;
+  let both = 0;
+  for (const f of findings) {
+    if (!f) continue;
+    if (f.bpScope === "mobile") mobileOnly += 1;
+    else if (f.bpScope === "desktop") desktopOnly += 1;
+    else if (f.bpScope === "both") both += 1;
+  }
+  return {
+    total: findings.length,
+    mobileOnly,
+    desktopOnly,
+    both,
+    mobileTotal: mobileOnly + both,
+    desktopTotal: desktopOnly + both,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Extended A11y Detectors: Unlabeled Inputs, Empty Links, Duplicate IDs, ARIA
 // ---------------------------------------------------------------------------

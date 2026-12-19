@@ -9,6 +9,7 @@ import {
   encodeCanvasPair,
   decodePastedImage,
   captureElementCrop,
+  trimClipAwayFromDrawer,
   captureViewportShot,
   captureViewportWithSketch,
   loadHtml2Canvas,
@@ -608,3 +609,26 @@ test("captureViewportWithSketch draws sketch overlay onto exact full canvas boun
   }
 });
 
+test("trimClipAwayFromDrawer keeps element crop padding clear of right-docked .rl-drawer without clipping drawer-covered targets", () => {
+  const viewport = { width: 1280, height: 800 };
+  const drawerRect = { left: 848, top: 16, right: 1264, bottom: 716, width: 416, height: 700 };
+
+  // Element cleanly left of drawer, but 72px crop padding encroaches into drawer -> trim right edge 10px clear
+  const nearRaw = { left: 600, top: 200, right: 810, bottom: 240, width: 210, height: 40 };
+  const nearClip = { x: 528, y: 128, width: 354, height: 184 }; // right = 882 > 848
+  const trimmedNear = trimClipAwayFromDrawer(nearClip, nearRaw, viewport, drawerRect);
+  assert.equal(trimmedNear.x, 528);
+  assert.equal(trimmedNear.x + trimmedNear.width, 838, "trimmed clip must stop 10px before drawer left");
+
+  // Full-width header extending under drawer -> trims right tail so drawer stays visible
+  const wideRaw = { left: 20, top: 24, right: 1260, bottom: 88, width: 1240, height: 64 };
+  const wideClip = { x: 0, y: 0, width: 1280, height: 160 };
+  const trimmedWide = trimClipAwayFromDrawer(wideClip, wideRaw, viewport, drawerRect);
+  assert.equal(trimmedWide.x + trimmedWide.width, 838);
+
+  // Small button completely underneath the drawer -> keep original clip untouched so target is captured
+  const coveredRaw = { left: 960, top: 200, right: 1080, bottom: 240, width: 120, height: 40 };
+  const coveredClip = { x: 888, y: 128, width: 264, height: 184 };
+  const untouchedCovered = trimClipAwayFromDrawer(coveredClip, coveredRaw, viewport, drawerRect);
+  assert.deepEqual(untouchedCovered, coveredClip);
+});

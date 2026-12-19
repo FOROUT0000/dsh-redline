@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   BATCH_VIEWPORTS,
   NON_VISUAL_AUDIT_TAGS,
@@ -20,6 +21,7 @@ import {
   isOverflowContainedByAncestor,
   pruneCascadeOverflowFindings,
   mergeBatchAuditFindings,
+  reconcileAuditFindingsAfterFix,
 } from "./audit-engine.js";
 import { overflowWidth, applyAuditFixLive, auditElement, effectiveBackgroundColor, groupAuditFindings } from "./color-a11y.js";
 
@@ -500,6 +502,69 @@ test("computeTabOrderGraph follows HTML tabindex order and flags positive tabind
   assert.equal(graph.summary.backJumpCount, 1);
   assert.equal(graph.summary.modalEscapeCount, 1);
   assert.equal(graph.summary.anomalies, 3);
+});
+
+test("reconcileAuditFindingsAfterFix surgically removes fixed items and updates batch counts in place", () => {
+  const elA = { id: "a" };
+  const elB = { id: "b" };
+  const elC = { id: "c" };
+  const f1 = { element: elA, selector: "button#a", check: "contrast", bpScope: "both", fix: { prop: "color", after: "#111" } };
+  const f2 = { element: elA, selector: "button#a", check: "targetSize", bpScope: "mobile", fix: { prop: "min-height", after: "40px" } };
+  const f3 = { element: elB, selector: "img#b", check: "imageCls", bpScope: "desktop", fix: { prop: "width / height", after: "300x200" } };
+  const f4 = { element: elC, selector: "a#c", check: "contrast", bpScope: "both", fix: { prop: "color", after: "#000" } };
+
+  const single = reconcileAuditFindingsAfterFix([f1, f2, f3, f4], [f1], { isBatch: false });
+  assert.equal(single.removedCount, 1);
+  assert.deepEqual(single.findings, [f2, f3, f4]);
+  assert.equal(single.batchCounts, null);
+
+  const batch = reconcileAuditFindingsAfterFix([f1, f2, f3, f4], [f1, f3], { isBatch: true });
+  assert.equal(batch.removedCount, 2);
+  assert.deepEqual(batch.findings, [f2, f4]);
+  assert.deepEqual(batch.batchCounts, {
+    total: 2,
+    mobileOnly: 1,
+    desktopOnly: 0,
+    both: 1,
+    mobileTotal: 2,
+    desktopTotal: 1,
+  });
+});
+
+test("audit-drawer Fix & Pin awaits commitAuditFix, reconciles in place without rescan flash, and preserves scroll position", () => {
+  const drawerSrc = readFileSync(new URL("../ui/audit-drawer.js", import.meta.url), "utf8");
+  const indexSrc = readFileSync(new URL("../index.js", import.meta.url), "utf8");
+
+  assert.ok(
+    drawerSrc.includes("await actions.commitAuditFix(item.element, item)") &&
+      drawerSrc.includes("reconcileResolvedFindings([item])"),
+    "Fix & Pin must await commitAuditFix and reconcile the fixed finding in place"
+  );
+  assert.equal(
+    drawerSrc.includes("triggerActiveRescan"),
+    false,
+    "Fix & Pin must never trigger a destructive full-DOM / batch viewport rescan"
+  );
+  assert.ok(
+    drawerSrc.includes("savedScrollTop") && drawerSrc.includes("body.scrollTop = savedScrollTop"),
+    "audit-drawer render() must preserve scroll position across finding updates"
+  );
+  assert.ok(
+    drawerSrc.includes("async function runScan({ quiet = false } = {})"),
+    "runScan must support quiet background refresh for Undo without flashing Scanning DOM"
+  );
+  assert.ok(
+    indexSrc.includes("auditDrawer.runScan({ quiet: true })"),
+    "Undo / pin-delete live-fix revert must refresh audit drawer quietly"
+  );
+  const commitStart = indexSrc.indexOf("async function commitAuditFix(");
+  const commitEnd = indexSrc.indexOf("async function commitBatchSafeAuditFixes(", commitStart);
+  assert.ok(commitStart > 0 && commitEnd > commitStart, "commitAuditFix must exist in overlay/index.js");
+  const commitBody = indexSrc.slice(commitStart, commitEnd);
+  assert.ok(
+    !commitBody.includes('behavior: "smooth"'),
+    "commitAuditFix must not fire smooth scroll mid-capture"
+  );
 });
 
 

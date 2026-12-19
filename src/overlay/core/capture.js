@@ -1,4 +1,4 @@
-import { isOverlayNode, getSameOriginFrameDocument, getViewportRect } from "./dom.js";
+import { isOverlayNode, getSameOriginFrameDocument, getViewportRect, OVERLAY_HOST_ID } from "./dom.js";
 import { captureNativeFrame, clampViewportClipRect } from "./native-capture.js";
 
 function resolveRedactionPainter(options) {
@@ -924,6 +924,16 @@ function isUniformCanvas(c) {
   } catch { return false; }
 }
 
+export function trimClipAwayFromDrawer(c, r, vp, dr = null) {
+  if (!c || !r) return c;
+  if (!dr && typeof document !== "undefined") dr = document.getElementById(OVERLAY_HOST_ID)?.shadowRoot?.querySelector?.(".rl-drawer")?.getBoundingClientRect?.();
+  if (!dr || dr.width <= 0 || dr.height <= 0) return c;
+  const g = 10, cR = c.x + c.width, vw = Number(vp?.width) || 0;
+  if (c.y >= dr.bottom + g || c.y + c.height <= dr.top - g || c.x >= dr.right + g || cR <= dr.left - g || (vw > 0 && dr.left <= vw * 0.45)) return c;
+  const mR = Math.floor(dr.left - g), w = Math.min(cR, mR) - c.x;
+  return (r.right <= mR || r.left < dr.left - 80) && w >= 24 ? { ...c, width: w } : c;
+}
+
 export async function captureElementCrop(elOrElements, options = {}) {
   if (typeof globalThis.window === "undefined" || typeof globalThis.document === "undefined") return null;
   if (!elOrElements && !options.fallbackRect) return null;
@@ -986,7 +996,7 @@ export async function captureElementCrop(elOrElements, options = {}) {
     rawRect.top < viewport.height;
 
   if (intersectsViewport && !options.forceHtml2Canvas) {
-    const baseClip =
+    let baseClip =
       options.matchBaseline &&
       Number.isFinite(options.matchBaseline.offsetX) &&
       Number.isFinite(options.matchBaseline.offsetY) &&
@@ -1004,6 +1014,10 @@ export async function captureElementCrop(elOrElements, options = {}) {
             width: rawRect.width + bounds.padding * 2,
             height: rawRect.height + bounds.padding * 2,
           };
+
+    if (!options.matchBaseline) {
+      baseClip = trimClipAwayFromDrawer(baseClip, rawRect, viewport);
+    }
 
     const nativeClip = clampViewportClipRect(baseClip, {
       width: viewport.width,
