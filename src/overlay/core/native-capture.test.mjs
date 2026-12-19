@@ -557,6 +557,25 @@ test("captureViewportWithSketch retries past an initial uniform gray native fram
     },
   });
 
+  const makeRectImageData = (sx, sy, sw, sh, isReal) => {
+    const w = Math.max(1, sw || 1), h = Math.max(1, sh || 1);
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const o = (y * w + x) * 4;
+        if (isReal) {
+          data[o] = ((sx + x) * 13) & 255;
+          data[o + 1] = ((sy + y) * 7) & 255;
+          data[o + 2] = 190;
+          data[o + 3] = 255;
+        } else {
+          data[o] = 128; data[o + 1] = 128; data[o + 2] = 128; data[o + 3] = 255;
+        }
+      }
+    }
+    return { data };
+  };
+
   // Override canvas getImageData so FAKE_GRAY renders flat gray (128,128,128) and FAKE_REAL renders varied pixels
   const origCreate = globalThis.document.createElement.bind(globalThis.document);
   globalThis.document.createElement = (tag) => {
@@ -567,11 +586,8 @@ test("captureViewportWithSketch retries past an initial uniform gray native fram
         drawImage(src) {
           if (src && typeof src.src === "string") drawnSrc = src.src;
         },
-        getImageData(px, py) {
-          if (drawnSrc === FAKE_REAL) {
-            return { data: new Uint8ClampedArray([(px * 13) & 255, (py * 7) & 255, 190, 255]) };
-          }
-          return { data: new Uint8ClampedArray([128, 128, 128, 255]) };
+        getImageData(px, py, sw, sh) {
+          return makeRectImageData(px, py, sw, sh, drawnSrc === FAKE_REAL);
         },
         fillRect() {},
         strokeRect() {},
@@ -594,7 +610,7 @@ test("captureViewportWithSketch retries past an initial uniform gray native fram
       width: 1440,
       height: 900,
       getContext: () => ({
-        getImageData: () => ({ data: new Uint8ClampedArray([140, 140, 140, 255]) }),
+        getImageData: (px, py, sw, sh) => makeRectImageData(px, py, sw, sh, false),
         drawImage() {},
       }),
       toDataURL: () => FAKE_GRAY,
@@ -668,7 +684,13 @@ test("captureViewportWithSketch rejects persistent uniform flat-gray native fram
     if (tag === "canvas") {
       node.getContext = () => ({
         drawImage() {},
-        getImageData: () => ({ data: new Uint8ClampedArray([128, 128, 128, 255]) }),
+        getImageData: (_px, _py, sw, sh) => {
+          const data = new Uint8ClampedArray(Math.max(1, sw || 1) * Math.max(1, sh || 1) * 4);
+          for (let i = 0; i < data.length; i += 4) {
+            data[i] = 128; data[i + 1] = 128; data[i + 2] = 128; data[i + 3] = 255;
+          }
+          return { data };
+        },
         fillRect() {},
         strokeRect() {},
       });
@@ -680,7 +702,20 @@ test("captureViewportWithSketch rejects persistent uniform flat-gray native fram
     width: 1440,
     height: 900,
     getContext: () => ({
-      getImageData: (px, py) => ({ data: new Uint8ClampedArray([(px * 19) & 255, (py * 11) & 255, 210, 255]) }),
+      getImageData: (px, py, sw, sh) => {
+        const w = Math.max(1, sw || 1), h = Math.max(1, sh || 1);
+        const data = new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < h; y += 1) {
+          for (let x = 0; x < w; x += 1) {
+            const o = (y * w + x) * 4;
+            data[o] = ((px + x) * 19) & 255;
+            data[o + 1] = ((py + y) * 11) & 255;
+            data[o + 2] = 210;
+            data[o + 3] = 255;
+          }
+        }
+        return { data };
+      },
       drawImage(img) {
         if (img && typeof img.src === "string") h2cDrawnOverlays.push(img.src);
       },

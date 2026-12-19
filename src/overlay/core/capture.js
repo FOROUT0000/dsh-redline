@@ -89,6 +89,8 @@ export function resetCaptureEncoderState() {
   cachedPreferredMime = null;
   pasteWorkerDisabled = false;
   pasteWorkerSeq = 0;
+  cCache.clear();
+  cCtx = null;
   terminatePasteWorker();
 }
 
@@ -118,7 +120,7 @@ export function encodeCanvasToDataUrl(canvas, quality = 0.84, preferredMime = nu
   return { dataUrl: out, mime: want };
 }
 
-function drawResizedCanvas(source, srcW, srcH, maxEdge, cropRect = null) {
+function drawResizedCanvas(source, srcW, srcH, maxEdge, cropRect = null, readback = false) {
   if (!source || typeof globalThis.document === "undefined") return null;
   const effW = cropRect ? cropRect.sw : srcW;
   const effH = cropRect ? cropRect.sh : srcH;
@@ -132,7 +134,7 @@ function drawResizedCanvas(source, srcW, srcH, maxEdge, cropRect = null) {
   const canvas = document.createElement("canvas");
   canvas.width = dw;
   canvas.height = dh;
-  const ctx = canvas.getContext("2d");
+  const ctx = readback ? canvas.getContext("2d", { willReadFrequently: true }) : canvas.getContext("2d");
   if (!ctx) return null;
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
@@ -707,80 +709,76 @@ export function computeCropBounds(rect, viewport = {}, options = {}) {
 }
 
 const UNSUPPORTED_H2C_COLOR_RE = /\b(?:oklch|oklab|lch|lab|color-mix|light-dark|color)\s*\(/i;
+const H2C_COLOR_G_RE = new RegExp(UNSUPPORTED_H2C_COLOR_RE.source, "gi");
 
-let colorNormCtx = null;
+let cCtx = null;
+const cCache = new Map();
 
 export function normalizeCssColorToRgba(value) {
-  if (typeof value !== "string" || !value.trim()) return "";
-  if (!UNSUPPORTED_H2C_COLOR_RE.test(value)) return value;
+  if (typeof value !== "string") return "";
+  const k = value.trim();
+  if (!k) return "";
+  if (!UNSUPPORTED_H2C_COLOR_RE.test(k)) return value;
+  const hit = cCache.get(k);
+  if (hit !== undefined) return hit;
   if (typeof globalThis.document === "undefined") return "rgb(128, 128, 128)";
   try {
-    if (!colorNormCtx) {
+    if (!cCtx) {
       const c = document.createElement("canvas");
-      c.width = 1;
-      c.height = 1;
-      colorNormCtx = c.getContext("2d", { willReadFrequently: true });
+      c.width = c.height = 1;
+      cCtx = c.getContext("2d", { willReadFrequently: true });
     }
-    if (!colorNormCtx) return "rgb(128, 128, 128)";
-    colorNormCtx.clearRect(0, 0, 1, 1);
-    colorNormCtx.fillStyle = "rgba(0, 0, 0, 0)";
-    colorNormCtx.fillStyle = value;
-    colorNormCtx.fillRect(0, 0, 1, 1);
-    const data = colorNormCtx.getImageData(0, 0, 1, 1).data;
-    const alpha = Math.round((data[3] / 255) * 1000) / 1000;
-    return alpha >= 1 ? `rgb(${data[0]}, ${data[1]}, ${data[2]})` : `rgba(${data[0]}, ${data[1]}, ${data[2]}, ${alpha})`;
+    if (!cCtx) return "rgb(128, 128, 128)";
+    cCtx.clearRect(0, 0, 1, 1);
+    cCtx.fillStyle = "rgba(0, 0, 0, 0)";
+    cCtx.fillStyle = k;
+    cCtx.fillRect(0, 0, 1, 1);
+    const d = cCtx.getImageData(0, 0, 1, 1).data;
+    const a = Math.round((d[3] / 255) * 1000) / 1000;
+    const res = a >= 1 ? `rgb(${d[0]}, ${d[1]}, ${d[2]})` : `rgba(${d[0]}, ${d[1]}, ${d[2]}, ${a})`;
+    if (cCache.size >= 2048) cCache.clear();
+    cCache.set(k, res);
+    return res;
   } catch {
     return "rgb(128, 128, 128)";
   }
 }
 
 export function sanitizeCssTextForHtml2Canvas(cssText) {
-  if (typeof cssText !== "string" || !UNSUPPORTED_H2C_COLOR_RE.test(cssText)) return cssText;
-  let out = "";
+  if (typeof cssText !== "string") return cssText;
+  H2C_COLOR_G_RE.lastIndex = 0;
+  let m = H2C_COLOR_G_RE.exec(cssText);
+  if (!m) return cssText;
+  const out = [], len = cssText.length;
   let i = 0;
-  const len = cssText.length;
-  while (i < len) {
-    const slice = cssText.slice(i);
-    const match = /\b(?:oklch|oklab|lch|lab|color-mix|light-dark|color)\s*\(/i.exec(slice);
-    if (!match) {
-      out += slice;
-      break;
+  while (m) {
+    const s = m.index;
+    if (s > i) out.push(cssText.slice(i, s));
+    let p = s + m[0].length, d = 1;
+    while (p < len && d > 0) {
+      const ch = cssText[p++];
+      if (ch === "(") d++; else if (ch === ")") d--;
     }
-    out += slice.slice(0, match.index);
-    const fnStart = i + match.index;
-    let cursor = fnStart + match[0].length;
-    let depth = 1;
-    while (cursor < len && depth > 0) {
-      const ch = cssText[cursor];
-      if (ch === "(") depth += 1;
-      else if (ch === ")") depth -= 1;
-      cursor += 1;
-    }
-    const rawFn = cssText.slice(fnStart, cursor);
-    out += normalizeCssColorToRgba(rawFn) || "rgba(0, 0, 0, 0)";
-    i = cursor;
+    out.push(normalizeCssColorToRgba(cssText.slice(s, p)) || "rgba(0, 0, 0, 0)");
+    i = H2C_COLOR_G_RE.lastIndex = p;
+    m = H2C_COLOR_G_RE.exec(cssText);
   }
-  return out;
+  if (i < len) out.push(cssText.slice(i));
+  return out.join("");
 }
 
-function sanitizeClonedDocumentForHtml2Canvas(clonedDoc) {
-  if (!clonedDoc) return;
+function sanitizeClonedDocumentForHtml2Canvas(doc) {
+  if (!doc) return;
   try {
-    const styles = clonedDoc.querySelectorAll("style");
-    for (const styleEl of styles) {
-      if (styleEl.textContent && UNSUPPORTED_H2C_COLOR_RE.test(styleEl.textContent)) {
-        styleEl.textContent = sanitizeCssTextForHtml2Canvas(styleEl.textContent);
-      }
+    for (const el of doc.querySelectorAll("style")) {
+      const r = el.textContent, n = r && sanitizeCssTextForHtml2Canvas(r);
+      if (n && n !== r) el.textContent = n;
     }
-    const styledEls = clonedDoc.querySelectorAll("[style]");
-    for (const node of styledEls) {
-      const raw = node.getAttribute("style");
-      if (raw && UNSUPPORTED_H2C_COLOR_RE.test(raw)) {
-        node.setAttribute("style", sanitizeCssTextForHtml2Canvas(raw));
-      }
+    for (const el of doc.querySelectorAll("[style]")) {
+      const r = el.getAttribute("style"), n = r && sanitizeCssTextForHtml2Canvas(r);
+      if (n && n !== r) el.setAttribute("style", n);
     }
-  } catch {
-  }
+  } catch {}
 }
 
 function resolvePageBackgroundColor() {
@@ -895,29 +893,28 @@ async function cropNativeImageToViewportRect(dataUrl, clipRect, viewport, preset
   });
 }
 
-async function renderDataUrlToCanvas(dataUrl, maxEdge = 0) {
+async function renderDataUrlToCanvas(dataUrl, maxEdge = 0, readback = false) {
   if (!dataUrl || typeof globalThis.document === "undefined") return null;
   const img = await loadImageElement(dataUrl);
-  const natW = img.naturalWidth || img.width;
-  const natH = img.naturalHeight || img.height;
-  if (natW <= 0 || natH <= 0) return null;
-  return drawResizedCanvas(img, natW, natH, maxEdge);
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  return w > 0 && h > 0 ? drawResizedCanvas(img, w, h, maxEdge, null, readback) : null;
 }
 
-function isUniformCanvas(c) {
+export function isUniformCanvas(c) {
   try {
     const w = +c?.width || 0, h = +c?.height || 0;
     if (w < 32 || h < 32) return false;
-    const ctx = c.getContext?.("2d");
+    const ctx = c.getContext?.("2d", { willReadFrequently: true });
     if (!ctx?.getImageData) return false;
+    const d = ctx.getImageData(0, 0, w, h)?.data;
+    if (!d || d.length < w * h * 4) return false;
     let r = -1, g = 0, b = 0;
     for (let y = 0; y < 5; y++) {
-      const py = Math.min(h - 1, ((y + 0.5) * h / 5) | 0);
+      const row = Math.min(h - 1, ((y + 0.5) * h / 5) | 0) * w;
       for (let x = 0; x < 5; x++) {
-        const d = ctx.getImageData(Math.min(w - 1, ((x + 0.5) * w / 5) | 0), py, 1, 1)?.data;
-        if (!d || d.length < 4) return false;
-        if (r < 0) { r = d[0]; g = d[1]; b = d[2]; }
-        else if (Math.abs(d[0] - r) > 2 || Math.abs(d[1] - g) > 2 || Math.abs(d[2] - b) > 2) return false;
+        const o = (row + Math.min(w - 1, ((x + 0.5) * w / 5) | 0)) * 4;
+        if (r < 0) { r = d[o]; g = d[o + 1]; b = d[o + 2]; }
+        else if (Math.abs(d[o] - r) > 2 || Math.abs(d[o + 1] - g) > 2 || Math.abs(d[o + 2] - b) > 2) return false;
       }
     }
     return true;
@@ -1234,7 +1231,7 @@ async function captureViewportInternal(sketchDataUrl, options, nativeCapMs) {
             return { dataUrl: encoded.dataUrl, thumbUrl: encoded.thumbUrl, width, height, engine: native.engine };
           }
         } else {
-          const canvas = await renderDataUrlToCanvas(native.dataUrl, preset.maxEdge);
+          const canvas = await renderDataUrlToCanvas(native.dataUrl, preset.maxEdge, hasSketch);
           if (canvas) {
             if (hasSketch && isUniformCanvas(canvas)) {
               uniformFallback = { canvas, engine: native.engine };

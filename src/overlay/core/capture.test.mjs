@@ -13,6 +13,9 @@ import {
   captureViewportShot,
   captureViewportWithSketch,
   loadHtml2Canvas,
+  normalizeCssColorToRgba,
+  sanitizeCssTextForHtml2Canvas,
+  isUniformCanvas,
   getPreferredImageMime,
   resetCaptureEncoderState,
   terminatePasteWorker,
@@ -631,4 +634,117 @@ test("trimClipAwayFromDrawer keeps element crop padding clear of right-docked .r
   const coveredClip = { x: 888, y: 128, width: 264, height: 184 };
   const untouchedCovered = trimClipAwayFromDrawer(coveredClip, coveredRaw, viewport, drawerRect);
   assert.deepEqual(untouchedCovered, coveredClip);
+});
+
+test("normalizeCssColorToRgba memoizes repeated colors and sanitizeCssTextForHtml2Canvas runs O(L) without repeated slicing", () => {
+  const prevDoc = globalThis.document;
+  resetCaptureEncoderState();
+
+  const ctxOpts = [];
+  let imageDataCalls = 0;
+  let currentFill = "rgba(0, 0, 0, 0)";
+  const palette = new Map([
+    ["oklch(0.65 0.21 25)", [220, 48, 36, 255]],
+    ["color-mix(in oklch, oklch(0.9 0.05 240) 80%, transparent)", [190, 210, 240, 204]],
+  ]);
+
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, "canvas");
+      return {
+        width: 0,
+        height: 0,
+        getContext(kind, opts) {
+          ctxOpts.push({ kind, opts });
+          return {
+            clearRect() {},
+            set fillStyle(v) { currentFill = v; },
+            get fillStyle() { return currentFill; },
+            fillRect() {},
+            getImageData() {
+              imageDataCalls += 1;
+              const rgba = palette.get(currentFill) || [128, 128, 128, 255];
+              return { data: new Uint8ClampedArray(rgba) };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  try {
+    // Plain supported CSS returns exact same reference without touching canvas
+    const plain = ".card { color: rgb(20, 22, 27); background: #fff; }";
+    assert.equal(sanitizeCssTextForHtml2Canvas(plain), plain);
+    assert.equal(imageDataCalls, 0);
+
+    // Large Tailwind v4-scale stylesheet (~180KB) with 1,000 repeated oklch() + nested color-mix()
+    const chunk = ".u { color: oklch(0.65 0.21 25); background: color-mix(in oklch, oklch(0.9 0.05 240) 80%, transparent); border: 1px solid #eee; }\n";
+    const hugeCss = chunk.repeat(1000);
+    const t0 = performance.now();
+    const out = sanitizeCssTextForHtml2Canvas(hugeCss);
+    const elapsedMs = performance.now() - t0;
+
+    assert.ok(elapsedMs < 150, `expected linear O(L) sanitization < 150ms, took ${elapsedMs.toFixed(1)}ms`);
+    assert.equal(/\b(?:oklch|color-mix)\s*\(/i.test(out), false);
+    assert.ok(out.includes("color: rgb(220, 48, 36);"));
+    assert.ok(out.includes("background: rgba(190, 210, 240, 0.8);"));
+    // Memoization guarantees only 2 getImageData calls across 2,000 total modern color occurrences!
+    assert.equal(imageDataCalls, 2, `expected 2 cached getImageData calls, got ${imageDataCalls}`);
+    assert.deepEqual(ctxOpts[0], { kind: "2d", opts: { willReadFrequently: true } });
+
+    // Direct repeated calls hit the Map cache
+    assert.equal(normalizeCssColorToRgba("oklch(0.65 0.21 25)"), "rgb(220, 48, 36)");
+    assert.equal(normalizeCssColorToRgba("  oklch(0.65 0.21 25)  "), "rgb(220, 48, 36)");
+    assert.equal(imageDataCalls, 2);
+  } finally {
+    resetCaptureEncoderState();
+    globalThis.document = prevDoc;
+  }
+});
+
+test("isUniformCanvas uses { willReadFrequently: true } and 1 single getImageData(0, 0, w, h) readback", () => {
+  const makePixelCanvas = (w, h, paintFn) => {
+    const buf = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const [r, g, b, a] = paintFn(x, y);
+        const o = (y * w + x) * 4;
+        buf[o] = r; buf[o + 1] = g; buf[o + 2] = b; buf[o + 3] = a;
+      }
+    }
+    const calls = [];
+    const ctxOpts = [];
+    return {
+      width: w,
+      height: h,
+      calls,
+      ctxOpts,
+      getContext(kind, opts) {
+        ctxOpts.push({ kind, opts });
+        return {
+          getImageData(sx, sy, sw, sh) {
+            calls.push({ sx, sy, sw, sh });
+            return { data: buf };
+          },
+        };
+      },
+    };
+  };
+
+  // Uniform gray canvas (within +/-2 tolerance)
+  const uniform = makePixelCanvas(100, 80, (x) => [128 + (x % 2), 128, 128, 255]);
+  assert.equal(isUniformCanvas(uniform), true);
+  assert.deepEqual(uniform.ctxOpts, [{ kind: "2d", opts: { willReadFrequently: true } }]);
+  assert.deepEqual(uniform.calls, [{ sx: 0, sy: 0, sw: 100, sh: 80 }]);
+
+  // Non-uniform canvas (distinct pixel at center probe point (50, 40))
+  const varied = makePixelCanvas(100, 80, (x, y) => (x === 50 && y === 40 ? [20, 180, 90, 255] : [255, 255, 255, 255]));
+  assert.equal(isUniformCanvas(varied), false);
+  assert.equal(varied.calls.length, 1, "must perform exactly 1 full getImageData readback");
+
+  // Canvas smaller than 32px skips readback completely
+  const tiny = makePixelCanvas(16, 16, () => [128, 128, 128, 255]);
+  assert.equal(isUniformCanvas(tiny), false);
+  assert.equal(tiny.calls.length, 0);
 });
