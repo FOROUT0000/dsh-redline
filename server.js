@@ -191,7 +191,7 @@ export async function createDevServer(options = {}) {
         if (pathname === "/demo/client.js") {
           const clientPath = path.join(ROOT_DIR, "lib", "client.js");
           const entry = await staticCache.get(clientPath);
-          sendCachedAsset(req, res, entry, {
+          await sendCachedAsset(req, res, entry, {
             contentType: "text/javascript; charset=utf-8"
           });
           return;
@@ -200,7 +200,7 @@ export async function createDevServer(options = {}) {
         if (filePath !== null) {
           try {
             const entry = await staticCache.get(filePath);
-            sendCachedAsset(req, res, entry, {
+            await sendCachedAsset(req, res, entry, {
               contentType: contentTypeFor(filePath)
             });
             return;
