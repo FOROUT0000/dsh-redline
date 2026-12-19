@@ -1194,9 +1194,9 @@ async function captureViewportInternal(sketchDataUrl, options, nativeCapMs) {
     return { dataUrl, thumbUrl, width, height, engine };
   };
 
+  let uniformFallback = null;
   if (!options.forceHtml2Canvas) {
     const nativeAttempts = hasSketch ? 2 : 1;
-    let uniformFallback = null;
     for (let attempt = 0; attempt < nativeAttempts; attempt += 1) {
       if (attempt > 0) {
         await new Promise((resolve) => setTimeout(resolve, 160));
@@ -1207,6 +1207,7 @@ async function captureViewportInternal(sketchDataUrl, options, nativeCapMs) {
         quality: preset.quality,
         timeoutMs: timeoutMs > 0 ? Math.min(timeoutMs, nativeCapMs) : nativeCapMs,
         ignoreBackoff: options.ignoreBackoff === true || attempt > 0,
+        rejectUniform: hasSketch,
       });
       if (!native || !native.dataUrl) {
         if (!isClientBridge) break;
@@ -1221,18 +1222,16 @@ async function captureViewportInternal(sketchDataUrl, options, nativeCapMs) {
         } else {
           const canvas = await renderDataUrlToCanvas(native.dataUrl, preset.maxEdge);
           if (canvas) {
-            if (hasSketch && isUniformCanvas(canvas) && attempt + 1 < nativeAttempts) {
+            if (hasSketch && isUniformCanvas(canvas)) {
               uniformFallback = { canvas, engine: native.engine };
-              continue;
+              if (attempt + 1 < nativeAttempts) continue;
+              break;
             }
             return await finalizeCanvas(canvas, native.engine, true);
           }
         }
       } catch {
       }
-    }
-    if (uniformFallback && !isClientBridge) {
-      return await finalizeCanvas(uniformFallback.canvas, uniformFallback.engine, true);
     }
   }
 
@@ -1245,7 +1244,12 @@ async function captureViewportInternal(sketchDataUrl, options, nativeCapMs) {
     scale: Math.min(preset.scale, window.devicePixelRatio || 1.5),
     timeoutMs,
   });
-  if (!canvas) return null;
+  if (!canvas) {
+    if (uniformFallback && !isClientBridge) {
+      return await finalizeCanvas(uniformFallback.canvas, uniformFallback.engine, true);
+    }
+    return null;
+  }
   if (hasSketch && isClientBridge && isUniformCanvas(canvas)) {
     return null;
   }

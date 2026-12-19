@@ -46,8 +46,8 @@ function installMockDom({ hostVisibility = "", bridgeSend = null, bridgeMode = "
           drawImage(...args) {
             drawCalls.push(args);
           },
-          getImageData() {
-            return { data: new Uint8ClampedArray(16) };
+          getImageData(px = 0, py = 0) {
+            return { data: new Uint8ClampedArray([(px * 13 + 40) & 255, (py * 7 + 80) & 255, 190, 255]) };
           },
           putImageData() {},
           fillRect() {},
@@ -634,6 +634,68 @@ test("captureElementCrop uses fallbackRect when the commented target collapses t
     assert.equal(capturedClips[0].y, 160);
     assert.equal(capturedClips[0].width, 300);
     assert.equal(capturedClips[0].height, 140);
+  } finally {
+    env.restore();
+  }
+});
+
+test("captureViewportWithSketch rejects persistent uniform flat-gray native frames on final attempt and falls back to real html2canvas page + sketch", async () => {
+  resetNativeCaptureState();
+  const FAKE_GRAY = "data:image/jpeg;base64,R1JBWV9GTEFU";
+  const FAKE_SKETCH = "data:image/png;base64,U0tFVENI";
+  const FAKE_REAL_H2C = "data:image/jpeg;base64,UkVBTF9IMkNfUEFHRQ==";
+  const bridgePayloads = [];
+  const h2cDrawnOverlays = [];
+
+  const env = installMockDom({
+    bridgeMode: "client",
+    bridgeSend: async (_type, payload) => {
+      bridgePayloads.push(payload);
+      return {
+        ok: true,
+        engine: "electron-capture-page",
+        dataUrl: FAKE_GRAY,
+        clipped: false,
+        width: 1440,
+        height: 900,
+      };
+    },
+  });
+
+  const origCreate = globalThis.document.createElement.bind(globalThis.document);
+  globalThis.document.createElement = (tag) => {
+    const node = origCreate(tag);
+    if (tag === "canvas") {
+      node.getContext = () => ({
+        drawImage() {},
+        getImageData: () => ({ data: new Uint8ClampedArray([128, 128, 128, 255]) }),
+        fillRect() {},
+        strokeRect() {},
+      });
+    }
+    return node;
+  };
+
+  globalThis.window.html2canvas = async () => ({
+    width: 1440,
+    height: 900,
+    getContext: () => ({
+      getImageData: (px, py) => ({ data: new Uint8ClampedArray([(px * 19) & 255, (py * 11) & 255, 210, 255]) }),
+      drawImage(img) {
+        if (img && typeof img.src === "string") h2cDrawnOverlays.push(img.src);
+      },
+    }),
+    toDataURL: () => FAKE_REAL_H2C,
+  });
+
+  try {
+    const shot = await captureViewportWithSketch(FAKE_SKETCH, { preset: "balanced" });
+    assert.equal(bridgePayloads.length, 2, "must attempt native capture twice before falling back");
+    assert.equal(bridgePayloads[0].rejectUniform, true, "draw capture must set rejectUniform: true on capture.viewport");
+    assert.equal(bridgePayloads[1].rejectUniform, true);
+    assert.ok(shot && shot.dataUrl, "must fall back to real html2canvas render instead of returning uniform gray");
+    assert.equal(shot.engine, "html2canvas", "must NOT return uniform flat-gray native frame on final attempt");
+    assert.deepEqual(h2cDrawnOverlays, [FAKE_SKETCH], "sketch overlay must be composited onto real html2canvas page canvas");
   } finally {
     env.restore();
   }

@@ -323,7 +323,7 @@ async function grabFromScreenCapture({ rect = null, viewport = {}, quality = 0.8
   });
 }
 
-async function grabFromBridge({ rect = null, viewport = {}, quality = 0.84, timeoutMs = 2200, pageUrl = "", ignoreBackoff = false, flushPaint = false } = {}) {
+async function grabFromBridge({ rect = null, viewport = {}, quality = 0.84, timeoutMs = 2200, pageUrl = "", ignoreBackoff = false, flushPaint = false, rejectUniform = false } = {}) {
   const bridge = typeof globalThis.window !== "undefined" ? window.__LR_BRIDGE__ : null;
   if (!bridge || typeof bridge.send !== "function") return null;
 
@@ -350,6 +350,7 @@ async function grabFromBridge({ rect = null, viewport = {}, quality = 0.84, time
           timeoutMs: effectiveTimeoutMs,
           hostManagesVisibility: clientManagedVisibility,
           flushPaint: Boolean(flushPaint),
+          rejectUniform: Boolean(rejectUniform),
         }),
         effectiveTimeoutMs + 600
       );

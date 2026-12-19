@@ -522,6 +522,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
           recentErrors: Array.isArray(p.recentErrors) && p.recentErrors.length ? p.recentErrors : undefined,
           stepNotes: Array.isArray(p.stepNotes) && p.stepNotes.length ? p.stepNotes : undefined,
           redactionCount: p.redactionCount > 0 ? p.redactionCount : undefined,
+          ...(p.hostEnriched === true ? { hostEnriched: true } : {}),
           createdAt: p.createdAt,
         };
       }),
@@ -540,6 +541,9 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     const { payload } = mediaSync.encodePayload(rawPayload);
     const res = await bridge.send("annotations.submit", payload);
     if (res && res.ok !== false) {
+      if (drawOverlayPin && store.getState().pins.some((p) => p.id === drawOverlayPin.id)) {
+        store.updatePin(drawOverlayPin.id, { sketchOverlay: null, sketchFallback: null, hostEnriched: true });
+      }
       const syncOutcome = mediaSync.reconcileResponse(res);
       if (syncOutcome.needsRetry && !_isDeltaRetry && seq === persistSeq && !destroyed) {
         return persistAnnotations(pinsOverride, {
@@ -950,23 +954,25 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
           const sb = styleBase?.t === payload.target ? styleBase : null;
           styleBase = null;
           const existingBaseline = findExistingBaselineForTarget(payload.target, payload.selector);
+          const hasEdits = Boolean(payload.changes?.length > 0);
           let baselineShot = null;
-          let preserveBaseline = false;
-          if (existingBaseline) {
-            preserveBaseline = true;
-            baselineShot = await baselineRecordToShot(existingBaseline);
-          }
-          if (!baselineShot && payload.changes?.length > 0 && payload.captureBefore && store.getState().settings.screenshot !== false) {
-            baselineShot = await payload
-              .captureBefore(() => captureElementCrop(payload.target, getCaptureOptions({ flushPaint: true })).catch(() => null))
-              .catch(() => null);
-          }
-          if (!baselineShot && sb?.s) {
-            baselineShot = sb.s;
-          }
-          if (!baselineShot && sb?.p && !sb.d) {
-            const r = await Promise.race([sb.p, new Promise((ok) => setTimeout(() => ok(null), 350))]);
-            if (!sb.d) baselineShot = r;
+          let preserveBaseline = Boolean(existingBaseline);
+          if (hasEdits) {
+            if (existingBaseline) {
+              baselineShot = await baselineRecordToShot(existingBaseline);
+            }
+            if (!baselineShot && payload.captureBefore && store.getState().settings.screenshot !== false) {
+              baselineShot = await payload
+                .captureBefore(() => captureElementCrop(payload.target, getCaptureOptions({ flushPaint: true })).catch(() => null))
+                .catch(() => null);
+            }
+            if (!baselineShot && sb?.s) {
+              baselineShot = sb.s;
+            }
+            if (!baselineShot && sb?.p && !sb.d) {
+              const r = await Promise.race([sb.p, new Promise((ok) => setTimeout(() => ok(null), 350))]);
+              if (!sb.d) baselineShot = r;
+            }
           }
           await addPinFromDraft({ ...payload, baselineShot, preserveBaseline });
         },
