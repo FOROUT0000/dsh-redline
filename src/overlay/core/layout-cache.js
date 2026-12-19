@@ -60,96 +60,37 @@ export function normalizeRect(raw) {
  * DOM/layout reads execute strictly before ANY DOM/style writes.
  */
 export function createReadWriteBatcher(deps = {}) {
-  const requestFrame =
-    deps.requestAnimationFrame ||
-    ((cb) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(cb) : setTimeout(() => cb(Date.now()), 16)));
-  const cancelFrame =
-    deps.cancelAnimationFrame ||
-    ((id) => (typeof cancelAnimationFrame === "function" ? cancelAnimationFrame(id) : clearTimeout(id)));
-
+  const reqF = deps.requestAnimationFrame || ((cb) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(cb) : setTimeout(() => cb(Date.now()), 16)));
+  const canF = deps.cancelAnimationFrame || ((id) => (typeof cancelAnimationFrame === "function" ? cancelAnimationFrame(id) : clearTimeout(id)));
   const tasks = new Map();
-  let rafId = 0;
-  let scheduled = false;
-  let anonymousSeq = 0;
+  let rafId = 0, scheduled = false, seq = 0;
 
+  const stop = () => { if (rafId) { canF(rafId); rafId = 0; } scheduled = false; };
   function runBatch(ts) {
     rafId = 0;
     scheduled = false;
-    if (tasks.size === 0) return;
-
+    if (!tasks.size) return;
     const batch = Array.from(tasks.values());
     tasks.clear();
-
-    // Phase 1: ALL geometry/style reads (zero DOM writes)
-    const results = new Array(batch.length);
+    const res = batch.map((t) => { try { return typeof t.read === "function" ? t.read(ts) : undefined; } catch { return undefined; } });
     for (let i = 0; i < batch.length; i += 1) {
-      const task = batch[i];
-      try {
-        results[i] = typeof task.read === "function" ? task.read(ts) : undefined;
-      } catch {
-        results[i] = undefined;
-      }
+      if (typeof batch[i].write === "function") try { batch[i].write(res[i], ts); } catch {}
     }
-
-    // Phase 2: ALL DOM/transform writes (zero layout reads)
-    for (let i = 0; i < batch.length; i += 1) {
-      const task = batch[i];
-      if (typeof task.write !== "function") continue;
-      try {
-        task.write(results[i], ts);
-      } catch {}
-    }
-  }
-
-  function ensureScheduled() {
-    if (scheduled) return;
-    scheduled = true;
-    rafId = requestFrame(runBatch);
-  }
-
-  function schedule(key, readFn, writeFn) {
-    const taskKey = key != null ? key : `__anon_${++anonymousSeq}`;
-    tasks.set(taskKey, { read: readFn, write: writeFn });
-    ensureScheduled();
-  }
-
-  function flush(ts = 0) {
-    if (rafId) {
-      cancelFrame(rafId);
-      rafId = 0;
-    }
-    scheduled = false;
-    runBatch(ts);
-  }
-
-  function cancel(key) {
-    if (key != null) {
-      tasks.delete(key);
-      if (tasks.size === 0 && rafId) {
-        cancelFrame(rafId);
-        rafId = 0;
-        scheduled = false;
-      }
-      return;
-    }
-    tasks.clear();
-    if (rafId) {
-      cancelFrame(rafId);
-      rafId = 0;
-    }
-    scheduled = false;
   }
 
   return {
-    schedule,
-    flush,
-    cancel,
-    isPending() {
-      return scheduled || tasks.size > 0;
+    schedule(key, read, write) {
+      tasks.set(key != null ? key : `__a${++seq}`, { read, write });
+      if (!scheduled) { scheduled = true; rafId = reqF(runBatch); }
     },
-    size() {
-      return tasks.size;
+    flush(ts = 0) { stop(); runBatch(ts); },
+    cancel(key) {
+      if (key != null) { tasks.delete(key); if (!tasks.size) stop(); return; }
+      tasks.clear();
+      stop();
     },
+    isPending: () => scheduled || tasks.size > 0,
+    size: () => tasks.size,
   };
 }
 
@@ -221,106 +162,53 @@ export function createLayoutCache(options = {}) {
   let intersectionObserver = null;
   if (IntersectionObsCtor) {
     try {
-      intersectionObserver = new IntersectionObsCtor(
-        (obsEntries) => {
-          if (destroyed || !Array.isArray(obsEntries)) return;
-          const vp = readViewport();
-          let changed = false;
-          for (const obsEntry of obsEntries) {
-            const target = obsEntry?.target;
-            const rec = target ? entries.get(target) : null;
-            if (!rec) continue;
-            const nextIntersecting = Boolean(obsEntry.isIntersecting);
-            const prevIntersecting = rec.intersecting;
-            rec.intersecting = nextIntersecting;
-            stats.intersections += 1;
-            if (obsEntry.boundingClientRect) {
-              storeMeasuredRect(rec, obsEntry.boundingClientRect, vp);
-            } else {
-              rec.dirty = true;
-            }
-            if (prevIntersecting !== nextIntersecting || nextIntersecting) {
-              changed = true;
-            }
-          }
-          if (changed && onInvalidate) onInvalidate("intersection");
-        },
-        { root: null, rootMargin, threshold: 0 }
-      );
-    } catch {
-      intersectionObserver = null;
-    }
-  }
-
-  function obsOp(method, el) {
-    try { resizeObserver?.[method](el); } catch {}
-    try { intersectionObserver?.[method](el); } catch {}
-  }
-
-  function track(element) {
-    if (destroyed || !element || typeof element !== "object") return false;
-    if (entries.has(element)) return true;
-    entries.set(element, { rect: null, docLeft: null, docTop: null, width: 0, height: 0, intersecting: null, dirty: true });
-    obsOp("observe", element);
-    return true;
-  }
-
-  function untrack(element) {
-    if (!element || !entries.has(element)) return false;
-    entries.delete(element);
-    obsOp("unobserve", element);
-    return true;
-  }
-
-  function syncTracked(elements) {
-    if (destroyed) return;
-    const nextSet = new Set();
-    if (elements) {
-      for (const el of elements) {
-        if (el && el.isConnected !== false) nextSet.add(el);
-      }
-    }
-    for (const existing of Array.from(entries.keys())) {
-      if (!nextSet.has(existing) || existing.isConnected === false) {
-        untrack(existing);
-      }
-    }
-    for (const el of nextSet) {
-      if (!entries.has(el)) track(el);
-    }
-  }
-
-  function invalidateAll() {
-    for (const rec of entries.values()) {
-      rec.dirty = true;
-    }
-  }
-
-  function invalidateElement(element) {
-    const rec = entries.get(element);
-    if (rec) rec.dirty = true;
-  }
-
-  function invalidateWithin(container) {
-    if (!container || typeof container.contains !== "function") {
-      invalidateAll();
-      return;
-    }
-    for (const [el, rec] of entries.entries()) {
-      try {
-        if (el === container || container.contains(el)) {
-          rec.dirty = true;
+      intersectionObserver = new IntersectionObsCtor((obsEntries) => {
+        if (destroyed || !Array.isArray(obsEntries)) return;
+        const vp = readViewport();
+        let changed = false;
+        for (const o of obsEntries) {
+          const rec = o?.target ? entries.get(o.target) : null;
+          if (!rec) continue;
+          const next = Boolean(o.isIntersecting);
+          if (rec.intersecting !== next || next) changed = true;
+          rec.intersecting = next;
+          stats.intersections += 1;
+          if (o.boundingClientRect) storeMeasuredRect(rec, o.boundingClientRect, vp);
+          else rec.dirty = true;
         }
-      } catch {
-        rec.dirty = true;
-      }
-    }
+        if (changed && onInvalidate) onInvalidate("intersection");
+      }, { root: null, rootMargin, threshold: 0 });
+    } catch { intersectionObserver = null; }
   }
 
-  function isOffscreen(element) {
-    const rec = entries.get(element);
-    return Boolean(rec && rec.intersecting === false);
+  const obsOp = (m, el) => { try { resizeObserver?.[m](el); } catch {} try { intersectionObserver?.[m](el); } catch {} };
+  function track(el) {
+    if (destroyed || !el || typeof el !== "object") return false;
+    if (entries.has(el)) return true;
+    entries.set(el, { rect: null, docLeft: null, docTop: null, width: 0, height: 0, intersecting: null, dirty: true });
+    obsOp("observe", el);
+    return true;
   }
+  function untrack(el) {
+    if (!el || !entries.has(el)) return false;
+    entries.delete(el);
+    obsOp("unobserve", el);
+    return true;
+  }
+  function syncTracked(els) {
+    if (destroyed) return;
+    const next = new Set();
+    if (els) for (const el of els) if (el && el.isConnected !== false) next.add(el);
+    for (const ex of Array.from(entries.keys())) if (!next.has(ex) || ex.isConnected === false) untrack(ex);
+    for (const el of next) if (!entries.has(el)) track(el);
+  }
+  const invalidateAll = () => { for (const rec of entries.values()) rec.dirty = true; };
+  const invalidateElement = (el) => { const r = entries.get(el); if (r) r.dirty = true; };
+  function invalidateWithin(c) {
+    if (typeof c?.contains !== "function") return invalidateAll();
+    for (const [el, rec] of entries) { try { if (el === c || c.contains(el)) rec.dirty = true; } catch { rec.dirty = true; } }
+  }
+  const isOffscreen = (el) => Boolean(entries.get(el)?.intersecting === false);
 
   /**
    * Reads geometry for a list of elements in ONE single read pass.

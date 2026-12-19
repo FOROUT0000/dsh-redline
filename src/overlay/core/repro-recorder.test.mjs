@@ -556,5 +556,195 @@ test("instant-replay: ShadowPlay ring buffer retains last 8-10s, prunes older en
   }
 });
 
+test("instant-replay: excludes class from MutationObserver, defers cssPath/inspectElementSource until snapshot(), coalesces inputs, and supports setMutationsActive", () => {
+  let fakeClock = 1000;
+  let queryCalls = 0;
+  let fiberLookups = 0;
+  const docListeners = new Map();
+  const mutInstances = [];
+
+  class FakeMutObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.observeCalls = [];
+      this.disconnected = false;
+      mutInstances.push(this);
+    }
+    observe(target, config) {
+      this.observeCalls.push({ target, config });
+    }
+    disconnect() {
+      this.disconnected = true;
+    }
+  }
+
+  const fakeBody = { nodeType: 1, tagName: "BODY", children: [] };
+  const fakeDoc = {
+    body: fakeBody,
+    hidden: false,
+    addEventListener(type, fn) {
+      docListeners.set(type, fn);
+    },
+    removeEventListener(type) {
+      docListeners.delete(type);
+    },
+    querySelectorAll() {
+      queryCalls += 1;
+      return [targetInput];
+    },
+  };
+
+  const targetInput = {
+    nodeType: 1,
+    tagName: "INPUT",
+    id: "checkout-email",
+    name: "email",
+    type: "email",
+    value: "a",
+    isConnected: true,
+    ownerDocument: fakeDoc,
+    parentElement: fakeBody,
+    getAttribute(attr) {
+      if (attr === "id") return targetInput.id;
+      if (attr === "aria-label") return "Email";
+      if (attr === "data-state") return "open";
+      return null;
+    },
+    closest() {
+      return null;
+    },
+  };
+  fakeBody.children.push(targetInput);
+  Object.defineProperty(targetInput, "__reactFiber$test", {
+    enumerable: true,
+    get() {
+      fiberLookups += 1;
+      return {
+        type: "input",
+        return: {
+          type: function CheckoutEmailField() {},
+          return: null,
+        },
+      };
+    },
+  });
+
+  const prevDoc = globalThis.document;
+  globalThis.document = fakeDoc;
+  try {
+    const ring = createInstantReplayBuffer({
+      windowMs: 10_000,
+      maxEvents: 40,
+      now: () => fakeClock,
+      targetDocument: fakeDoc,
+      targetWindow: { location: { href: "http://localhost:3000/checkout" }, addEventListener() {}, removeEventListener() {} },
+      MutationObserver: FakeMutObserver,
+      PerformanceObserver: null,
+    });
+    ring.start();
+
+    // 1) MutationObserver must NOT observe "class" by default
+    assert.equal(mutInstances.length, 1);
+    const attrFilter = mutInstances[0].observeCalls[0].config.attributeFilter;
+    assert.equal(attrFilter.includes("class"), false, "class must be excluded from MutationObserver attributeFilter by default");
+    assert.equal(attrFilter.includes("data-state"), true);
+
+    // 2) Click + 10 rapid keystrokes + semantic mutation must do ZERO cssPath / inspectElementSource work
+    docListeners.get("click")({ type: "click", target: targetInput });
+    for (let i = 1; i <= 10; i += 1) {
+      fakeClock += 30;
+      targetInput.value = "a".repeat(i);
+      docListeners.get("input")({ target: targetInput });
+    }
+    fakeClock += 50;
+    mutInstances[0].cb([{ target: targetInput, attributeName: "data-state" }]);
+
+    assert.equal(queryCalls, 0, "cssPath/querySelectorAll must NOT run during click/input/mutation recording");
+    assert.equal(fiberLookups, 0, "inspectElementSource must NOT run during click/input/mutation recording");
+
+    // Rapid keystrokes on same field coalesced into 1 input entry (click + 1 input + 1 mutation = 3)
+    assert.equal(ring.getStatus().eventCount, 3, "rapid keystrokes on the same field must coalesce in-place");
+
+    // Hidden document skips mutations completely
+    fakeDoc.hidden = true;
+    fakeClock += 50;
+    mutInstances[0].cb([{ target: targetInput, attributeName: "data-state" }]);
+    assert.equal(ring.getStatus().eventCount, 3, "mutations while document.hidden must be ignored");
+    fakeDoc.hidden = false;
+
+    // setMutationsActive(false) disconnects MutationObserver cleanly; true reattaches
+    ring.setMutationsActive(false);
+    assert.equal(mutInstances[0].disconnected, true);
+    ring.setMutationsActive(true);
+    assert.equal(mutInstances.length, 2);
+
+    // 3) snapshot() resolves selector + component lazily ONCE per unique live node
+    const snap = ring.snapshot(8000);
+    assert.equal(snap.events.length, 3);
+    assert.equal(snap.events[0].selector, "#checkout-email");
+    assert.equal(snap.events[0].component, "CheckoutEmailField");
+    assert.equal(snap.events[1].kind, "input");
+    assert.equal(snap.events[1].detail, "value length=10");
+    assert.equal(snap.events[2].kind, "mutation");
+    assert.equal(snap.events[2].detail, 'data-state="open"');
+    assert.equal(fiberLookups, 1, "snapshot() must memoize inspectElementSource per unique element");
+
+    // 4) Detached element falls back cleanly to O(1) captured selector/label
+    targetInput.isConnected = false;
+    const snapDetached = ring.snapshot(8000);
+    assert.equal(snapDetached.events[0].selector, "#checkout-email");
+    assert.equal(snapDetached.anchorTarget, null);
+
+    ring.destroy();
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
+});
+
+test("instant-replay: O(1) circular ring buffer wraps cleanly without shift(), tracks issueCount accurately, and preserves chronological order", () => {
+  let fakeClock = 1000;
+  const ring = createInstantReplayBuffer({
+    windowMs: 10_000,
+    maxEvents: 40,
+    now: () => fakeClock,
+    targetDocument: null,
+    targetWindow: { location: { href: "http://localhost:3000/" }, addEventListener() {}, removeEventListener() {} },
+    MutationObserver: null,
+    PerformanceObserver: null,
+  });
+  ring.start();
+
+  // Push 100 events into a 40-slot circular buffer (wrapping 2.5x); every 10th is an error
+  for (let i = 1; i <= 100; i += 1) {
+    fakeClock = 1000 + i * 20;
+    if (i % 10 === 0) {
+      ring.recordSyntheticEvent({ kind: "error", level: "error", detail: `err-${i}` }, fakeClock);
+    } else {
+      ring.recordSyntheticEvent({ kind: "click", selector: `#b${i}`, label: `Btn ${i}` }, fakeClock);
+    }
+  }
+
+  // Remaining events must be #61..#100 (40 events total; errors at 70, 80, 90, 100 = 4 issues)
+  const st = ring.getStatus(fakeClock);
+  assert.equal(st.eventCount, 40);
+  assert.equal(st.issueCount, 4);
+
+  const snap = ring.snapshot(8000);
+  assert.equal(snap.events.length, 40);
+  assert.equal(snap.events[0].selector, "#b61");
+  assert.equal(snap.events[39].detail, "err-100");
+
+  // Advance clock past windowMs -> all entries pruned cleanly and issueCount drops to 0
+  fakeClock += 15_000;
+  const empty = ring.getStatus(fakeClock);
+  assert.equal(empty.eventCount, 0);
+  assert.equal(empty.issueCount, 0);
+  assert.equal(empty.ready, false);
+
+  ring.destroy();
+});
+
+
 
 

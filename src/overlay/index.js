@@ -205,6 +205,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   let lastReplayHasIssues = false;
   const instantReplay = createInstantReplayBuffer({
     windowMs: 10_000,
+    observeMutations: !store.getState().minimized,
     onStatusChange: (st) => {
       if (destroyed) return;
       const hasIssues = Boolean(st && st.issueCount > 0);
@@ -2792,6 +2793,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   const IFRAME_PICK_KEYS = new Set(["mode", "minimized", "tourOpen", "reproRecording", "rulerOn", "activeDiffId"]);
   function syncIframePickListeners(state, changed) {
     if (Array.isArray(changed) && !changed.some((k) => IFRAME_PICK_KEYS.has(k))) return;
+    instantReplay.setMutationsActive(!state.minimized && !state.reproRecording);
     if (!shouldTrackHover(state)) {
       if (boundIframeDocs.size) detachIframePickListeners();
       return;
