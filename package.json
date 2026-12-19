@@ -63,7 +63,7 @@
     "smoke": "node tools/smoke.mjs",
     "regression": "node tools/regression.mjs",
     "strip-comments": "node tools/strip-comments.mjs",
-    "syntax": "node --check lib/asset-cache.js && node --check lib/overlay-minifier.mjs && node --check lib/handoff-optimizer.js && node --check lib/source-map-resolver.js && node --check lib/index.js && node --check lib/cdp-capture.js && node --check lib/client.js && node --check lib/overlay.js && node --check lib/bridge.js && node --check build-overlay.mjs"
+    "syntax": "node --check lib/asset-cache.js && node --check lib/overlay-minifier.mjs && node --check lib/handoff-optimizer.js && node --check lib/source-map-resolver.js && node --check lib/index.js && node --check lib/cdp-capture.js && node --check src/client/index.js && node --check lib/client.js && node --check lib/overlay.js && node --check lib/bridge.js && node --check build-overlay.mjs"
   },
   "dsh": {
     "bundle": {

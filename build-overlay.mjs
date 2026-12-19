@@ -478,3 +478,49 @@ console.log(
   `lib/overlay.js core built: ${coreStats.raw}B (${(coreStats.raw / 1024).toFixed(1)}KB raw · ${(coreStats.br / 1024).toFixed(1)}KB br · ${(coreStats.gz / 1024).toFixed(1)}KB gz | ${CORE_MODULES.length} core modules | core css ${(coreCss.length / 1024).toFixed(1)}KB, lazy css ${(totalChunkCssBytes / 1024).toFixed(1)}KB)`
 );
 console.log(`lib/chunks built (${chunkSummary.length} chunks): ${chunkSummary.join(", ")}`);
+
+// Build minified lib/client.js + lazy client locale JSON chunks from src/client/
+const CLIENT_SRC_PATH = path.join(ROOT, "src", "client", "index.js");
+const CLIENT_LOCALES_DIR = path.join(ROOT, "src", "client", "locales");
+const CLIENT_LOCALE_LANGS = ["pt", "es", "fr", "de", "ja", "zh", "ru"];
+
+function minifyClientCssLiterals(source) {
+  let code = source.replace(/\r\n/g, "\n");
+  // Minify static `const BAR_CSS = `...`;` template literal
+  code = code.replace(/const BAR_CSS = `([\s\S]*?)`;/m, (_match, rawCss) => {
+    return `const BAR_CSS = ${JSON.stringify(minifyCss(rawCss))};`;
+  });
+  // Minify static CSS array joins (`UPDATE_STYLES`, `WHATS_NEW_STYLES`, `SETTINGS_STYLES`, `SUPPORT_STYLES`)
+  const chevronMatch = /const SELECT_CHEVRON = ("(?:[^"\\]|\\.)*");/.exec(code);
+  const selectChevron = chevronMatch ? JSON.parse(chevronMatch[1]) : "";
+  for (const constName of ["UPDATE_STYLES", "WHATS_NEW_STYLES", "SETTINGS_STYLES", "SUPPORT_STYLES"]) {
+    const re = new RegExp(`const ${constName} = (\\[[\\s\\S]*?\\]\\.join\\("\\\\n"\\));`);
+    code = code.replace(re, (_match, expr) => {
+      const evaluated = vm.runInNewContext(`(${expr})`, { SELECT_CHEVRON: selectChevron });
+      return `const ${constName} = ${JSON.stringify(minifyCss(evaluated))};`;
+    });
+  }
+  return code;
+}
+
+const rawClientSrc = readFileSync(CLIENT_SRC_PATH, "utf8");
+const cssMinifiedClientSrc = minifyClientCssLiterals(rawClientSrc);
+const clientOutput = `// SPDX-License-Identifier: MIT\n${compactJs(cssMinifiedClientSrc)}`;
+new vm.Script(clientOutput, { filename: "lib/client.js" });
+writeFileSync(path.join(ROOT, "lib", "client.js"), clientOutput, "utf8");
+
+const clientLocaleSummary = [];
+for (const lang of CLIENT_LOCALE_LANGS) {
+  const srcJsonPath = path.join(CLIENT_LOCALES_DIR, `${lang}.json`);
+  const parsed = JSON.parse(readFileSync(srcJsonPath, "utf8"));
+  const compactJson = JSON.stringify(parsed);
+  const outName = `client-locale-${lang}.json`;
+  writeFileSync(path.join(CHUNKS_DIR, outName), compactJson, "utf8");
+  clientLocaleSummary.push(`${lang}=${(Buffer.byteLength(compactJson) / 1024).toFixed(1)}KB`);
+}
+
+const clientStats = measureCompressed(clientOutput);
+console.log(
+  `lib/client.js built: ${clientStats.raw}B (${(clientStats.raw / 1024).toFixed(1)}KB raw · ${(clientStats.br / 1024).toFixed(1)}KB br · ${(clientStats.gz / 1024).toFixed(1)}KB gz | lazy locales: ${clientLocaleSummary.join(", ")})`
+);
+
