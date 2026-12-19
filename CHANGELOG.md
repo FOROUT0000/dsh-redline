@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-19
+
+### Added
+
+- **The Animation Inspector finds and freezes what is moving on the page.** A new "Animation Inspector & Slow-Mo" tool lists every CSS transition, CSS animation and Web Animations API track on the page. It freezes an animation mid-frame, steps one frame at a time, scrubs the timeline, changes the playback rate, arms a catch for the next animation that starts, freezes a frame and picks the element under it, and pins that frame with its computed opacity and transform attached. ([`40e885f`](https://github.com/klaus-2/dsh-redline/commit/40e885f), [`3f576ba`](https://github.com/klaus-2/dsh-redline/commit/3f576ba))
+
+- **The audit reports where the design system is being ignored.** A new "Design System Token Drift" mode reads the page's root design tokens and groups the elements that hardcode a color, spacing, radius, font family or font size outside the token scale, flags values that are near-duplicates of a token, previews the replacement live, and turns the selected findings into a refactoring plan the agent can apply. ([`b644c26`](https://github.com/klaus-2/dsh-redline/commit/b644c26))
+
+- **Component props and state travel with the pin.** In React and Vue development builds, the handoff now carries a compact, secret-redacted summary of the component's current props and state, so the agent edits the branch that is actually rendered. The new "Sanitized component props & state" switch in Settings, under Agent Handoff Quality, turns it off. ([`842c8be`](https://github.com/klaus-2/dsh-redline/commit/842c8be))
+
+- **A recorded interaction can be replayed on the spot.** The repro recorder keeps a replay buffer that repeats the interaction immediately instead of only producing a recording, and the reproduction can be exported as a Playwright test. ([`c9a2cd8`](https://github.com/klaus-2/dsh-redline/commit/c9a2cd8))
+
+- **The style workbench understands utility-first CSS.** When the inspected element uses a utility framework, the workbench proposes class changes instead of raw CSS declarations and reports the breakpoint the change applies to. ([`8fa7e63`](https://github.com/klaus-2/dsh-redline/commit/8fa7e63), [`7c63328`](https://github.com/klaus-2/dsh-redline/commit/7c63328))
+
+- **The reference overlay shows where the two images differ.** The comparison view gains a heatmap blend mode, a pixel match score, the share of the reference that is already aligned and a re-scan that recalibrates after a resize. ([`c0c1fc4`](https://github.com/klaus-2/dsh-redline/commit/c0c1fc4))
+
+- **Requests that fail silently are now caught.** GraphQL, RPC, tRPC and `/api/` calls that return an error inside a successful HTTP response are inspected, and the failing detail is attached to the repro trace with sensitive values redacted. ([`b34837c`](https://github.com/klaus-2/dsh-redline/commit/b34837c))
+
+### Changed
+
+- **The overlay asks the host for work instead of polling for it.** The bridge no longer wakes the host on a fixed interval: it signals only when there is queued work and the host drains the queue in one call, so the page stays quiet while nothing is happening. ([`644a7cd`](https://github.com/klaus-2/dsh-redline/commit/644a7cd))
+
+- **The script injected into the page is smaller.** The client script is minified at build time and the non-English settings panels load as separate chunks, so the bundle injected into every page went from 235 KB to 176 KB before compression. ([`f403486`](https://github.com/klaus-2/dsh-redline/commit/f403486), [`bb1b4bd`](https://github.com/klaus-2/dsh-redline/commit/bb1b4bd))
+
+- **The overlay ships as more, smaller pieces.** The bundle is split into 25 chunks instead of 15, with the shared helpers and the Animation Inspector loaded only when they are needed. ([`2bfb6dc`](https://github.com/klaus-2/dsh-redline/commit/2bfb6dc), [`bb1b4bd`](https://github.com/klaus-2/dsh-redline/commit/bb1b4bd))
+
+- **The audit and pin panels update in place instead of rebuilding themselves.** The drawers keep their DOM, their scroll position and the focus when a finding is resolved, a pin is added or the language changes, so the panel under your cursor no longer jumps. The overlay bundle is rebuilt from source for this release, so these optimizations are part of the installed build. ([`2677919`](https://github.com/klaus-2/dsh-redline/commit/2677919))
+
+- **The audit list keeps up with the fixes you apply.** Resolving a finding removes it from the list and updates the batch counters right away, without a full rescan. ([`7f3e891`](https://github.com/klaus-2/dsh-redline/commit/7f3e891))
+
+- **Webviews that appear later are still picked up.** A mutation observer watches the host page for new webview elements and injects the overlay as soon as they are created, instead of waiting for the next periodic scan. ([`b34b44d`](https://github.com/klaus-2/dsh-redline/commit/b34b44d))
+
+- **Discarding the pending card tells the page exactly which pins are gone.** Clearing the annotations returns the IDs of the removed pins and broadcasts them to the page, so a dismissed card can no longer bring back annotations that were already thrown away. ([`8e037b6`](https://github.com/klaus-2/dsh-redline/commit/8e037b6), [`f4e47ce`](https://github.com/klaus-2/dsh-redline/commit/f4e47ce))
+
+- **Pins are processed in parallel and the same image is stored once.** Up to six pins are handled at the same time and an image shared by pins that are submitted together is written to disk a single time. ([`bb9b004`](https://github.com/klaus-2/dsh-redline/commit/bb9b004))
+
+### Fixed
+
+- **Screenshots on a high-DPI display keep the right scale.** The native frame capture now estimates the device scale from the frame itself, rejects blank uniform-color frames that never showed the page, and uses the same estimate when checking for duplicate screenshots. ([`0d14ed1`](https://github.com/klaus-2/dsh-redline/commit/0d14ed1))
+
+- **Rescanning the page no longer rebuilds the audit panel.** The drawer is updated in place before a scan runs, so the element you had focused keeps the focus and the panel keeps its scroll position. ([`15e8678`](https://github.com/klaus-2/dsh-redline/commit/15e8678))
+
 ## [1.16.0] - 2026-12-16
 
 ### Added
