@@ -7,8 +7,11 @@ import {
   createReadWriteBatcher,
   applyTransformPos,
   applyTransformBox,
-  toTranslate3d,
 } from "../core/layout-cache.js";
+
+const PIN_LAYOUT_KEYS = new Set(["pins", "pinsHidden", "minimized", "viewportWidth", "envSim"]);
+const PIN_VISUAL_KEYS = new Set(["selectedPinId", "spotlightPinId", "settings"]);
+const COMPASS_ARROWS = { top: "↑", bottom: "↓", left: "←", right: "→" };
 
 export function createPinsLayer(root, { store, t, actions }) {
   const tr = typeof t === "function" ? t : (_k, fb) => fb || _k;
@@ -112,10 +115,14 @@ export function createPinsLayer(root, { store, t, actions }) {
     }
   }
 
+  function setVis(state, node, show, showVal = "") {
+    if (state.visible === show) return;
+    node.style.display = show ? showVal : "none";
+    state.visible = show;
+  }
+
   function hidePreview() {
-    if (!previewState.visible) return;
-    previewCard.style.display = "none";
-    previewState.visible = false;
+    setVis(previewState, previewCard, false);
   }
 
   function startPinDrag(ev, rec) {
@@ -208,7 +215,7 @@ export function createPinsLayer(root, { store, t, actions }) {
   }
 
   // ─── PHASE 1: READ-ONLY GEOMETRY PASS (ZERO DOM WRITES) ───
-  function readLayoutFrame(forceAll = false) {
+  function readLayoutFrame(forceAll = false, preferCached = false) {
     const state = store.getState();
     if (state.pinsHidden || state.minimized) {
       layoutCache.syncTracked([]);
@@ -243,8 +250,11 @@ export function createPinsLayer(root, { store, t, actions }) {
     const useForce = forceAll || pendingForceMeasure;
     pendingForceMeasure = false;
 
-    // Single batched read pass (offscreen elements skip getBoundingClientRect)
-    const { viewport, rects } = layoutCache.measureBatch(targets, { forceAll: useForce });
+    // Single batched read pass (offscreen or visual-only updates skip getBoundingClientRect)
+    const { viewport, rects } = layoutCache.measureBatch(targets, {
+      forceAll: useForce,
+      preferCached: preferCached && !useForce,
+    });
     const vw = viewport.width;
     const vh = viewport.height;
     const sx = viewport.scrollX;
@@ -307,22 +317,9 @@ export function createPinsLayer(root, { store, t, actions }) {
 
     if (frame.hidden) {
       hidePreview();
-      if (spotlightState.visible) {
-        spotlightEl.style.display = "none";
-        spotlightState.visible = false;
-      }
-      for (const rec of pinNodes.values()) {
-        if (rec.visible) {
-          rec.btn.style.display = "none";
-          rec.visible = false;
-        }
-      }
-      for (const entry of compassNodes) {
-        if (entry.visible) {
-          entry.btn.style.display = "none";
-          entry.visible = false;
-        }
-      }
+      setVis(spotlightState, spotlightEl, false);
+      for (const rec of pinNodes.values()) setVis(rec, rec.btn, false);
+      for (const entry of compassNodes) setVis(entry, entry.btn, false);
       return;
     }
 
@@ -330,13 +327,9 @@ export function createPinsLayer(root, { store, t, actions }) {
     if (frame.spotlightRect) {
       const r = frame.spotlightRect;
       applyTransformBox(spotlightEl, r.left - 6, r.top - 6, r.width + 12, r.height + 12, spotlightState);
-      if (!spotlightState.visible) {
-        spotlightEl.style.display = "block";
-        spotlightState.visible = true;
-      }
-    } else if (spotlightState.visible) {
-      spotlightEl.style.display = "none";
-      spotlightState.visible = false;
+      setVis(spotlightState, spotlightEl, true, "block");
+    } else {
+      setVis(spotlightState, spotlightEl, false);
     }
 
     // Remove DOM nodes for deleted pins
@@ -356,11 +349,7 @@ export function createPinsLayer(root, { store, t, actions }) {
       const existing = pinNodes.get(pin.id);
 
       if (!inView) {
-        // Offscreen pin: hide without mutating transform
-        if (existing && existing.visible) {
-          existing.btn.style.display = "none";
-          existing.visible = false;
-        }
+        if (existing) setVis(existing, existing.btn, false);
         continue;
       }
 
@@ -392,10 +381,7 @@ export function createPinsLayer(root, { store, t, actions }) {
         rec.ariaLabel = nextAria;
       }
 
-      if (!rec.visible) {
-        rec.btn.style.display = "";
-        rec.visible = true;
-      }
+      setVis(rec, rec.btn, true);
 
       if (activeDragPinId !== pin.id) {
         rec.x = x;
@@ -415,14 +401,7 @@ export function createPinsLayer(root, { store, t, actions }) {
 
     for (let i = 0; i < clusters.length; i += 1) {
       const cluster = clusters[i];
-      const arrow =
-        cluster.side === "top"
-          ? "↑"
-          : cluster.side === "bottom"
-          ? "↓"
-          : cluster.side === "left"
-          ? "←"
-          : "→";
+      const arrow = COMPASS_ARROWS[cluster.side] || "→";
       const firstPin = cluster.pins[0];
       const label =
         cluster.pins.length === 1
@@ -446,29 +425,19 @@ export function createPinsLayer(root, { store, t, actions }) {
         entry.btn.textContent = label;
         entry.label = label;
       }
-      if (!entry.visible) {
-        entry.btn.style.display = "";
-        entry.visible = true;
-      }
+      setVis(entry, entry.btn, true);
       applyTransformPos(entry.btn, cluster.x, cluster.y, entry.posState);
     }
 
-    if (hasNewCompass) {
-      compassWrap.appendChild(compassFrag);
-    }
-
+    if (hasNewCompass) compassWrap.appendChild(compassFrag);
     for (let i = clusters.length; i < compassNodes.length; i += 1) {
-      const entry = compassNodes[i];
-      if (entry.visible) {
-        entry.btn.style.display = "none";
-        entry.visible = false;
-      }
+      setVis(compassNodes[i], compassNodes[i].btn, false);
     }
   }
 
-  function renderNow(forceAll = true) {
+  function renderNow(forceAll = true, preferCached = false) {
     batcher.cancel("pins");
-    const frame = readLayoutFrame(forceAll);
+    const frame = readLayoutFrame(forceAll, preferCached);
     writeLayoutFrame(frame);
   }
 
@@ -519,8 +488,18 @@ export function createPinsLayer(root, { store, t, actions }) {
 
   window.addEventListener("scroll", onScroll, { passive: true, capture: true });
   window.addEventListener("resize", onResize, { passive: true });
-  const unsub = store.subscribe(() => {
-    hidePreview();
+  const unsub = store.subscribe((st, changed) => {
+    if (Array.isArray(changed)) {
+      if (changed.some((k) => PIN_LAYOUT_KEYS.has(k))) {
+        hidePreview();
+        if (st.pinsHidden || st.minimized) return renderNow(false);
+      } else if (changed.some((k) => PIN_VISUAL_KEYS.has(k))) {
+        if (changed.includes("selectedPinId")) hidePreview();
+        return renderNow(false, true);
+      } else return;
+    } else {
+      hidePreview();
+    }
     layoutCache.invalidateAll();
     renderNow(true);
   });

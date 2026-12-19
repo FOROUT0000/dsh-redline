@@ -4,16 +4,16 @@
 
 import { getViewportRect } from "./dom.js";
 
+const roundPx = (v) => (Number.isFinite(v) ? Math.round(v) : 0);
+
 export function toTranslate3d(x, y) {
-  const rx = Number.isFinite(x) ? Math.round(x) : 0;
-  const ry = Number.isFinite(y) ? Math.round(y) : 0;
-  return `translate3d(${rx}px, ${ry}px, 0)`;
+  return `translate3d(${roundPx(x)}px, ${roundPx(y)}px, 0)`;
 }
 
 export function applyTransformPos(node, x, y, state = null) {
-  if (!node || !node.style) return false;
-  const rx = Number.isFinite(x) ? Math.round(x) : 0;
-  const ry = Number.isFinite(y) ? Math.round(y) : 0;
+  if (!node?.style) return false;
+  const rx = roundPx(x);
+  const ry = roundPx(y);
   if (state && state.x === rx && state.y === ry) return false;
   node.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
   if (state) {
@@ -24,20 +24,10 @@ export function applyTransformPos(node, x, y, state = null) {
 }
 
 export function applyTransformBox(node, x, y, w, h, state = null) {
-  if (!node || !node.style) return false;
-  const rx = Number.isFinite(x) ? Math.round(x) : 0;
-  const ry = Number.isFinite(y) ? Math.round(y) : 0;
-  const rw = Number.isFinite(w) ? Math.max(0, Math.round(w)) : 0;
-  const rh = Number.isFinite(h) ? Math.max(0, Math.round(h)) : 0;
-  let changed = false;
-  if (!state || state.x !== rx || state.y !== ry) {
-    node.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
-    if (state) {
-      state.x = rx;
-      state.y = ry;
-    }
-    changed = true;
-  }
+  if (!node?.style) return false;
+  let changed = applyTransformPos(node, x, y, state);
+  const rw = Math.max(0, roundPx(w));
+  const rh = Math.max(0, roundPx(h));
   if (!state || state.w !== rw) {
     node.style.width = `${rw}px`;
     if (state) state.w = rw;
@@ -51,22 +41,17 @@ export function applyTransformBox(node, x, y, w, h, state = null) {
   return changed;
 }
 
+function makeRect(left, top, width, height, right = left + width, bottom = top + height) {
+  return { left, top, right, bottom, width, height, x: left, y: top };
+}
+
 export function normalizeRect(raw) {
   if (!raw || typeof raw !== "object") return null;
   const left = Number.isFinite(raw.left) ? raw.left : Number.isFinite(raw.x) ? raw.x : 0;
   const top = Number.isFinite(raw.top) ? raw.top : Number.isFinite(raw.y) ? raw.y : 0;
   const width = Number.isFinite(raw.width) ? raw.width : 0;
   const height = Number.isFinite(raw.height) ? raw.height : 0;
-  return {
-    left,
-    top,
-    right: Number.isFinite(raw.right) ? raw.right : left + width,
-    bottom: Number.isFinite(raw.bottom) ? raw.bottom : top + height,
-    width,
-    height,
-    x: left,
-    y: top,
-  };
+  return makeRect(left, top, width, height, Number.isFinite(raw.right) ? raw.right : left + width, Number.isFinite(raw.bottom) ? raw.bottom : top + height);
 }
 
 /**
@@ -178,40 +163,22 @@ export function createReadWriteBatcher(deps = {}) {
  */
 export function createLayoutCache(options = {}) {
   const win = options.window || (typeof window !== "undefined" ? window : null);
-  const ResizeObsCtor =
-    options.ResizeObserver !== undefined
-      ? options.ResizeObserver
-      : typeof ResizeObserver === "function"
-      ? ResizeObserver
-      : null;
+  const ResizeObsCtor = options.ResizeObserver !== undefined ? options.ResizeObserver : typeof ResizeObserver === "function" ? ResizeObserver : null;
   const IntersectionObsCtor =
-    options.IntersectionObserver !== undefined
-      ? options.IntersectionObserver
-      : typeof IntersectionObserver === "function"
-      ? IntersectionObserver
-      : null;
+    options.IntersectionObserver !== undefined ? options.IntersectionObserver : typeof IntersectionObserver === "function" ? IntersectionObserver : null;
   const rootMargin = typeof options.rootMargin === "string" ? options.rootMargin : "140px 140px 140px 140px";
   const onInvalidate = typeof options.onInvalidate === "function" ? options.onInvalidate : null;
 
-  const entries = new Map(); // Element -> { rect, docLeft, docTop, width, height, intersecting, dirty }
-  const stats = {
-    reads: 0,
-    cacheHits: 0,
-    culledOffscreen: 0,
-    resizes: 0,
-    intersections: 0,
-  };
-
+  const entries = new Map();
+  const stats = { reads: 0, cacheHits: 0, culledOffscreen: 0, resizes: 0, intersections: 0 };
   let destroyed = false;
-
-  function readViewport() {
-    return {
-      width: win && Number.isFinite(win.innerWidth) ? win.innerWidth : 1280,
-      height: win && Number.isFinite(win.innerHeight) ? win.innerHeight : 720,
-      scrollX: win && Number.isFinite(win.scrollX) ? win.scrollX : 0,
-      scrollY: win && Number.isFinite(win.scrollY) ? win.scrollY : 0,
-    };
-  }
+  const num = (v, fb) => (Number.isFinite(v) ? v : fb);
+  const readViewport = () => ({
+    width: num(win?.innerWidth, 1280),
+    height: num(win?.innerHeight, 720),
+    scrollX: num(win?.scrollX, 0),
+    scrollY: num(win?.scrollY, 0),
+  });
 
   function storeMeasuredRect(entry, rawRect, vp) {
     const r = normalizeRect(rawRect);
@@ -227,18 +194,7 @@ export function createLayoutCache(options = {}) {
 
   function projectCachedRect(entry, vp) {
     if (!entry || entry.docLeft === null || entry.docTop === null) return null;
-    const left = entry.docLeft - vp.scrollX;
-    const top = entry.docTop - vp.scrollY;
-    return {
-      left,
-      top,
-      right: left + entry.width,
-      bottom: top + entry.height,
-      width: entry.width,
-      height: entry.height,
-      x: left,
-      y: top,
-    };
+    return makeRect(entry.docLeft - vp.scrollX, entry.docTop - vp.scrollY, entry.width, entry.height);
   }
 
   let resizeObserver = null;
@@ -296,45 +252,23 @@ export function createLayoutCache(options = {}) {
     }
   }
 
+  function obsOp(method, el) {
+    try { resizeObserver?.[method](el); } catch {}
+    try { intersectionObserver?.[method](el); } catch {}
+  }
+
   function track(element) {
     if (destroyed || !element || typeof element !== "object") return false;
     if (entries.has(element)) return true;
-    const rec = {
-      rect: null,
-      docLeft: null,
-      docTop: null,
-      width: 0,
-      height: 0,
-      intersecting: null, // null = unknown until IntersectionObserver fires first time
-      dirty: true,
-    };
-    entries.set(element, rec);
-    if (resizeObserver) {
-      try {
-        resizeObserver.observe(element);
-      } catch {}
-    }
-    if (intersectionObserver) {
-      try {
-        intersectionObserver.observe(element);
-      } catch {}
-    }
+    entries.set(element, { rect: null, docLeft: null, docTop: null, width: 0, height: 0, intersecting: null, dirty: true });
+    obsOp("observe", element);
     return true;
   }
 
   function untrack(element) {
     if (!element || !entries.has(element)) return false;
     entries.delete(element);
-    if (resizeObserver) {
-      try {
-        resizeObserver.unobserve(element);
-      } catch {}
-    }
-    if (intersectionObserver) {
-      try {
-        intersectionObserver.unobserve(element);
-      } catch {}
-    }
+    obsOp("unobserve", element);
     return true;
   }
 
@@ -395,6 +329,7 @@ export function createLayoutCache(options = {}) {
    */
   function measureBatch(elements, opts = {}) {
     const forceAll = Boolean(opts.forceAll);
+    const preferCached = Boolean(opts.preferCached);
     const vp = readViewport();
     const rectMap = new Map();
     if (!elements) return { viewport: vp, rects: rectMap };
@@ -413,14 +348,21 @@ export function createLayoutCache(options = {}) {
 
       const inChildDoc = Boolean(el.ownerDocument && win?.document && el.ownerDocument !== win.document);
 
-      // Fast path: IntersectionObserver confirmed element is offscreen and not resized.
-      // Derive viewport-relative coordinates in O(1) without touching getBoundingClientRect()!
-      if (!forceAll && !inChildDoc && rec && rec.intersecting === false && !rec.dirty && rec.docLeft !== null) {
+      // Fast path: reuse cached doc-space rect when element is offscreen or visual-only render
+      if (
+        !forceAll &&
+        !inChildDoc &&
+        rec &&
+        !rec.dirty &&
+        rec.docLeft !== null &&
+        (preferCached || rec.intersecting === false)
+      ) {
         const projected = projectCachedRect(rec, vp);
         if (projected) {
-          stats.culledOffscreen += 1;
+          const isOff = rec.intersecting === false;
+          if (isOff) stats.culledOffscreen += 1;
           stats.cacheHits += 1;
-          rectMap.set(el, { rect: projected, offscreen: true, cached: true });
+          rectMap.set(el, { rect: projected, offscreen: isOff, cached: true });
           continue;
         }
       }
@@ -450,27 +392,13 @@ export function createLayoutCache(options = {}) {
   }
 
   function resetStats() {
-    stats.reads = 0;
-    stats.cacheHits = 0;
-    stats.culledOffscreen = 0;
-    stats.resizes = 0;
-    stats.intersections = 0;
+    for (const k in stats) stats[k] = 0;
   }
 
   function destroy() {
     destroyed = true;
-    if (resizeObserver) {
-      try {
-        resizeObserver.disconnect();
-      } catch {}
-      resizeObserver = null;
-    }
-    if (intersectionObserver) {
-      try {
-        intersectionObserver.disconnect();
-      } catch {}
-      intersectionObserver = null;
-    }
+    obsOp("disconnect");
+    resizeObserver = intersectionObserver = null;
     entries.clear();
   }
 

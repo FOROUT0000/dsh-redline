@@ -2162,8 +2162,10 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       motionMod.clear();
     },
   };
-  store.subscribe((nextSt) => {
-    motionStudio.setPicking(nextSt.mode === "motion-pick");
+  store.subscribe((nextSt, changed) => {
+    if (!Array.isArray(changed) || changed.includes("mode")) {
+      motionStudio.setPicking(nextSt.mode === "motion-pick");
+    }
   });
   async function waitTwoFrames() {
     if (typeof requestAnimationFrame !== "function") return;
@@ -2787,7 +2789,9 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     }
     boundIframeDocs.clear();
   }
-  function syncIframePickListeners(state) {
+  const IFRAME_PICK_KEYS = new Set(["mode", "minimized", "tourOpen", "reproRecording", "rulerOn", "activeDiffId"]);
+  function syncIframePickListeners(state, changed) {
+    if (Array.isArray(changed) && !changed.some((k) => IFRAME_PICK_KEYS.has(k))) return;
     if (!shouldTrackHover(state)) {
       if (boundIframeDocs.size) detachIframePickListeners();
       return;

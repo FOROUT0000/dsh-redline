@@ -299,3 +299,46 @@ test("createLayoutCache invalidates resized elements via ResizeObserver and scop
   assert.equal(ro.disconnected, true);
   assert.equal(io.disconnected, true);
 });
+
+test("createLayoutCache measureBatch with preferCached reuses clean onscreen rects without calling getBoundingClientRect", () => {
+  const { FakeResizeObserver, FakeIntersectionObserver, resizeInstances, intersectionInstances } = makeObserverHarness();
+  const win = { innerWidth: 1280, innerHeight: 800, scrollX: 0, scrollY: 0 };
+
+  const cache = createLayoutCache({
+    window: win,
+    ResizeObserver: FakeResizeObserver,
+    IntersectionObserver: FakeIntersectionObserver,
+  });
+
+  const elA = makeFakeElement({ left: 100, top: 150, width: 160, height: 40 });
+  const elB = makeFakeElement({ left: 320, top: 220, width: 140, height: 36 });
+
+  cache.syncTracked([elA, elB]);
+  const ro = resizeInstances[0];
+  const io = intersectionInstances[0];
+  io.trigger([
+    { target: elA, isIntersecting: true, boundingClientRect: elA.getBoundingClientRect() },
+    { target: elB, isIntersecting: true, boundingClientRect: elB.getBoundingClientRect() },
+  ]);
+  elA.resetReadCount();
+  elB.resetReadCount();
+
+  // Visual-only render (preferCached: true) must NOT touch getBoundingClientRect on clean onscreen elements
+  const visual = cache.measureBatch([elA, elB], { preferCached: true });
+  assert.equal(elA.getReadCount(), 0);
+  assert.equal(elB.getReadCount(), 0);
+  assert.equal(visual.rects.get(elA).cached, true);
+  assert.equal(visual.rects.get(elA).offscreen, false);
+  assert.equal(visual.rects.get(elA).rect.left, 100);
+
+  // If ResizeObserver marks elA dirty, preferCached still re-reads ONLY elA
+  elA.setRect({ left: 100, top: 150, width: 220, height: 48 });
+  ro.trigger([{ target: elA }]);
+  const afterResize = cache.measureBatch([elA, elB], { preferCached: true });
+  assert.equal(elA.getReadCount(), 1);
+  assert.equal(elB.getReadCount(), 0);
+  assert.equal(afterResize.rects.get(elA).rect.width, 220);
+
+  cache.destroy();
+});
+
