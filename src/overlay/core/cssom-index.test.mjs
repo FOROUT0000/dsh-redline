@@ -247,3 +247,100 @@ test("cssom-index caches across repeated queries and invalidates via MutationObs
     globalThis.MutationObserver = origMO;
   }
 });
+
+test("cssom-index skips per-call cssRules metadata scans while tick-fresh or within MutationObserver cooldown, yet detects adoptedStyleSheets and silent insertRule", async () => {
+  const origMO = globalThis.MutationObserver;
+  const origPerfNow = globalThis.performance?.now;
+  let now = 1000;
+  globalThis.MutationObserver = class MockMutationObserver {
+    observe() {}
+    disconnect() {}
+  };
+  if (globalThis.performance) {
+    globalThis.performance.now = () => now;
+  }
+
+  try {
+    let cssRulesReads = 0;
+    let crossOriginThrows = 0;
+    const baseRules = [makeStyleRule(":root", { "--brand-a": "#111" })];
+    const trackedSheet = {
+      get cssRules() {
+        cssRulesReads += 1;
+        return baseRules;
+      },
+    };
+    const crossOriginSheet = {
+      get cssRules() {
+        crossOriginThrows += 1;
+        throw new Error("SecurityError: cross-origin stylesheet");
+      },
+    };
+    const adopted = [];
+    const doc = {
+      head: { nodeType: 1, tagName: "HEAD" },
+      documentElement: { nodeType: 1, tagName: "HTML" },
+      styleSheets: [trackedSheet, crossOriginSheet],
+      adoptedStyleSheets: adopted,
+    };
+
+    // Initial build reads cssRules during walk + captureMeta
+    const idx1 = getCssomIndex(doc);
+    assert.equal(idx1.stats.buildCount, 1);
+    const readsAfterBuild = cssRulesReads;
+    const throwsAfterBuild = crossOriginThrows;
+
+    // 1) 50 same-tick calls must return immediately in O(1) with ZERO cssRules reads
+    for (let i = 0; i < 50; i += 1) {
+      assert.strictEqual(getCssomIndex(doc), idx1);
+    }
+    assert.equal(cssRulesReads, readsAfterBuild, "same-tick cache hits must not read sheet.cssRules");
+    assert.equal(crossOriginThrows, throwsAfterBuild, "same-tick cache hits must not re-throw on cross-origin sheets");
+
+    // 2) Next microtask tick within observer cooldown (< 250ms): still ZERO cssRules reads
+    await Promise.resolve();
+    now += 50;
+    assert.strictEqual(getCssomIndex(doc), idx1);
+    assert.equal(cssRulesReads, readsAfterBuild, "observed doc within cooldown window must skip cssRules metadata scan");
+    assert.equal(crossOriginThrows, throwsAfterBuild);
+
+    // 3) Adding an adoptedStyleSheet is detected immediately on the next tick without waiting for cooldown
+    await Promise.resolve();
+    now += 10;
+    adopted.push({ cssRules: [makeStyleRule(":root", { "--adopted-token": "#22c55e" })] });
+    const idx2 = getCssomIndex(doc);
+    assert.equal(idx2.stats.buildCount, 2, "adoptedStyleSheets push must trigger rebuild on next tick");
+    assert.equal(idx2.customProps.get("--adopted-token"), "#22c55e");
+
+    // 4) Adding an internal Redline <style data-rl-force="1"> does NOT trigger a rebuild
+    await Promise.resolve();
+    now += 10;
+    doc.styleSheets.push({ ownerNode: { dataset: { rlForce: "1" } }, cssRules: [makeStyleRule(".x", { color: "red" })] });
+    assert.strictEqual(getCssomIndex(doc), idx2, "internal force stylesheet addition must not rebuild CSSOM index");
+    assert.equal(idx2.stats.buildCount, 2);
+
+    // 5) Once cooldown elapses (>= 250ms), silent CSSOM insertRule() is detected AND unchanged cross-origin sheet does not re-throw
+    const throwsBeforeCooldown = crossOriginThrows;
+    await Promise.resolve();
+    now += 300;
+    // First check with no rule changes: verifies cross-origin sheet is skipped (0 new throws)
+    assert.strictEqual(getCssomIndex(doc), idx2);
+    assert.equal(crossOriginThrows, throwsBeforeCooldown, "unchanged cross-origin stylesheet must not re-throw SecurityError on recheck");
+
+    // Now simulate silent CSS-in-JS insertRule() and advance cooldown again
+    await Promise.resolve();
+    now += 300;
+    baseRules.push(makeStyleRule(":root", { "--css-in-js": "#38bdf8" }));
+    const idx3 = getCssomIndex(doc);
+    assert.equal(idx3.stats.buildCount, 3, "silent insertRule must be picked up after observer cooldown");
+    assert.equal(idx3.customProps.get("--css-in-js"), "#38bdf8");
+
+    disposeCssomIndex(doc);
+  } finally {
+    globalThis.MutationObserver = origMO;
+    if (globalThis.performance && origPerfNow) {
+      globalThis.performance.now = origPerfNow;
+    }
+  }
+});
+

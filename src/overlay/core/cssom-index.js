@@ -116,21 +116,38 @@ export function matchSelectorBuckets(el, bk) {
   return false;
 }
 
+const RECHECK_MS = 250;
+const nowMs = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
+const ruleLen = (s) => { try { return (s.cssRules || s.rules)?.length || 0; } catch { return -1; } };
+const markTick = (s) => { if (s.tick) return; s.tick = true; const f = () => { s.tick = false; }; typeof queueMicrotask === "function" ? queueMicrotask(f) : Promise.resolve().then(f); };
+
 function captureMeta(doc) {
   const sheets = [], lens = [];
-  eachSheet(doc, (s) => {
-    sheets.push(s);
-    let n = -1;
-    try { n = (s.cssRules || s.rules)?.length || 0; } catch {}
-    lens.push(n);
-  });
-  return { sheets, lens };
+  const add = (l) => { if (l) for (let i = 0; i < l.length; i++) if (l[i] && !isInt(l[i].ownerNode)) { sheets.push(l[i]); lens.push(ruleLen(l[i])); } };
+  add(doc?.styleSheets);
+  const sc = sheets.length, a = doc?.adoptedStyleSheets || null;
+  add(a);
+  return { sheets, lens, sc, sl: doc?.styleSheets?.length || 0, ar: a, al: a?.length || 0 };
 }
 
-function sameMeta(a, b) {
-  if (!a || !b || a.sheets.length !== b.sheets.length) return false;
-  for (let i = 0; i < a.sheets.length; i++) if (a.sheets[i] !== b.sheets[i] || a.lens[i] !== b.lens[i]) return false;
-  return true;
+function fastChanged(doc, m) {
+  const a = doc?.adoptedStyleSheets || null, al = a?.length || 0;
+  if (!m || (doc?.styleSheets?.length || 0) !== m.sl || a !== m.ar || al !== m.al) return true;
+  let k = m.sc;
+  for (let i = 0; i < al; i++) if (a[i] && !isInt(a[i].ownerNode) && m.sheets[k++] !== a[i]) return true;
+  return k !== m.sheets.length;
+}
+
+function metaChanged(doc, m) {
+  if (!m) return true;
+  let k = 0;
+  for (const l of [doc?.styleSheets, doc?.adoptedStyleSheets]) if (l) for (let i = 0; i < l.length; i++) {
+    const s = l[i];
+    if (!s || isInt(s.ownerNode)) continue;
+    if (k >= m.sheets.length || m.sheets[k] !== s || (m.lens[k] !== -1 && ruleLen(s) !== m.lens[k])) return true;
+    k++;
+  }
+  return k !== m.sheets.length;
 }
 
 function isStyleMut(m) {
@@ -186,21 +203,29 @@ export function getCssomIndex(doc) {
   if (!doc) return buildIndex(null, 0);
   let s = CACHE.get(doc);
   if (!s) {
-    s = { dirty: true, meta: null, index: null, buildCount: 0, obs: null };
+    s = { dirty: true, meta: null, index: null, buildCount: 0, obs: null, at: -Infinity, tick: false };
     if (typeof MutationObserver === "function" && doc.head) {
       try {
-        s.obs = new MutationObserver((ms) => { for (let i = 0; i < ms.length; i++) if (isStyleMut(ms[i])) { s.dirty = true; break; } });
+        s.obs = new MutationObserver((ms) => { for (let i = 0; i < ms.length; i++) if (isStyleMut(ms[i])) { s.dirty = true; s.tick = false; break; } });
         s.obs.observe(doc.head, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["href", "media", "disabled"] });
       } catch {}
     }
     CACHE.set(doc, s);
   }
-  const meta = captureMeta(doc);
-  if (s.dirty || !s.index || !sameMeta(s.meta, meta)) {
-    s.index = buildIndex(doc, ++s.buildCount);
-    s.meta = meta;
-    s.dirty = false;
+  if (!s.dirty && s.index) {
+    if (s.tick) return s.index;
+    const t = nowMs(), fd = fastChanged(doc, s.meta);
+    if (s.obs && !fd && t - s.at < RECHECK_MS) { markTick(s); return s.index; }
+    if (!metaChanged(doc, s.meta)) {
+      if (fd && s.meta) { s.meta.sl = doc?.styleSheets?.length || 0; s.meta.ar = doc?.adoptedStyleSheets || null; s.meta.al = doc?.adoptedStyleSheets?.length || 0; }
+      s.at = t; markTick(s); return s.index;
+    }
   }
+  s.index = buildIndex(doc, ++s.buildCount);
+  s.meta = captureMeta(doc);
+  s.dirty = false;
+  s.at = nowMs();
+  markTick(s);
   return s.index;
 }
 
@@ -224,7 +249,7 @@ export function queryMatchingVarTokens(el, doc, max = 10) {
 
 export function invalidateCssomIndex(doc) {
   const s = doc && CACHE.get(doc);
-  if (s) s.dirty = true;
+  if (s) { s.dirty = true; s.tick = false; }
 }
 
 export function disposeCssomIndex(doc) {

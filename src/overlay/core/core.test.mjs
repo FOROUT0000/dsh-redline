@@ -529,6 +529,149 @@ test("dom: cssPath produces a unique selector even in deep >7-level trees withou
   }
 });
 
+test("dom: cssPath uses previousElementSibling/nextElementSibling without touching parent.children and gates querySelectorAll on plausible candidates", () => {
+  // Build linked DOM nodes where accessing parent.children throws if sibling links are present
+  const nodes = [];
+  let childrenAccessCount = 0;
+  const makeLinkedNode = (tagName, parent = null, { id = "", classes = [] } = {}) => {
+    const childList = [];
+    const node = {
+      nodeType: 1,
+      tagName: tagName.toUpperCase(),
+      id,
+      classList: classes,
+      parentElement: parent,
+      previousElementSibling: null,
+      nextElementSibling: null,
+      _childList: childList,
+      get children() {
+        childrenAccessCount += 1;
+        throw new Error("cssPath must use previousElementSibling/nextElementSibling instead of parent.children");
+      },
+      getAttribute(name) {
+        if (name === "id") return id || null;
+        return null;
+      },
+    };
+    if (parent) {
+      const prev = parent._childList[parent._childList.length - 1] || null;
+      if (prev) {
+        prev.nextElementSibling = node;
+        node.previousElementSibling = prev;
+      }
+      parent._childList.push(node);
+    }
+    nodes.push(node);
+    return node;
+  };
+
+  const matchSelector = (sel) => {
+    const parts = sel.split(" > ").map((p) => p.trim());
+    return nodes.filter((el) => {
+      let ptr = el;
+      for (let i = parts.length - 1; i >= 0; i -= 1) {
+        if (!ptr) return false;
+        const part = parts[i];
+        if (part.startsWith("#")) {
+          if (ptr.id !== part.slice(1)) return false;
+          ptr = ptr.parentElement;
+          continue;
+        }
+        const m = /^([a-z0-9]+)((?:\.[a-z0-9_-]+)*)(?::nth-(?:of-type|child)\((\d+)\))?$/i.exec(part);
+        if (!m) return false;
+        if (ptr.tagName !== m[1].toUpperCase()) return false;
+        if (m[2]) {
+          const wantClasses = m[2].slice(1).split(".");
+          for (const cls of wantClasses) {
+            if (!ptr.classList.includes(cls)) return false;
+          }
+        }
+        if (m[3]) {
+          const wantIdx = Number(m[3]);
+          const siblings = ptr.parentElement ? ptr.parentElement._childList : [ptr];
+          const isOfType = part.includes(":nth-of-type(");
+          const list = isOfType ? siblings.filter((s) => s.tagName === ptr.tagName) : siblings;
+          if (list.indexOf(ptr) + 1 !== wantIdx) return false;
+        }
+        ptr = ptr.parentElement;
+      }
+      return true;
+    });
+  };
+
+  const body = makeLinkedNode("body", null);
+
+  // Branch A: #checkout > div > div > span (semantic #id ancestor 3 levels up)
+  const checkout = makeLinkedNode("section", body, { id: "checkout" });
+  const cWrap1 = makeLinkedNode("div", checkout);
+  const cWrap2 = makeLinkedNode("div", cWrap1);
+  const cSpan = makeLinkedNode("span", cWrap2);
+
+  // Branch B: section.hero > div > button (semantic class ancestor 2 levels up)
+  const hero = makeLinkedNode("section", body, { classes: ["hero"] });
+  const hWrap = makeLinkedNode("div", hero);
+  makeLinkedNode("button", hWrap);
+  const heroBtn = makeLinkedNode("button", hWrap);
+
+  // Branch C: 10-level deep classless div soup with duplicate siblings at every level
+  let cur = body;
+  for (let depth = 0; depth < 9; depth += 1) {
+    makeLinkedNode("div", cur);
+    cur = makeLinkedNode("div", cur);
+  }
+  makeLinkedNode("button", cur);
+  const deepBtn = makeLinkedNode("button", cur);
+
+  // Branch D: 18-level deep classless tree to exercise the :nth-child fallback with sibling links
+  let deep2 = body;
+  for (let depth = 0; depth < 17; depth += 1) {
+    makeLinkedNode("div", deep2);
+    deep2 = makeLinkedNode("div", deep2);
+  }
+  makeLinkedNode("span", deep2);
+  const fallbackSpan = makeLinkedNode("span", deep2);
+
+  const queries = [];
+  const root = {
+    body,
+    querySelectorAll(sel) {
+      queries.push(sel);
+      return matchSelector(sel);
+    },
+  };
+
+  // 1) Ancestor #id reached without querying bare "span" or "div > span"
+  queries.length = 0;
+  const selA = cssPath(cSpan, root);
+  assert.equal(selA, "#checkout > div > div > span");
+  assert.deepEqual(queries, ["#checkout > div > div > span"], "must not query implausible bare tags before reaching #id anchor");
+
+  // 2) Semantic class ancestor reached without querying bare "button:nth-of-type(2)" or "div > button:nth-of-type(2)"
+  queries.length = 0;
+  const selB = cssPath(heroBtn, root);
+  assert.equal(selB, "section.hero:nth-of-type(2) > div > button:nth-of-type(2)");
+  assert.equal(queries.length, 1, `expected 1 querySelectorAll call when semantic class anchors path, got ${JSON.stringify(queries)}`);
+
+  // 3) 10-level classless tree runs <= 4 queries instead of 10+ and remains unique
+  queries.length = 0;
+  const selC = cssPath(deepBtn, root);
+  assert.ok(queries.length <= 4, `expected <= 4 querySelectorAll calls on 10-level classless tree, got ${queries.length}: ${JSON.stringify(queries)}`);
+  const hitsC = matchSelector(selC);
+  assert.equal(hitsC.length, 1);
+  assert.strictEqual(hitsC[0], deepBtn);
+
+  // 4) 18-level deep fallback path uses previousElementSibling and stays unique with minimal queries
+  queries.length = 0;
+  const selD = cssPath(fallbackSpan, root);
+  const hitsD = matchSelector(selD);
+  assert.equal(hitsD.length, 1);
+  assert.strictEqual(hitsD[0], fallbackSpan);
+  assert.ok(queries.length <= 10, `expected bounded querySelectorAll calls even in 18-level fallback, got ${queries.length}`);
+
+  // Zero parent.children accesses across all 4 scenarios
+  assert.equal(childrenAccessCount, 0, "must never access parent.children when sibling links are available");
+});
+
 test("hyperframes: deterministic interpolation, spring physics, scenes, and timecodes", () => {
   assert.equal(HYPERFRAMES_FPS, 30);
   assert.equal(hfInterpolate(0, [0, 10], [0, 100]), 0);
