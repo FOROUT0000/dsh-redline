@@ -217,6 +217,26 @@ export function createStyleInspector(
     let contrastListeners = [];
     // Field sync hooks so 1-click WCAG Fix can update the color input/swatch in place
     let colorFieldControllers = new Map();
+    // In-place sync hooks so :hover, px/rem, Dark/Light, Undo/Redo, Paste & presets never wipe .rl-pop-body
+    let bodySyncCallbacks = [];
+
+    function isNodeFocused(node) {
+      if (!node) return false;
+      if (document.activeElement === node) return true;
+      const rootNode = typeof node.getRootNode === "function" ? node.getRootNode() : null;
+      return Boolean(rootNode && rootNode.activeElement === node);
+    }
+
+    function syncBodyInPlace() {
+      for (const fn of bodySyncCallbacks) {
+        try {
+          fn();
+        } catch {
+          // Ignore detached sync hook
+        }
+      }
+      notifyContrastListeners();
+    }
 
     function syncLayoutOverlay() {
       if (typeof onLayoutOverlay !== "function" || !activeTarget) return;
@@ -280,7 +300,7 @@ export function createStyleInspector(
           }
           history.push(livePatch.snapshot());
           if (onToast) onToast(t("cssPastedApplied", "{n} adjustments applied", { n: parsed.length }));
-          renderBody();
+          syncBodyInPlace();
           updateMeta();
           syncLayoutOverlay();
         }
@@ -295,7 +315,7 @@ export function createStyleInspector(
         }
         history.push(livePatch.snapshot());
         if (onToast) onToast(t("cssPastedApplied", "{n} adjustments applied", { n: parsed.length }));
-        renderBody();
+        syncBodyInPlace();
         updateMeta();
         syncLayoutOverlay();
       }
@@ -310,7 +330,7 @@ export function createStyleInspector(
         const prev = history.undo();
         if (prev) {
           livePatch.applySnapshot(prev);
-          renderBody();
+          syncBodyInPlace();
           updateMeta();
           syncLayoutOverlay();
         }
@@ -325,7 +345,7 @@ export function createStyleInspector(
         const next = history.redo();
         if (next) {
           livePatch.applySnapshot(next);
-          renderBody();
+          syncBodyInPlace();
           updateMeta();
           syncLayoutOverlay();
         }
@@ -413,7 +433,7 @@ export function createStyleInspector(
           b.classList.toggle("is-active", isOn);
           b.setAttribute("aria-pressed", String(isOn));
           updateStateDiagnostics();
-          renderBody();
+          syncBodyInPlace();
           syncLayoutOverlay();
         },
       });
@@ -429,7 +449,7 @@ export function createStyleInspector(
         unit = "px";
         pxBtn.classList.add("is-active");
         remBtn.classList.remove("is-active");
-        renderBody();
+        syncBodyInPlace();
       },
     });
     const remBtn = el("button", {
@@ -440,7 +460,7 @@ export function createStyleInspector(
         unit = "rem";
         remBtn.classList.add("is-active");
         pxBtn.classList.remove("is-active");
-        renderBody();
+        syncBodyInPlace();
       },
     });
     unitWrap.appendChild(pxBtn);
@@ -503,7 +523,7 @@ export function createStyleInspector(
               spec.run();
               tokens = collectPageTokenCatalog(activeTarget);
               syncEnvQuickButtons();
-              renderBody();
+              syncBodyInPlace();
               syncLayoutOverlay();
             },
           })
@@ -1024,6 +1044,7 @@ export function createStyleInspector(
     }
 
     function numericField(prop, title, step = 1, opts = {}) {
+      const registerList = Array.isArray(opts.syncList) ? opts.syncList : bodySyncCallbacks;
       const val = displayLength(prop);
       const labelNode = el("label", { class: `rl-field-label${isChanged(prop) ? " is-changed" : ""}` }, [
         el("span", { text: title }),
@@ -1034,6 +1055,14 @@ export function createStyleInspector(
         value: val,
       });
 
+      const quickTokEntries = [];
+      const syncQuickTokens = () => {
+        const curRaw = currentEditOrComputed(prop);
+        for (const entry of quickTokEntries) {
+          entry.btn.classList.toggle("is-active", curRaw === entry.tok.varRef);
+        }
+      };
+
       const sugBar = createTokenSuggestionBar(
         prop,
         () => input.value,
@@ -1041,6 +1070,7 @@ export function createStyleInspector(
           input.value = tok.varRef;
           applyProp(prop, tok.varRef, true);
           labelNode.classList.toggle("is-changed", isChanged(prop));
+          syncQuickTokens();
         },
         { limit: opts.suggestLimit ?? 1 }
       );
@@ -1053,6 +1083,7 @@ export function createStyleInspector(
         applyProp(prop, normalized);
         labelNode.classList.toggle("is-changed", isChanged(prop));
         sugBar.update();
+        syncQuickTokens();
       });
 
       installScrub(
@@ -1067,8 +1098,9 @@ export function createStyleInspector(
           applyProp(prop, formatted, false);
           labelNode.classList.toggle("is-changed", isChanged(prop));
           sugBar.update();
+          syncQuickTokens();
         },
-        unit === "rem" ? 0.125 : step
+        () => (unit === "rem" ? 0.125 : step)
       );
       labelNode.addEventListener("pointerup", () => history.push(livePatch.snapshot()));
 
@@ -1077,8 +1109,8 @@ export function createStyleInspector(
         quickTokenRow = el(
           "div",
           { class: "rl-quick-tokens" },
-          opts.quickTokens.slice(0, 6).map((tok) =>
-            el("button", {
+          opts.quickTokens.slice(0, 6).map((tok) => {
+            const btn = el("button", {
               class: `rl-quick-tok-btn rl-mono${currentEditOrComputed(prop) === tok.varRef ? " is-active" : ""}`,
               type: "button",
               title: `${tok.name}: ${tok.value}`,
@@ -1088,11 +1120,23 @@ export function createStyleInspector(
                 applyProp(prop, tok.varRef, true);
                 labelNode.classList.toggle("is-changed", isChanged(prop));
                 sugBar.update();
+                syncQuickTokens();
               },
-            })
-          )
+            });
+            quickTokEntries.push({ tok, btn });
+            return btn;
+          })
         );
       }
+
+      registerList.push(() => {
+        if (!isNodeFocused(input)) {
+          input.value = displayLength(prop);
+        }
+        labelNode.classList.toggle("is-changed", isChanged(prop));
+        sugBar.update();
+        syncQuickTokens();
+      });
 
       return el("div", { class: "rl-field" }, [labelNode, input, sugBar.node, quickTokenRow]);
     }
@@ -1118,6 +1162,14 @@ export function createStyleInspector(
         value: displayVal,
       });
 
+      const tokenChipEntries = [];
+      const syncTokenChips = () => {
+        const curRaw = currentEditOrComputed(prop);
+        for (const entry of tokenChipEntries) {
+          entry.btn.classList.toggle("is-active", curRaw === entry.tok.varRef);
+        }
+      };
+
       const sugBar = createTokenSuggestionBar(
         prop,
         () => textIn.value,
@@ -1127,6 +1179,7 @@ export function createStyleInspector(
           if (pTok) swatch.value = hexOf(pTok);
           applyProp(prop, tok.varRef, true);
           labelNode.classList.toggle("is-changed", isChanged(prop));
+          syncTokenChips();
         },
         { limit: 2 }
       );
@@ -1136,6 +1189,7 @@ export function createStyleInspector(
         applyProp(prop, swatch.value, false);
         labelNode.classList.toggle("is-changed", isChanged(prop));
         sugBar.update();
+        syncTokenChips();
       });
       swatch.addEventListener("change", () => history.push(livePatch.snapshot()));
 
@@ -1152,6 +1206,7 @@ export function createStyleInspector(
         }
         labelNode.classList.toggle("is-changed", isChanged(prop));
         sugBar.update();
+        syncTokenChips();
       });
       textIn.addEventListener("change", () => {
         const v = textIn.value.trim();
@@ -1160,19 +1215,23 @@ export function createStyleInspector(
         if (compNow) swatch.value = hexOf(compNow);
         labelNode.classList.toggle("is-changed", isChanged(prop));
         sugBar.update();
+        syncTokenChips();
       });
 
-      colorFieldControllers.set(prop, {
-        syncFromPatch() {
-          const nextRaw = currentEditOrComputed(prop);
-          const nextComp = parseColor(livePatch.getComputed(prop));
-          const nextHex = nextComp ? hexOf(nextComp) : "#000000";
-          swatch.value = nextHex;
+      const syncFromPatch = () => {
+        const nextRaw = currentEditOrComputed(prop);
+        const nextComp = parseColor(livePatch.getComputed(prop));
+        const nextHex = nextComp ? hexOf(nextComp) : "#000000";
+        swatch.value = nextHex;
+        if (!isNodeFocused(textIn)) {
           textIn.value = nextRaw.startsWith("var(") ? nextRaw : nextHex;
-          labelNode.classList.toggle("is-changed", isChanged(prop));
-          sugBar.update();
-        },
-      });
+        }
+        labelNode.classList.toggle("is-changed", isChanged(prop));
+        sugBar.update();
+        syncTokenChips();
+      };
+      colorFieldControllers.set(prop, { syncFromPatch });
+      bodySyncCallbacks.push(syncFromPatch);
 
       const eyeBtn =
         typeof window.EyeDropper === "function"
@@ -1189,6 +1248,7 @@ export function createStyleInspector(
                     applyProp(prop, picked.sRGBHex);
                     labelNode.classList.toggle("is-changed", isChanged(prop));
                     sugBar.update();
+                    syncTokenChips();
                   }
                 } catch {
                   // Cancelled eyedropper
@@ -1202,8 +1262,8 @@ export function createStyleInspector(
           ? el(
               "div",
               { class: "rl-token-strip" },
-              tokens.colorTokens.slice(0, 12).map((tok) =>
-                el("button", {
+              tokens.colorTokens.slice(0, 12).map((tok) => {
+                const btn = el("button", {
                   class: `rl-token-chip${currentRaw === tok.varRef ? " is-active" : ""}`,
                   type: "button",
                   title: `${tok.name}: ${tok.value}`,
@@ -1215,9 +1275,12 @@ export function createStyleInspector(
                     applyProp(prop, tok.varRef);
                     labelNode.classList.toggle("is-changed", isChanged(prop));
                     sugBar.update();
+                    syncTokenChips();
                   },
-                })
-              )
+                });
+                tokenChipEntries.push({ tok, btn });
+                return btn;
+              })
             )
           : null;
 
@@ -1280,8 +1343,6 @@ export function createStyleInspector(
     }
 
     function selectField(prop, title, options, onAfterChange = null) {
-      const curRaw = currentEditOrComputed(prop);
-      const curComp = livePatch.getComputed(prop);
       const labelNode = el("label", { class: `rl-field-label${isChanged(prop) ? " is-changed" : ""}` }, [
         el("span", { text: title }),
       ]);
@@ -1293,15 +1354,30 @@ export function createStyleInspector(
           if (onAfterChange) onAfterChange(sel.value);
         },
       });
+      const optEls = [];
       for (const opt of options) {
         const val = typeof opt === "string" ? opt : opt.value;
         const text = typeof opt === "string" ? opt : opt.label;
         const o = el("option", { value: val, text });
-        if (val && (curRaw === val || curComp.toLowerCase().includes(val.toLowerCase().split(",")[0].replace(/"/g, "")))) {
-          o.selected = true;
-        }
+        optEls.push({ val, o });
         sel.appendChild(o);
       }
+      const syncSelect = () => {
+        const curRaw = currentEditOrComputed(prop);
+        const curComp = String(livePatch.getComputed(prop) || "");
+        let matchedVal = null;
+        for (const { val, o } of optEls) {
+          const isMatch = Boolean(
+            val && (curRaw === val || curComp.toLowerCase().includes(val.toLowerCase().split(",")[0].replace(/"/g, "")))
+          );
+          o.selected = isMatch;
+          if (isMatch && matchedVal === null) matchedVal = val;
+        }
+        if (matchedVal !== null) sel.value = matchedVal;
+        labelNode.classList.toggle("is-changed", isChanged(prop));
+      };
+      syncSelect();
+      bodySyncCallbacks.push(syncSelect);
       return el("div", { class: "rl-field" }, [labelNode, sel]);
     }
 
@@ -1319,6 +1395,11 @@ export function createStyleInspector(
             updateMeta();
           },
           onChange: () => history.push(livePatch.snapshot()),
+        });
+        bodySyncCallbacks.push(() => {
+          if (!isNodeFocused(textInput)) {
+            textInput.value = livePatch.getText() || "";
+          }
         });
         nodes.push(
           el("div", { class: "rl-section" }, [
@@ -1352,6 +1433,15 @@ export function createStyleInspector(
                 text: t("wbTokensDetected", "{n} :root tokens", { n: tokens.all.length }),
               })
             : null;
+
+        bodySyncCallbacks.push(() => {
+          const nextOp = Math.round((parseFloat(livePatch.getComputed("opacity")) || 1) * 100);
+          opRange.value = String(nextOp);
+          opReadout.textContent = `${nextOp}%`;
+          if (tokenCountBadge) {
+            tokenCountBadge.textContent = t("wbTokensDetected", "{n} :root tokens", { n: tokens.all.length });
+          }
+        });
 
         nodes.push(
           el("div", { class: "rl-section" }, [
@@ -1467,6 +1557,12 @@ export function createStyleInspector(
           ]);
         };
 
+        bodySyncCallbacks.push(() => {
+          const nextRaw = currentEditOrComputed("backdrop-filter") || livePatch.getComputed("-webkit-backdrop-filter");
+          Object.assign(glass, parseBackdropFilter(nextRaw));
+          syncGlassUi();
+        });
+
         nodes.push(
           el("div", { class: "rl-section" }, [
             el("div", { class: "rl-section-head" }, [
@@ -1483,10 +1579,9 @@ export function createStyleInspector(
         );
       }
 
-      // Multi-Layer Box-Shadow Builder
+      // Multi-Layer Box-Shadow Builder (persistent section & controls — zero body wipes)
       if (matchesSearch("shadow", "elevation", "glow", "box-shadow", "layer", "inset", "token")) {
-        const curShadowRaw = currentEditOrComputed("box-shadow");
-        const layers = parseShadowLayers(curShadowRaw);
+        let layers = parseShadowLayers(currentEditOrComputed("box-shadow"));
         if (activeShadowLayerIdx >= layers.length) activeShadowLayerIdx = Math.max(0, layers.length - 1);
 
         const commitLayers = (commitHistory = true) => {
@@ -1497,7 +1592,6 @@ export function createStyleInspector(
           class: "rl-btn is-sm",
           type: "button",
           text: "+ Layer",
-          disabled: layers.length >= 5,
           title: t("wbAddShadowLayer", "Add another box-shadow layer"),
           onClick: () => {
             if (layers.length >= 5) return;
@@ -1508,173 +1602,239 @@ export function createStyleInspector(
             layers.push(nextDefault);
             activeShadowLayerIdx = layers.length - 1;
             commitLayers(true);
-            renderBody();
+            syncShadowSection(false);
           },
         });
 
+        const presetBtns = [];
         const presetRow = el(
           "div",
           { class: "rl-quick-tokens" },
-          SHADOW_LAYER_PRESETS.map((preset) =>
-            el("button", {
-              class: `rl-quick-tok-btn rl-mono${curShadowRaw === preset.value ? " is-active" : ""}`,
+          SHADOW_LAYER_PRESETS.map((preset) => {
+            const btn = el("button", {
+              class: "rl-quick-tok-btn rl-mono",
               type: "button",
               title: preset.value,
               text: preset.label,
               onClick: () => {
                 activeShadowLayerIdx = 0;
                 applyProp("box-shadow", preset.value, true);
-                renderBody();
+                syncShadowSection(true);
               },
-            })
-          )
+            });
+            presetBtns.push({ preset, btn });
+            return btn;
+          })
         );
 
+        const shadowTokenBtns = [];
         const shadowTokenRow =
           tokens.shadowTokens.length > 0
             ? el(
                 "div",
                 { class: "rl-quick-tokens" },
-                tokens.shadowTokens.slice(0, 4).map((tok) =>
-                  el("button", {
-                    class: `rl-quick-tok-btn rl-mono${curShadowRaw === tok.varRef ? " is-active" : ""}`,
+                tokens.shadowTokens.slice(0, 4).map((tok) => {
+                  const btn = el("button", {
+                    class: "rl-quick-tok-btn rl-mono",
                     type: "button",
                     title: `${tok.name}: ${tok.value}`,
                     text: tok.varRef,
                     onClick: () => {
                       activeShadowLayerIdx = 0;
                       applyProp("box-shadow", tok.varRef, true);
-                      renderBody();
+                      syncShadowSection(true);
                     },
-                  })
-                )
+                  });
+                  shadowTokenBtns.push({ tok, btn });
+                  return btn;
+                })
               )
             : null;
 
-        const shadowChildren = [
-          el("div", { class: "rl-section-head" }, [
-            el("span", { text: t("elevationShadow", "Elevation Shadow") }),
-            addLayerBtn,
+        const layerTabsEl = el("div", { class: "rl-shadow-layers-bar" });
+        let layerTabBtns = [];
+
+        const insetBtn = el("button", {
+          class: "rl-btn is-sm",
+          type: "button",
+          text: "Inset",
+          onClick: () => {
+            const activeLayer = layers[activeShadowLayerIdx];
+            if (!activeLayer) return;
+            activeLayer.inset = !activeLayer.inset;
+            commitLayers(true);
+            syncShadowSection(false);
+          },
+        });
+
+        const removeLayerBtn = el("button", {
+          class: "rl-btn is-ghost is-sm",
+          type: "button",
+          text: t("remove", "Remove"),
+          onClick: () => {
+            if (!layers.length) return;
+            layers.splice(activeShadowLayerIdx, 1);
+            activeShadowLayerIdx = Math.max(0, activeShadowLayerIdx - 1);
+            commitLayers(true);
+            syncShadowSection(false);
+          },
+        });
+
+        const layerInputs = {};
+        const mkLayerNum = (key, lbl) => {
+          const inp = el("input", {
+            class: "rl-input rl-mono",
+            type: "number",
+            value: "0",
+            onInput: () => {
+              const activeLayer = layers[activeShadowLayerIdx];
+              if (!activeLayer) return;
+              activeLayer.enabled = true;
+              activeLayer[key] = Number(inp.value) || 0;
+              commitLayers(false);
+            },
+            onChange: () => {
+              history.push(livePatch.snapshot());
+              updateMeta();
+            },
+          });
+          layerInputs[key] = inp;
+          return el("div", { class: "rl-field" }, [el("span", { class: "rl-field-label", text: lbl }), inp]);
+        };
+
+        const colSwatch = el("input", {
+          class: "rl-swatch-input",
+          type: "color",
+          value: "#0f172a",
+          onInput: () => {
+            const activeLayer = layers[activeShadowLayerIdx];
+            if (!activeLayer) return;
+            activeLayer.color = colSwatch.value;
+            commitLayers(false);
+          },
+          onChange: () => {
+            history.push(livePatch.snapshot());
+            updateMeta();
+          },
+        });
+
+        const alphaReadout = el("span", { class: "rl-mono", text: "20%" });
+        const alphaRange = el("input", {
+          class: "rl-range",
+          type: "range",
+          min: "0",
+          max: "100",
+          value: "20",
+          onInput: () => {
+            const activeLayer = layers[activeShadowLayerIdx];
+            if (!activeLayer) return;
+            activeLayer.opacity = Math.round(Number(alphaRange.value)) / 100;
+            alphaReadout.textContent = `${alphaRange.value}%`;
+            commitLayers(false);
+          },
+          onChange: () => {
+            history.push(livePatch.snapshot());
+            updateMeta();
+          },
+        });
+
+        const editorWrap = el("div", { class: "rl-shadow-editor-wrap", style: { display: "none", flexDirection: "column", gap: "8px" } }, [
+          el("div", { class: "rl-shadow-layer-header" }, [
+            layerTabsEl,
+            el("div", { class: "rl-shadow-layer-actions" }, [insetBtn, removeLayerBtn]),
           ]),
-          presetRow,
-          shadowTokenRow,
-        ];
+          el("div", { class: "rl-grid-2" }, [
+            mkLayerNum("x", t("shadowSX", "Offset X")),
+            mkLayerNum("y", t("shadowSY", "Offset Y")),
+          ]),
+          el("div", { class: "rl-grid-2" }, [
+            mkLayerNum("blur", t("shadowBlur", "Blur")),
+            mkLayerNum("spread", t("shadowSpread", "Spread")),
+          ]),
+          el("div", { class: "rl-shadow-color-row" }, [
+            colSwatch,
+            el("div", { class: "rl-field", style: { flex: "1" } }, [
+              el("div", { class: "rl-field-label" }, [el("span", { text: t("prop.opacity", "Opacity") }), alphaReadout]),
+              el("div", { class: "rl-range-row" }, [alphaRange]),
+            ]),
+          ]),
+        ]);
 
-        if (layers.length > 0) {
-          const activeLayer = layers[activeShadowLayerIdx] || layers[0];
-          const layerTabs = el(
-            "div",
-            { class: "rl-shadow-layers-bar" },
-            layers.map((layer, idx) =>
-              el("button", {
-                class: `rl-shadow-layer-tab rl-mono${idx === activeShadowLayerIdx ? " is-active" : ""}${layer.enabled === false ? " is-muted" : ""}`,
-                type: "button",
-                text: `${layer.inset ? "in:" : ""}L${idx + 1}`,
-                title: `Layer ${idx + 1}: ${layer.x}px ${layer.y}px ${layer.blur}px ${layer.spread}px`,
-                onClick: () => {
-                  activeShadowLayerIdx = idx;
-                  renderBody();
-                },
-              })
-            )
-          );
+        const syncShadowSection = (reparseFromPatch = true) => {
+          const curShadowRaw = currentEditOrComputed("box-shadow");
+          if (reparseFromPatch) {
+            layers = parseShadowLayers(curShadowRaw);
+          }
+          if (activeShadowLayerIdx >= layers.length) activeShadowLayerIdx = Math.max(0, layers.length - 1);
 
-          const layerActions = el("div", { class: "rl-shadow-layer-actions" }, [
-            el("button", {
-              class: `rl-btn is-sm${activeLayer.inset ? " is-primary" : ""}`,
+          addLayerBtn.disabled = layers.length >= 5;
+          for (const entry of presetBtns) {
+            entry.btn.classList.toggle("is-active", curShadowRaw === entry.preset.value);
+          }
+          for (const entry of shadowTokenBtns) {
+            entry.btn.classList.toggle("is-active", curShadowRaw === entry.tok.varRef);
+          }
+
+          if (layers.length === 0) {
+            editorWrap.style.display = "none";
+            return;
+          }
+          editorWrap.style.display = "flex";
+
+          // Reconcile layer tabs in-place (reuse existing button nodes when count grows/shrinks)
+          while (layerTabBtns.length < layers.length) {
+            const idx = layerTabBtns.length;
+            const btn = el("button", {
+              class: "rl-shadow-layer-tab rl-mono",
               type: "button",
-              text: "Inset",
               onClick: () => {
-                activeLayer.inset = !activeLayer.inset;
-                commitLayers(true);
-                renderBody();
-              },
-            }),
-            el("button", {
-              class: "rl-btn is-ghost is-sm",
-              type: "button",
-              text: t("remove", "Remove"),
-              onClick: () => {
-                layers.splice(activeShadowLayerIdx, 1);
-                activeShadowLayerIdx = Math.max(0, activeShadowLayerIdx - 1);
-                commitLayers(true);
-                renderBody();
-              },
-            }),
-          ]);
-
-          const mkLayerNum = (key, lbl) => {
-            const inp = el("input", {
-              class: "rl-input rl-mono",
-              type: "number",
-              value: String(activeLayer[key]),
-              onInput: () => {
-                activeLayer.enabled = true;
-                activeLayer[key] = Number(inp.value) || 0;
-                commitLayers(false);
-              },
-              onChange: () => {
-                history.push(livePatch.snapshot());
-                updateMeta();
+                activeShadowLayerIdx = idx;
+                syncShadowSection(false);
               },
             });
-            return el("div", { class: "rl-field" }, [el("span", { class: "rl-field-label", text: lbl }), inp]);
-          };
+            layerTabBtns.push(btn);
+            layerTabsEl.appendChild(btn);
+          }
+          while (layerTabBtns.length > layers.length) {
+            const removed = layerTabBtns.pop();
+            removed.remove();
+          }
+          for (let idx = 0; idx < layers.length; idx += 1) {
+            const layer = layers[idx];
+            const btn = layerTabBtns[idx];
+            btn.classList.toggle("is-active", idx === activeShadowLayerIdx);
+            btn.classList.toggle("is-muted", layer.enabled === false);
+            btn.textContent = `${layer.inset ? "in:" : ""}L${idx + 1}`;
+            btn.title = `Layer ${idx + 1}: ${layer.x}px ${layer.y}px ${layer.blur}px ${layer.spread}px`;
+          }
 
-          const colSwatch = el("input", {
-            class: "rl-swatch-input",
-            type: "color",
-            value: activeLayer.color || "#0f172a",
-            onInput: () => {
-              activeLayer.color = colSwatch.value;
-              commitLayers(false);
-            },
-            onChange: () => {
-              history.push(livePatch.snapshot());
-              updateMeta();
-            },
-          });
-
+          const activeLayer = layers[activeShadowLayerIdx] || layers[0];
+          insetBtn.classList.toggle("is-primary", Boolean(activeLayer.inset));
+          for (const k of ["x", "y", "blur", "spread"]) {
+            if (!isNodeFocused(layerInputs[k])) {
+              layerInputs[k].value = String(activeLayer[k]);
+            }
+          }
+          colSwatch.value = activeLayer.color || "#0f172a";
           const alphaPct = Math.round((Number(activeLayer.opacity) ?? 0.2) * 100);
-          const alphaReadout = el("span", { class: "rl-mono", text: `${alphaPct}%` });
-          const alphaRange = el("input", {
-            class: "rl-range",
-            type: "range",
-            min: "0",
-            max: "100",
-            value: String(alphaPct),
-            onInput: () => {
-              activeLayer.opacity = Math.round(Number(alphaRange.value)) / 100;
-              alphaReadout.textContent = `${alphaRange.value}%`;
-              commitLayers(false);
-            },
-            onChange: () => {
-              history.push(livePatch.snapshot());
-              updateMeta();
-            },
-          });
+          alphaReadout.textContent = `${alphaPct}%`;
+          alphaRange.value = String(alphaPct);
+        };
 
-          shadowChildren.push(
-            el("div", { class: "rl-shadow-layer-header" }, [layerTabs, layerActions]),
-            el("div", { class: "rl-grid-2" }, [
-              mkLayerNum("x", t("shadowSX", "Offset X")),
-              mkLayerNum("y", t("shadowSY", "Offset Y")),
-            ]),
-            el("div", { class: "rl-grid-2" }, [
-              mkLayerNum("blur", t("shadowBlur", "Blur")),
-              mkLayerNum("spread", t("shadowSpread", "Spread")),
-            ]),
-            el("div", { class: "rl-shadow-color-row" }, [
-              colSwatch,
-              el("div", { class: "rl-field", style: { flex: "1" } }, [
-                el("div", { class: "rl-field-label" }, [el("span", { text: t("prop.opacity", "Opacity") }), alphaReadout]),
-                el("div", { class: "rl-range-row" }, [alphaRange]),
-              ]),
-            ])
-          );
-        }
+        syncShadowSection(false);
+        bodySyncCallbacks.push(() => syncShadowSection(true));
 
-        nodes.push(el("div", { class: "rl-section" }, shadowChildren));
+        nodes.push(
+          el("div", { class: "rl-section" }, [
+            el("div", { class: "rl-section-head" }, [
+              el("span", { text: t("elevationShadow", "Elevation Shadow") }),
+              addLayerBtn,
+            ]),
+            presetRow,
+            shadowTokenRow,
+            editorWrap,
+          ])
+        );
       }
 
       return nodes;
@@ -1683,33 +1843,29 @@ export function createStyleInspector(
     function buildLayoutSections() {
       const nodes = [];
 
-      // Visual Flex & CSS Grid Studio (with live on-page track overlay!)
+      // Visual Flex & CSS Grid Studio (persistent section shell + in-place flow sync — zero body wipes)
       if (matchesSearch("display", "flex", "grid", "gap", "align", "justify", "position", "z-index", "overflow", "tracks", "columns")) {
-        const curDisplay = String(livePatch.getComputed("display") || "block").toLowerCase();
-        const isFlex = isFlexDisplay(curDisplay);
-        const isGrid = isGridDisplay(curDisplay);
-        const hasTracks = isFlex || isGrid;
-
-        const tracksToggleBtn = hasTracks
-          ? el("button", {
-              class: `rl-tracks-toggle${layoutOverlayEnabled ? " is-active" : ""}`,
-              type: "button",
-              "aria-pressed": String(Boolean(layoutOverlayEnabled)),
-              title: t("wbToggleTracksTitle", "Toggle live Flex / Grid tracks overlay on page"),
-              text: layoutOverlayEnabled
-                ? t("wbTracksOn", "Tracks ON")
-                : t("wbTracksOff", "Tracks OFF"),
-              onClick: () => {
-                layoutOverlayEnabled = !layoutOverlayEnabled;
-                syncLayoutOverlay();
-                tracksToggleBtn.classList.toggle("is-active", Boolean(layoutOverlayEnabled));
-                tracksToggleBtn.setAttribute("aria-pressed", String(Boolean(layoutOverlayEnabled)));
-                tracksToggleBtn.textContent = layoutOverlayEnabled
-                  ? t("wbTracksOn", "Tracks ON")
-                  : t("wbTracksOff", "Tracks OFF");
-              },
-            })
-          : null;
+        const tracksToggleBtn = el("button", {
+          class: `rl-tracks-toggle${layoutOverlayEnabled ? " is-active" : ""}`,
+          type: "button",
+          "aria-pressed": String(Boolean(layoutOverlayEnabled)),
+          title: t("wbToggleTracksTitle", "Toggle live Flex / Grid tracks overlay on page"),
+          onClick: () => {
+            layoutOverlayEnabled = !layoutOverlayEnabled;
+            syncLayoutOverlay();
+            syncTracksBtn();
+          },
+        });
+        const syncTracksBtn = () => {
+          const disp = String(livePatch.getComputed("display") || "block").toLowerCase();
+          const hasTracks = isFlexDisplay(disp) || isGridDisplay(disp);
+          tracksToggleBtn.style.display = hasTracks ? "" : "none";
+          tracksToggleBtn.classList.toggle("is-active", Boolean(layoutOverlayEnabled));
+          tracksToggleBtn.setAttribute("aria-pressed", String(Boolean(layoutOverlayEnabled)));
+          tracksToggleBtn.textContent = layoutOverlayEnabled
+            ? t("wbTracksOn", "Tracks ON")
+            : t("wbTracksOff", "Tracks OFF");
+        };
 
         // Visual Display Mode Switcher
         const modeOpts = [
@@ -1719,12 +1875,13 @@ export function createStyleInspector(
           { val: "inline-flex", label: "In-Flex" },
           { val: "none", label: "None" },
         ];
+        const modeBtns = [];
         const modeSeg = el(
           "div",
           { class: "rl-seg-sm rl-layout-mode-seg" },
-          modeOpts.map((opt) =>
-            el("button", {
-              class: `rl-seg-btn${curDisplay === opt.val ? " is-active" : ""}`,
+          modeOpts.map((opt) => {
+            const btn = el("button", {
+              class: "rl-seg-btn",
               type: "button",
               text: opt.label,
               onClick: () => {
@@ -1736,101 +1893,114 @@ export function createStyleInspector(
                   }
                 }
                 syncLayoutOverlay();
-                renderBody();
+                syncLayoutSection();
               },
-            })
-          )
+            });
+            modeBtns.push({ opt, btn });
+            return btn;
+          })
         );
 
-        const studioChildren = [
-          el("div", { class: "rl-section-head" }, [
-            el("span", { text: t("layoutFlow", "Layout & Flow") }),
-            tracksToggleBtn,
-          ]),
-          modeSeg,
-        ];
+        const flowHost = el("div", { style: { display: "contents" } });
+        let renderedFlowKind = null;
+        let flowSyncFns = [];
 
-        const buildIconMatrix = (prop, title, items) => {
-          const curVal = String(livePatch.getComputed(prop) || "").toLowerCase();
+        const buildIconMatrix = (prop, title, items, syncList) => {
           const fieldLbl = el("span", { class: `rl-field-label${isChanged(prop) ? " is-changed" : ""}`, text: title });
           const matrixBtns = [];
+          const syncMatrix = () => {
+            const curVal = String(livePatch.getComputed(prop) || "").toLowerCase();
+            for (const entry of matrixBtns) {
+              const active = curVal === entry.item.val || (entry.item.alias && curVal === entry.item.alias);
+              entry.btn.classList.toggle("is-active", Boolean(active));
+              entry.btn.setAttribute("aria-pressed", String(Boolean(active)));
+            }
+            fieldLbl.classList.toggle("is-changed", isChanged(prop));
+          };
           const row = el(
             "div",
             { class: "rl-align-matrix", role: "group", "aria-label": title },
             items.map((item) => {
-              const active = curVal === item.val || (item.alias && curVal === item.alias);
               const btn = el("button", {
-                class: `rl-align-btn${active ? " is-active" : ""}`,
+                class: "rl-align-btn",
                 type: "button",
                 title: `${prop}: ${item.val}`,
                 "aria-label": `${title}: ${item.val}`,
-                "aria-pressed": String(Boolean(active)),
+                "aria-pressed": "false",
                 onClick: () => {
                   applyProp(prop, item.val, true);
-                  for (const entry of matrixBtns) {
-                    const isAct = entry.btn === btn;
-                    entry.btn.classList.toggle("is-active", isAct);
-                    entry.btn.setAttribute("aria-pressed", String(isAct));
-                  }
-                  fieldLbl.classList.toggle("is-changed", isChanged(prop));
+                  syncMatrix();
                 },
               }, [item.glyph ? buildAlignGlyph(item.glyph) : el("span", { class: "rl-mono", text: item.text })]);
               matrixBtns.push({ btn, item });
               return btn;
             })
           );
+          syncMatrix();
+          syncList.push(syncMatrix);
           return el("div", { class: "rl-field" }, [fieldLbl, row]);
         };
 
-        if (isFlex) {
-          const curDir = String(livePatch.getComputed("flex-direction") || "row").toLowerCase();
-          let wrapOn = String(livePatch.getComputed("flex-wrap") || "nowrap").toLowerCase() === "wrap";
+        const mountFlexFlow = () => {
+          clear(flowHost);
+          flowSyncFns = [];
           const dirLbl = el("span", {
-            class: `rl-field-label${isChanged("flex-direction") ? " is-changed" : ""}`,
+            class: "rl-field-label",
             text: t("wbFlexDirWrap", "Direction & Wrap"),
           });
           const dirBtns = [];
           const wrapBtn = el("button", {
-            class: `rl-btn is-sm${wrapOn ? " is-primary" : ""}`,
+            class: "rl-btn is-sm",
             type: "button",
             title: "flex-wrap: wrap / nowrap",
             text: t("wbWrap", "Wrap"),
             onClick: () => {
-              wrapOn = !wrapOn;
-              applyProp("flex-wrap", wrapOn ? "wrap" : "nowrap", true);
-              wrapBtn.classList.toggle("is-primary", wrapOn);
+              const curWrap = String(livePatch.getComputed("flex-wrap") || "nowrap").toLowerCase() === "wrap";
+              applyProp("flex-wrap", curWrap ? "nowrap" : "wrap", true);
+              syncFlexDirWrap();
             },
           });
+          const dirDefs = [
+            { val: "row", text: "→", title: "row" },
+            { val: "column", text: "↓", title: "column" },
+            { val: "row-reverse", text: "←", title: "row-reverse" },
+            { val: "column-reverse", text: "↑", title: "column-reverse" },
+          ];
           const dirRow = el("div", { class: "rl-flex-dir-row" }, [
             el(
               "div",
               { class: "rl-seg-sm", style: { flex: "1", display: "grid", gridTemplateColumns: "repeat(4, 1fr)" } },
-              [
-                { val: "row", text: "→", title: "row" },
-                { val: "column", text: "↓", title: "column" },
-                { val: "row-reverse", text: "←", title: "row-reverse" },
-                { val: "column-reverse", text: "↑", title: "column-reverse" },
-              ].map((d) => {
+              dirDefs.map((d) => {
                 const btn = el("button", {
-                  class: `rl-seg-btn rl-mono${curDir === d.val ? " is-active" : ""}`,
+                  class: "rl-seg-btn rl-mono",
                   type: "button",
                   title: `flex-direction: ${d.title}`,
                   text: d.text,
                   onClick: () => {
                     applyProp("flex-direction", d.val, true);
-                    for (const x of dirBtns) x.classList.toggle("is-active", x === btn);
-                    dirLbl.classList.toggle("is-changed", isChanged("flex-direction"));
+                    syncFlexDirWrap();
                   },
                 });
-                dirBtns.push(btn);
+                dirBtns.push({ val: d.val, btn });
                 return btn;
               })
             ),
             wrapBtn,
           ]);
+          const syncFlexDirWrap = () => {
+            const curDir = String(livePatch.getComputed("flex-direction") || "row").toLowerCase();
+            const wrapOn = String(livePatch.getComputed("flex-wrap") || "nowrap").toLowerCase() === "wrap";
+            wrapBtn.classList.toggle("is-primary", wrapOn);
+            for (const entry of dirBtns) {
+              entry.btn.classList.toggle("is-active", curDir === entry.val);
+            }
+            dirLbl.classList.toggle("is-changed", isChanged("flex-direction"));
+          };
+          syncFlexDirWrap();
+          flowSyncFns.push(syncFlexDirWrap);
 
-          studioChildren.push(
-            el("div", { class: "rl-field" }, [dirLbl, dirRow]),
+          flowHost.appendChild(el("div", { class: "rl-field" }, [dirLbl, dirRow]));
+          flowHost.appendChild(
             el("div", { class: "rl-grid-2" }, [
               buildIconMatrix("justify-content", t("prop.justify-content", "Justify"), [
                 { val: "flex-start", alias: "start", glyph: "j-start" },
@@ -1838,217 +2008,262 @@ export function createStyleInspector(
                 { val: "flex-end", alias: "end", glyph: "j-end" },
                 { val: "space-between", glyph: "j-between" },
                 { val: "space-around", glyph: "j-around" },
-              ]),
+              ], flowSyncFns),
               buildIconMatrix("align-items", t("prop.align-items", "Align"), [
                 { val: "flex-start", alias: "start", glyph: "a-start" },
                 { val: "center", glyph: "a-center" },
                 { val: "flex-end", alias: "end", glyph: "a-end" },
                 { val: "stretch", alias: "normal", glyph: "a-stretch" },
-              ]),
-            ]),
-            numericField("gap", t("prop.gap", "Gap"), 1, { quickTokens: tokens.spacingTokens })
+              ], flowSyncFns),
+            ])
           );
-        } else if (isGrid) {
-          const curColsComputed = livePatch.getComputed("grid-template-columns");
-          const curColsVal = currentEditOrComputed("grid-template-columns");
-          const parsedCols = parseComputedTrackSizes(curColsComputed);
-          const trackSummaryText = parsedCols.length
-            ? `${parsedCols.length} cols: ${parsedCols.map((n) => `${Math.round(n)}px`).join(" · ")}`
-            : curColsComputed || "none";
+          flowHost.appendChild(numericField("gap", t("prop.gap", "Gap"), 1, { quickTokens: tokens.spacingTokens, syncList: flowSyncFns }));
+        };
 
-          const gridModel = parseGridColumnTracks(curColsVal);
-          const commitGridModel = (nextModel, commitHistory = true, rerender = true) => {
-            const cssVal = serializeGridColumnTracks(nextModel);
-            applyProp("grid-template-columns", cssVal, commitHistory);
-            if (rerender) renderBody();
-          };
+        const mountGridFlow = () => {
+          clear(flowHost);
+          flowSyncFns = [];
 
+          let gridModel = parseGridColumnTracks(currentEditOrComputed("grid-template-columns"));
+          const trackReadoutEl = el("span", { class: "rl-grid-track-readout rl-mono" });
           const colsInput = el("input", {
             class: "rl-input rl-mono",
             type: "text",
-            value: curColsVal,
             placeholder: "repeat(2, minmax(0, 1fr))",
             onChange: () => {
               applyProp("grid-template-columns", colsInput.value.trim(), true);
-              renderBody();
+              syncGridBuilder(true);
             },
           });
 
+          const commitGridModel = (nextModel, commitHistory = true, syncUi = true) => {
+            const cssVal = serializeGridColumnTracks(nextModel);
+            applyProp("grid-template-columns", cssVal, commitHistory);
+            if (!isNodeFocused(colsInput)) colsInput.value = cssVal;
+            if (syncUi) syncGridBuilder(false);
+          };
+
+          const gridPresetBtns = [];
           const presetsRow = el(
             "div",
             { class: "rl-quick-tokens" },
-            GRID_COLUMN_PRESETS.map((preset) =>
-              el("button", {
-                class: `rl-quick-tok-btn rl-mono${curColsVal === preset.value ? " is-active" : ""}`,
+            GRID_COLUMN_PRESETS.map((preset) => {
+              const btn = el("button", {
+                class: "rl-quick-tok-btn rl-mono",
                 type: "button",
                 title: preset.value,
                 text: preset.label,
                 onClick: () => {
                   activeGridTrackIdx = 0;
                   applyProp("grid-template-columns", preset.value, true);
-                  renderBody();
+                  syncGridBuilder(true);
                 },
-              })
-            )
+              });
+              gridPresetBtns.push({ preset, btn });
+              return btn;
+            })
           );
 
-          // Visual proportional Grid Track Builder
-          let visualGridBuilder = null;
-          if (gridModel.mode === "tracks" && gridModel.tracks.length > 0) {
-            if (activeGridTrackIdx >= gridModel.tracks.length) activeGridTrackIdx = gridModel.tracks.length - 1;
-            const selTrack = gridModel.tracks[activeGridTrackIdx] || gridModel.tracks[0];
+          // Persistent visual tracks builder (reconciles track pills in-place)
+          const trackStripEl = el("div", { class: "rl-grid-visual-strip" });
+          const trackPillBtns = [];
+          const addTrackBtn = el("button", {
+            class: "rl-grid-visual-add rl-mono",
+            type: "button",
+            title: t("wbAddGridCol", "Add column track"),
+            text: "+",
+            onClick: () => {
+              if (gridModel.mode !== "tracks" || gridModel.tracks.length >= 8) return;
+              gridModel.tracks.push({ value: 1, unit: "fr" });
+              activeGridTrackIdx = gridModel.tracks.length - 1;
+              commitGridModel(gridModel, true, true);
+            },
+          });
+          trackStripEl.appendChild(addTrackBtn);
 
-            const trackStrip = el(
-              "div",
-              { class: "rl-grid-visual-strip" },
-              [
-                ...gridModel.tracks.map((tr, idx) => {
-                  const weight = tr.unit === "fr" ? Math.max(0.35, Number(tr.value) || 1) : tr.unit === "px" ? Math.max(0.4, (Number(tr.value) || 120) / 140) : 0.7;
-                  const lbl = tr.unit === "auto" ? "auto" : `${tr.value}${tr.unit}`;
-                  return el("button", {
-                    class: `rl-grid-visual-col rl-mono${idx === activeGridTrackIdx ? " is-active" : ""}`,
-                    type: "button",
-                    style: { flexGrow: String(Math.round(weight * 100) / 100) },
-                    title: `Column ${idx + 1}: ${lbl}`,
-                    text: lbl,
-                    onClick: () => {
-                      activeGridTrackIdx = idx;
-                      renderBody();
-                    },
-                  });
-                }),
-                gridModel.tracks.length < 8
-                  ? el("button", {
-                      class: "rl-grid-visual-add rl-mono",
-                      type: "button",
-                      title: t("wbAddGridCol", "Add column track"),
-                      text: "+",
-                      onClick: () => {
-                        gridModel.tracks.push({ value: 1, unit: "fr" });
-                        activeGridTrackIdx = gridModel.tracks.length - 1;
-                        commitGridModel(gridModel, true, true);
-                      },
-                    })
-                  : null,
-              ]
-            );
-
-            const trackValInput = el("input", {
-              class: "rl-input rl-mono",
-              type: "number",
-              step: selTrack.unit === "fr" ? "0.25" : "10",
-              min: "0.25",
-              disabled: selTrack.unit === "auto",
-              value: selTrack.unit === "auto" ? "" : String(selTrack.value),
-              placeholder: "auto",
-              onInput: () => {
-                const n = Number(trackValInput.value);
-                if (Number.isFinite(n) && n > 0) {
-                  selTrack.value = n;
-                  commitGridModel(gridModel, false, false);
-                  colsInput.value = serializeGridColumnTracks(gridModel);
-                }
-              },
+          const trackTagEl = el("span", { class: "rl-grid-track-tag rl-mono", text: "C1" });
+          const trackValInput = el("input", {
+            class: "rl-input rl-mono",
+            type: "number",
+            min: "0.25",
+            placeholder: "auto",
+            onInput: () => {
+              const selTrack = gridModel.tracks?.[activeGridTrackIdx];
+              const n = Number(trackValInput.value);
+              if (selTrack && Number.isFinite(n) && n > 0) {
+                selTrack.value = n;
+                commitGridModel(gridModel, false, false);
+                syncTrackReadoutAndPills();
+              }
+            },
+            onChange: () => {
+              history.push(livePatch.snapshot());
+              updateMeta();
+              syncTrackReadoutAndPills();
+            },
+          });
+          const trackUnitOpts = [];
+          const trackUnitSelect = el(
+            "select",
+            {
+              class: "rl-select rl-mono",
               onChange: () => {
-                history.push(livePatch.snapshot());
-                updateMeta();
-                renderBody();
-              },
-            });
-
-            const trackUnitSelect = el(
-              "select",
-              {
-                class: "rl-select rl-mono",
-                onChange: () => {
-                  const nextU = trackUnitSelect.value;
-                  selTrack.unit = nextU;
-                  if (nextU === "fr" && selTrack.value > 10) selTrack.value = 1;
-                  if (nextU === "px" && selTrack.value < 20) selTrack.value = 200;
-                  if (nextU === "%" && (selTrack.value < 5 || selTrack.value > 100)) selTrack.value = 33;
-                  commitGridModel(gridModel, true, true);
-                },
-              },
-              ["fr", "px", "%", "auto"].map((u) => {
-                const o = el("option", { value: u, text: u });
-                if (selTrack.unit === u) o.selected = true;
-                return o;
-              })
-            );
-
-            const removeTrackBtn = el("button", {
-              class: "rl-btn is-ghost is-sm",
-              type: "button",
-              disabled: gridModel.tracks.length <= 1,
-              title: t("wbRemoveGridCol", "Remove selected column track"),
-              text: "×",
-              onClick: () => {
-                if (gridModel.tracks.length <= 1) return;
-                gridModel.tracks.splice(activeGridTrackIdx, 1);
-                activeGridTrackIdx = Math.max(0, activeGridTrackIdx - 1);
+                const selTrack = gridModel.tracks?.[activeGridTrackIdx];
+                if (!selTrack) return;
+                const nextU = trackUnitSelect.value;
+                selTrack.unit = nextU;
+                if (nextU === "fr" && selTrack.value > 10) selTrack.value = 1;
+                if (nextU === "px" && selTrack.value < 20) selTrack.value = 200;
+                if (nextU === "%" && (selTrack.value < 5 || selTrack.value > 100)) selTrack.value = 33;
                 commitGridModel(gridModel, true, true);
               },
-            });
-
-            visualGridBuilder = el("div", { class: "rl-grid-builder" }, [
-              trackStrip,
-              el("div", { class: "rl-grid-track-editor" }, [
-                el("span", { class: "rl-grid-track-tag rl-mono", text: `C${activeGridTrackIdx + 1}` }),
-                trackValInput,
-                trackUnitSelect,
-                removeTrackBtn,
-              ]),
-            ]);
-          } else if (gridModel.mode === "auto-fit" || gridModel.mode === "auto-fill") {
-            const minReadout = el("span", { class: "rl-mono", text: `${gridModel.minWidth}px` });
-            const minRange = el("input", {
-              class: "rl-range",
-              type: "range",
-              min: "80",
-              max: "420",
-              step: "10",
-              value: String(gridModel.minWidth),
-              onInput: () => {
-                gridModel.minWidth = Number(minRange.value) || 220;
-                minReadout.textContent = `${gridModel.minWidth}px`;
-                commitGridModel(gridModel, false, false);
-                colsInput.value = serializeGridColumnTracks(gridModel);
-              },
-              onChange: () => {
-                history.push(livePatch.snapshot());
-                updateMeta();
-              },
-            });
-            visualGridBuilder = el("div", { class: "rl-grid-builder" }, [
-              el("div", { class: "rl-field-label" }, [
-                el("span", { text: `${gridModel.mode} min width` }),
-                minReadout,
-              ]),
-              el("div", { class: "rl-range-row" }, [minRange]),
-            ]);
-          }
-
-          studioChildren.push(
-            el("div", { class: "rl-field" }, [
-              el("div", { class: "rl-field-label" }, [
-                el("span", { text: t("wbGridColumns", "Grid Columns") }),
-                el("span", { class: "rl-grid-track-readout rl-mono", text: trackSummaryText }),
-              ]),
-              visualGridBuilder,
-              presetsRow,
-              colsInput,
+            },
+            ["fr", "px", "%", "auto"].map((u) => {
+              const o = el("option", { value: u, text: u });
+              trackUnitOpts.push({ u, o });
+              return o;
+            })
+          );
+          const removeTrackBtn = el("button", {
+            class: "rl-btn is-ghost is-sm",
+            type: "button",
+            title: t("wbRemoveGridCol", "Remove selected column track"),
+            text: "×",
+            onClick: () => {
+              if (gridModel.mode !== "tracks" || gridModel.tracks.length <= 1) return;
+              gridModel.tracks.splice(activeGridTrackIdx, 1);
+              activeGridTrackIdx = Math.max(0, activeGridTrackIdx - 1);
+              commitGridModel(gridModel, true, true);
+            },
+          });
+          const tracksBuilderWrap = el("div", { class: "rl-grid-builder", style: { display: "none" } }, [
+            trackStripEl,
+            el("div", { class: "rl-grid-track-editor" }, [
+              trackTagEl,
+              trackValInput,
+              trackUnitSelect,
+              removeTrackBtn,
             ]),
-            el("div", { class: "rl-grid-2" }, [
-              numericField("column-gap", t("wbColGap", "Column gap"), 1, { suggestLimit: 1 }),
-              numericField("row-gap", t("wbRowGap", "Row gap"), 1, { suggestLimit: 1 }),
-            ]),
+          ]);
+
+          // Persistent auto-fit / auto-fill builder
+          const autoModeLabel = el("span", { text: "auto-fit min width" });
+          const minReadout = el("span", { class: "rl-mono", text: "220px" });
+          const minRange = el("input", {
+            class: "rl-range",
+            type: "range",
+            min: "80",
+            max: "420",
+            step: "10",
+            value: "220",
+            onInput: () => {
+              gridModel.minWidth = Number(minRange.value) || 220;
+              minReadout.textContent = `${gridModel.minWidth}px`;
+              commitGridModel(gridModel, false, false);
+              syncTrackReadoutAndPills();
+            },
+            onChange: () => {
+              history.push(livePatch.snapshot());
+              updateMeta();
+            },
+          });
+          const autoFitWrap = el("div", { class: "rl-grid-builder", style: { display: "none" } }, [
+            el("div", { class: "rl-field-label" }, [autoModeLabel, minReadout]),
+            el("div", { class: "rl-range-row" }, [minRange]),
+          ]);
+
+          const syncTrackReadoutAndPills = () => {
+            const curColsComputed = livePatch.getComputed("grid-template-columns");
+            const parsedCols = parseComputedTrackSizes(curColsComputed);
+            trackReadoutEl.textContent = parsedCols.length
+              ? `${parsedCols.length} cols: ${parsedCols.map((n) => `${Math.round(n)}px`).join(" · ")}`
+              : curColsComputed || "none";
+            if (gridModel.mode === "tracks") {
+              for (let idx = 0; idx < gridModel.tracks.length && idx < trackPillBtns.length; idx += 1) {
+                const tr = gridModel.tracks[idx];
+                const btn = trackPillBtns[idx];
+                const weight = tr.unit === "fr" ? Math.max(0.35, Number(tr.value) || 1) : tr.unit === "px" ? Math.max(0.4, (Number(tr.value) || 120) / 140) : 0.7;
+                const lbl = tr.unit === "auto" ? "auto" : `${tr.value}${tr.unit}`;
+                btn.classList.toggle("is-active", idx === activeGridTrackIdx);
+                btn.style.flexGrow = String(Math.round(weight * 100) / 100);
+                btn.title = `Column ${idx + 1}: ${lbl}`;
+                btn.textContent = lbl;
+              }
+            }
+          };
+
+          const gapTokenBtns = [];
+          const syncGridBuilder = (reparse = true) => {
+            const curColsVal = currentEditOrComputed("grid-template-columns");
+            if (reparse) {
+              gridModel = parseGridColumnTracks(curColsVal);
+            }
+            if (!isNodeFocused(colsInput)) colsInput.value = curColsVal;
+            for (const entry of gridPresetBtns) {
+              entry.btn.classList.toggle("is-active", curColsVal === entry.preset.value);
+            }
+            const curGapVal = currentEditOrComputed("gap");
+            for (const entry of gapTokenBtns) {
+              entry.btn.classList.toggle("is-active", curGapVal === entry.tok.varRef);
+            }
+
+            if (gridModel.mode === "tracks" && gridModel.tracks.length > 0) {
+              if (activeGridTrackIdx >= gridModel.tracks.length) activeGridTrackIdx = gridModel.tracks.length - 1;
+              tracksBuilderWrap.style.display = "";
+              autoFitWrap.style.display = "none";
+              while (trackPillBtns.length < gridModel.tracks.length) {
+                const idx = trackPillBtns.length;
+                const btn = el("button", {
+                  class: "rl-grid-visual-col rl-mono",
+                  type: "button",
+                  onClick: () => {
+                    activeGridTrackIdx = idx;
+                    syncGridBuilder(false);
+                  },
+                });
+                trackPillBtns.push(btn);
+                trackStripEl.insertBefore(btn, addTrackBtn);
+              }
+              while (trackPillBtns.length > gridModel.tracks.length) {
+                const removed = trackPillBtns.pop();
+                removed.remove();
+              }
+              addTrackBtn.style.display = gridModel.tracks.length < 8 ? "" : "none";
+
+              const selTrack = gridModel.tracks[activeGridTrackIdx] || gridModel.tracks[0];
+              trackTagEl.textContent = `C${activeGridTrackIdx + 1}`;
+              trackValInput.step = selTrack.unit === "fr" ? "0.25" : "10";
+              trackValInput.disabled = selTrack.unit === "auto";
+              if (!isNodeFocused(trackValInput)) {
+                trackValInput.value = selTrack.unit === "auto" ? "" : String(selTrack.value);
+              }
+              for (const entry of trackUnitOpts) {
+                entry.o.selected = selTrack.unit === entry.u;
+              }
+              trackUnitSelect.value = selTrack.unit;
+              removeTrackBtn.disabled = gridModel.tracks.length <= 1;
+            } else if (gridModel.mode === "auto-fit" || gridModel.mode === "auto-fill") {
+              tracksBuilderWrap.style.display = "none";
+              autoFitWrap.style.display = "";
+              autoModeLabel.textContent = `${gridModel.mode} min width`;
+              minReadout.textContent = `${gridModel.minWidth}px`;
+              minRange.value = String(gridModel.minWidth);
+            } else {
+              tracksBuilderWrap.style.display = "none";
+              autoFitWrap.style.display = "none";
+            }
+
+            syncTrackReadoutAndPills();
+          };
+
+          const gapTokensRow =
             tokens.spacingTokens.length > 0
               ? el(
                   "div",
                   { class: "rl-quick-tokens" },
-                  tokens.spacingTokens.slice(0, 6).map((tok) =>
-                    el("button", {
-                      class: `rl-quick-tok-btn rl-mono${currentEditOrComputed("gap") === tok.varRef ? " is-active" : ""}`,
+                  tokens.spacingTokens.slice(0, 6).map((tok) => {
+                    const btn = el("button", {
+                      class: "rl-quick-tok-btn rl-mono",
                       type: "button",
                       title: `gap: ${tok.varRef} (${tok.value})`,
                       text: `gap ${tok.name.replace(/^--/, "")}`,
@@ -2056,38 +2271,101 @@ export function createStyleInspector(
                         applyProp("column-gap", "", false);
                         applyProp("row-gap", "", false);
                         applyProp("gap", tok.varRef, true);
-                        renderBody();
+                        syncLayoutSection();
                       },
-                    })
-                  )
+                    });
+                    gapTokenBtns.push({ tok, btn });
+                    return btn;
+                  })
                 )
-              : null,
+              : null;
+
+          syncGridBuilder(false);
+          flowSyncFns.push(() => syncGridBuilder(true));
+
+          flowHost.appendChild(
+            el("div", { class: "rl-field" }, [
+              el("div", { class: "rl-field-label" }, [
+                el("span", { text: t("wbGridColumns", "Grid Columns") }),
+                trackReadoutEl,
+              ]),
+              tracksBuilderWrap,
+              autoFitWrap,
+              presetsRow,
+              colsInput,
+            ])
+          );
+          flowHost.appendChild(
+            el("div", { class: "rl-grid-2" }, [
+              numericField("column-gap", t("wbColGap", "Column gap"), 1, { suggestLimit: 1, syncList: flowSyncFns }),
+              numericField("row-gap", t("wbRowGap", "Row gap"), 1, { suggestLimit: 1, syncList: flowSyncFns }),
+            ])
+          );
+          if (gapTokensRow) flowHost.appendChild(gapTokensRow);
+          flowHost.appendChild(
             el("div", { class: "rl-grid-2" }, [
               buildIconMatrix("justify-items", t("wbJustifyItems", "Justify items"), [
                 { val: "start", glyph: "j-start" },
                 { val: "center", glyph: "j-center" },
                 { val: "end", glyph: "j-end" },
                 { val: "stretch", alias: "normal", glyph: "a-stretch" },
-              ]),
+              ], flowSyncFns),
               buildIconMatrix("align-items", t("prop.align-items", "Align items"), [
                 { val: "start", alias: "flex-start", glyph: "a-start" },
                 { val: "center", glyph: "a-center" },
                 { val: "end", alias: "flex-end", glyph: "a-end" },
                 { val: "stretch", alias: "normal", glyph: "a-stretch" },
-              ]),
+              ], flowSyncFns),
             ])
           );
-        }
+        };
 
-        studioChildren.push(
-          el("div", { class: "rl-grid-3" }, [
-            selectField("overflow", t("prop.overflow", "Overflow"), ["visible", "hidden", "auto", "clip"]),
-            selectField("position", t("prop.position", "Position"), ["static", "relative", "absolute", "fixed", "sticky"]),
-            numericField("z-index", t("prop.z-index", "Z-Index"), 1),
+        const syncLayoutSection = () => {
+          const curDisplay = String(livePatch.getComputed("display") || "block").toLowerCase();
+          const flowKind = isFlexDisplay(curDisplay) ? "flex" : isGridDisplay(curDisplay) ? "grid" : "other";
+          syncTracksBtn();
+          for (const entry of modeBtns) {
+            entry.btn.classList.toggle("is-active", curDisplay === entry.opt.val);
+          }
+          if (flowKind !== renderedFlowKind) {
+            renderedFlowKind = flowKind;
+            if (flowKind === "flex") {
+              mountFlexFlow();
+            } else if (flowKind === "grid") {
+              mountGridFlow();
+            } else {
+              clear(flowHost);
+              flowSyncFns = [];
+            }
+          } else {
+            for (const fn of flowSyncFns) {
+              try {
+                fn();
+              } catch {
+                // Ignore detached flow sync hook
+              }
+            }
+          }
+        };
+
+        syncLayoutSection();
+        bodySyncCallbacks.push(syncLayoutSection);
+
+        nodes.push(
+          el("div", { class: "rl-section" }, [
+            el("div", { class: "rl-section-head" }, [
+              el("span", { text: t("layoutFlow", "Layout & Flow") }),
+              tracksToggleBtn,
+            ]),
+            modeSeg,
+            flowHost,
+            el("div", { class: "rl-grid-3" }, [
+              selectField("overflow", t("prop.overflow", "Overflow"), ["visible", "hidden", "auto", "clip"]),
+              selectField("position", t("prop.position", "Position"), ["static", "relative", "absolute", "fixed", "sticky"]),
+              numericField("z-index", t("prop.z-index", "Z-Index"), 1),
+            ]),
           ])
         );
-
-        nodes.push(el("div", { class: "rl-section" }, studioChildren));
       }
 
       // Interactive Visual CSS Box-Model Diagram + Semantic Spacing Token Quick-Apply
@@ -2096,7 +2374,7 @@ export function createStyleInspector(
         const rect = activeTarget.getBoundingClientRect();
         const coreEl = el("div", { class: "rl-bm-core", text: `${roundPx(rect.width)}×${roundPx(rect.height)}` });
         const sideInputs = { margin: {}, padding: {} };
-        const scrubStep = unit === "rem" ? 0.125 : 1;
+        const getScrubStep = () => (unit === "rem" ? 0.125 : 1);
 
         let activeBmProp = "padding-top";
         const bmTokenSlot = createTokenSuggestionBar(
@@ -2201,11 +2479,19 @@ export function createStyleInspector(
               } else {
                 const normalized = normalizeLengthInput(inp.value);
                 if (linked()) {
-                  for (const s of SIDES) livePatch.set(`${prefix}-${s}`, normalized);
+                  for (const s of SIDES) {
+                    const pName = `${prefix}-${s}`;
+                    livePatch.set(pName, normalized);
+                    const peer = sideInputs[prefix][s];
+                    if (peer) {
+                      peer.value = normalized;
+                      peer.classList.toggle("is-changed", isChanged(pName));
+                    }
+                  }
                   history.push(livePatch.snapshot());
                   updateMeta();
                   syncLayoutOverlay();
-                  renderBody();
+                  refreshCoreDims();
                 } else {
                   applyProp(prop, normalized);
                   inp.classList.toggle("is-changed", isChanged(prop));
@@ -2227,7 +2513,7 @@ export function createStyleInspector(
               history.push(livePatch.snapshot());
               updateMeta();
             },
-            step: scrubStep,
+            step: getScrubStep,
             min: prefix === "padding" ? 0 : -Infinity,
           });
 
@@ -2273,7 +2559,7 @@ export function createStyleInspector(
             return p ? p.num : 0;
           },
           (nextNum) => applyBoxValue("margin", "top", nextNum, true, false),
-          scrubStep,
+          getScrubStep,
           () => {
             history.push(livePatch.snapshot());
             updateMeta();
@@ -2292,12 +2578,34 @@ export function createStyleInspector(
             return p ? p.num : 0;
           },
           (nextNum) => applyBoxValue("padding", "top", Math.max(0, nextNum), true, false),
-          scrubStep,
+          getScrubStep,
           () => {
             history.push(livePatch.snapshot());
             updateMeta();
           }
         );
+
+        bodySyncCallbacks.push(() => {
+          marginTag.textContent = `${t("marginQ", "Margin")} (${unit})`;
+          paddingTag.textContent = `${t("paddingQ", "Padding")} (${unit})`;
+          for (const prefix of ["margin", "padding"]) {
+            for (const side of SIDES) {
+              const prop = `${prefix}-${side}`;
+              const peer = sideInputs[prefix][side];
+              if (!peer) continue;
+              if (!isNodeFocused(peer)) {
+                const rawEdit = currentEditOrComputed(prop);
+                const p = parseNumeric(livePatch.getComputed(prop));
+                peer.value = rawEdit.startsWith("var(")
+                  ? rawEdit
+                  : String(p ? (unit === "rem" ? pxToRem(p.num, rootPx) : roundPx(p.num)) : 0);
+              }
+              peer.classList.toggle("is-changed", isChanged(prop));
+            }
+          }
+          refreshCoreDims();
+          bmTokenSlot.update();
+        });
 
         const diagram = el("div", { class: "rl-boxmodel" }, [
           el("div", { style: { width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center" } }, [
@@ -2376,12 +2684,18 @@ export function createStyleInspector(
             title: t(a.titleKey, a.titleFb),
             onClick: () => {
               applyProp("text-align", a.val);
-              alignBtns.forEach((x) => x.classList.toggle("is-active", x === b));
+              alignBtns.forEach((x) => x.btn.classList.toggle("is-active", x.btn === b));
             },
           });
-          alignBtns.push(b);
+          alignBtns.push({ val: a.val, btn: b });
           alignSeg.appendChild(b);
         }
+        const syncAlign = () => {
+          const nextAlign = livePatch.getComputed("text-align");
+          for (const entry of alignBtns) {
+            entry.btn.classList.toggle("is-active", nextAlign === entry.val);
+          }
+        };
 
         const fontOptions = [
           ...tokens.fontFamilyTokens.map((tok) => ({
@@ -2396,10 +2710,15 @@ export function createStyleInspector(
           () => currentEditOrComputed("font-family"),
           (tok) => {
             applyProp("font-family", tok.varRef, true);
-            renderBody();
+            syncBodyInPlace();
           },
           { limit: 1 }
         );
+
+        bodySyncCallbacks.push(() => {
+          syncAlign();
+          fontSug.update();
+        });
 
         nodes.push(
           el("div", { class: "rl-section" }, [
@@ -2445,6 +2764,13 @@ export function createStyleInspector(
           return el("div", { class: "rl-field" }, [el("span", { class: "rl-field-label", text: lbl }), inp]);
         };
 
+        bodySyncCallbacks.push(() => {
+          Object.assign(tr, parseSimpleTransform(livePatch.getComputed("transform")));
+          for (const [k, inp] of Object.entries(trInputs)) {
+            if (!isNodeFocused(inp)) inp.value = String(tr[k]);
+          }
+        });
+
         nodes.push(
           el("div", { class: "rl-section" }, [
             el("div", { class: "rl-section-head" }, [
@@ -2483,6 +2809,7 @@ export function createStyleInspector(
       clear(body);
       contrastListeners = [];
       colorFieldControllers = new Map();
+      bodySyncCallbacks = [];
       let sections = [];
       if (searchQuery) {
         sections = [...buildVisualSections(), ...buildLayoutSections(), ...buildTypeFxSections()];

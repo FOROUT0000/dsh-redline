@@ -118,12 +118,13 @@ export function installScrub(labelEl, getVal, setVal, step = 1, onCommit) {
     if (ev.button !== 0) return;
     const startX = ev.clientX;
     const startVal = Number(getVal()) || 0;
+    const stepVal = typeof step === "function" ? Number(step()) || 1 : step;
     let changed = false;
     ev.preventDefault();
     const onMove = (mEv) => {
       const mult = mEv.shiftKey ? 10 : mEv.altKey ? 0.1 : 1;
       const dx = Math.round((mEv.clientX - startX) / 2);
-      const next = Math.round((startVal + dx * step * mult) * 100) / 100;
+      const next = Math.round((startVal + dx * stepVal * mult) * 100) / 100;
       changed = true;
       setVal(next);
     };
@@ -140,6 +141,7 @@ export function installScrub(labelEl, getVal, setVal, step = 1, onCommit) {
 export function installInputScrub(inputEl, { getVal, setVal, onCommit, step = 1, min = -Infinity, max = Infinity }) {
   if (!inputEl) return;
   const DRAG_THRESHOLD = 3;
+  const resolveStep = () => (typeof step === "function" ? Number(step()) || 1 : step);
 
   inputEl.addEventListener("pointerdown", (ev) => {
     if (ev.button !== 0) return;
@@ -149,6 +151,7 @@ export function installInputScrub(inputEl, { getVal, setVal, onCommit, step = 1,
 
     const startX = ev.clientX;
     const startVal = Number(getVal()) || 0;
+    const stepVal = resolveStep();
     let scrubbing = false;
     let prevCursor = "";
 
@@ -165,7 +168,7 @@ export function installInputScrub(inputEl, { getVal, setVal, onCommit, step = 1,
       }
       const mult = mEv.shiftKey ? 10 : mEv.altKey ? 0.1 : 1;
       const dx = Math.round(rawDx / 2);
-      const rawNext = Math.round((startVal + dx * step * mult) * 100) / 100;
+      const rawNext = Math.round((startVal + dx * stepVal * mult) * 100) / 100;
       const clamped = Math.max(min, Math.min(max, rawNext));
       setVal(clamped);
     };
@@ -193,7 +196,7 @@ export function installInputScrub(inputEl, { getVal, setVal, onCommit, step = 1,
     const dir = ev.key === "ArrowUp" ? 1 : -1;
     const mult = ev.shiftKey ? 10 : ev.altKey ? 0.1 : 1;
     const cur = Number(getVal()) || 0;
-    const rawNext = Math.round((cur + dir * step * mult) * 100) / 100;
+    const rawNext = Math.round((cur + dir * resolveStep() * mult) * 100) / 100;
     const clamped = Math.max(min, Math.min(max, rawNext));
     setVal(clamped);
     if (typeof onCommit === "function") onCommit();

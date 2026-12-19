@@ -97,6 +97,8 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
   let tabOrderBtnEl = null;
   let driftUi = null;
   let lastRenderedLang = "";
+  let latestSafeFixes = [];
+  let latestDriftReport = null;
   let cancelToken = 0;
   let activeAbortController = null;
   let activeBatchRestore = null;
@@ -462,6 +464,8 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
     shellRefs = null;
     tabOrderBtnEl = null;
     driftUi = null;
+    latestSafeFixes = [];
+    latestDriftReport = null;
     lastRenderedLang = "";
   }
 
@@ -1268,11 +1272,20 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
     );
 
     const hasAlts = Array.isArray(cluster.alternatives) && cluster.alternatives.length > 1;
+    const targetSwatchDot = isColor
+      ? el("span", {
+          class: "rl-swatch-dot",
+          style: { background: target?.resolvedValue || "", display: target?.resolvedValue ? "" : "none" },
+        })
+      : null;
+    const targetDeltaEl = el("span", {
+      class: "rl-drift-delta rl-mono",
+      text: target?.deltaLabel || "",
+      style: { display: target?.deltaLabel ? "" : "none" },
+    });
     const targetRow = el("div", { class: "rl-drift-target-row" }, [
       el("span", { class: "rl-drift-arrow", text: "→", "aria-hidden": "true" }),
-      isColor && target?.resolvedValue
-        ? el("span", { class: "rl-swatch-dot", style: { background: target.resolvedValue } })
-        : null,
+      targetSwatchDot,
       hasAlts
         ? el(
             "select",
@@ -1283,14 +1296,21 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
                 const chosenName = ev.target.value;
                 const match = cluster.alternatives.find((a) => a.name === chosenName);
                 if (match) {
-                  driftTargetOverrides[cluster.id] = { kind: "root-token", ...match };
+                  const nextTarget = { kind: "root-token", ...match };
+                  driftTargetOverrides[cluster.id] = nextTarget;
+                  if (targetSwatchDot) {
+                    targetSwatchDot.style.background = nextTarget.resolvedValue || "";
+                    targetSwatchDot.style.display = nextTarget.resolvedValue ? "" : "none";
+                  }
+                  targetDeltaEl.textContent = nextTarget.deltaLabel || "";
+                  targetDeltaEl.style.display = nextTarget.deltaLabel ? "" : "none";
                   if (activeDriftPreviews.has(cluster.id)) {
                     const prev = activeDriftPreviews.get(cluster.id);
                     try { prev.revert(); } catch {}
-                    const nextRes = applyTokenDriftClusterLive(cluster, driftTargetOverrides[cluster.id]);
-                    activeDriftPreviews.set(cluster.id, { revert: nextRes.revert, cluster, target: driftTargetOverrides[cluster.id] });
+                    const nextRes = applyTokenDriftClusterLive(cluster, nextTarget);
+                    activeDriftPreviews.set(cluster.id, { revert: nextRes.revert, cluster, target: nextTarget });
                   }
-                  render();
+                  syncDriftUiInPlace();
                 }
               },
             },
@@ -1310,9 +1330,7 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
       !hasAlts && target?.name && target?.resolvedValue
         ? el("span", { class: "rl-drift-resolved rl-mono", text: target.resolvedValue })
         : null,
-      target?.deltaLabel
-        ? el("span", { class: "rl-drift-delta rl-mono", text: target.deltaLabel })
-        : null,
+      targetDeltaEl,
     ]);
 
     const canPreviewLive = Boolean(firstEl && cluster.primaryProp !== "padding");
@@ -1386,10 +1404,390 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
         ]),
       ]
     );
-    if (driftUi) {
-      driftUi.cards.set(cluster.id, { card: cardEl, checkbox: checkboxEl, previewBtn: previewBtnEl });
+    return { card: cardEl, checkbox: checkboxEl, previewBtn: previewBtnEl, clusterRef: cluster };
+  }
+
+  function reconcileChildren(parent, desiredNodes) {
+    const desiredSet = new Set(desiredNodes);
+    // Remove only nodes no longer in desiredNodes
+    for (const child of Array.from(parent.children)) {
+      if (!desiredSet.has(child)) {
+        parent.removeChild(child);
+      }
     }
-    return cardEl;
+    // Insert or reorder minimally so unchanged nodes stay mounted in-place
+    for (let i = 0; i < desiredNodes.length; i += 1) {
+      const node = desiredNodes[i];
+      const currentAtIndex = parent.children[i] || null;
+      if (currentAtIndex !== node) {
+        parent.insertBefore(node, currentAtIndex);
+      }
+    }
+  }
+
+  function buildA11yView() {
+    const tabOrderBtn = el("button", {
+      class: "rl-btn is-sm",
+      type: "button",
+      "aria-pressed": "false",
+      title: t("auditTabOrderHint", "Show numbered keyboard Tab Order arrows & focus anomalies"),
+      text: t("auditTabOrderBtn", "Tab Order"),
+      onClick: () => setTabOrderEnabled(!tabOrderOn),
+    });
+
+    const batchSafeFixBtn = el("button", {
+      class: "rl-btn is-sm",
+      type: "button",
+      title: t(
+        "auditBatchSafeFixHint",
+        "Fix all safe contrast & image CLS dimensions at once and create one grouped handoff pin"
+      ),
+      text: t("auditBatchSafeFixNone", "Safe fixes (0)"),
+      onClick: async () => {
+        const safeFixes = latestSafeFixes;
+        if (batchFixInFlight || !safeFixes.length || typeof actions.commitBatchSafeAuditFixes !== "function") return;
+        batchFixInFlight = true;
+        batchSafeFixBtn.disabled = true;
+        actions.clearHighlight?.();
+        try {
+          const firstTarget = safeFixes.find((it) => it?.element && it.fix && it.element.isConnected !== false)?.element || null;
+          const preFixShot =
+            firstTarget && store.getState().settings.screenshot !== false
+              ? await captureElementCrop(firstTarget, {
+                  apiBase,
+                  preset: store.getState().settings.capturePreset,
+                }).catch(() => null)
+              : null;
+          const applied = [];
+          const appliedItems = [];
+          const targets = [];
+          const tSet = new Set();
+          const selectors = [];
+          const sSet = new Set();
+          const sources = [];
+          const srcSet = new Set();
+          const changes = [];
+          const fixes = [];
+          const counts = { contrast: 0, imageCls: 0 };
+
+          for (const item of safeFixes) {
+            const target = item.element;
+            if (!target || !item.fix || target.isConnected === false) continue;
+            const res = applyAuditFixLive(target, item.fix);
+            if (!res.changes.length) continue;
+            const sel = item.selector || cssPath(target);
+            applied.push({ target, fix: item.fix, revert: res.revert });
+            appliedItems.push(item);
+            if (!tSet.has(target)) {
+              tSet.add(target);
+              targets.push(target);
+            }
+            if (sel && !sSet.has(sel)) {
+              sSet.add(sel);
+              selectors.push(sel);
+            }
+            const src = inspectElementSource(target, { fresh: true });
+            if (src) {
+              const key = `${src.component || ""}|${src.file || ""}|${src.line || ""}`;
+              if (!srcSet.has(key)) {
+                srcSet.add(key);
+                sources.push(src);
+              }
+            }
+            if (item.check === "contrast") counts.contrast += 1;
+            else if (item.check === "imageCls") counts.imageCls += 1;
+            const lbl = item.label || quickLabel(target);
+            for (const ch of res.changes) {
+              changes.push({
+                prop: safeFixes.length > 1 && lbl ? `${lbl} · ${ch.prop}` : ch.prop,
+                before: ch.before,
+                after: ch.after,
+              });
+            }
+            fixes.push({
+              check: String(item.check || item.fix.prop || "a11y"),
+              prop: typeof item.fix.prop === "string" ? item.fix.prop : "",
+              before: String(res.changes?.[0]?.before ?? item.fix.before ?? ""),
+              after: String(item.fix.after ?? ""),
+              selector: sel,
+            });
+          }
+
+          if (!applied.length) return;
+          const parts = [];
+          if (counts.contrast > 0) parts.push(`${counts.contrast} contrast`);
+          if (counts.imageCls > 0) parts.push(`${counts.imageCls} image CLS`);
+          const summaryLabel = parts.join(" + ") || `${applied.length} fixes`;
+          const primary = targets[0];
+          const rect = getViewportRect(primary) || primary.getBoundingClientRect();
+
+          await actions.commitBatchSafeAuditFixes({
+            targets,
+            summaryLabel,
+            count: applied.length,
+            revert: () => {
+              for (let i = applied.length - 1; i >= 0; i -= 1) {
+                try {
+                  applied[i].revert();
+                } catch {
+                  // ignore
+                }
+              }
+            },
+            reapply: () => {
+              const next = applied.map((it) => {
+                const re = applyAuditFixLive(it.target, it.fix);
+                return { target: it.target, fix: it.fix, revert: re.revert };
+              });
+              applied.length = 0;
+              applied.push(...next);
+            },
+            draft: {
+              kind: "group",
+              tag: "a11y-batch",
+              target: primary,
+              targets,
+              selector: selectors[0] || "",
+              selectors,
+              label: t("auditBatchFixLabel", "A11y Safe Fixes ({n})", { n: applied.length }),
+              component: sources[0]?.component || null,
+              source: sources[0] || null,
+              sources: sources.length > 1 ? sources : undefined,
+              comment: t(
+                "auditBatchFixComment",
+                "Applied {n} safe A11y fixes ({summary}) across {els} element(s). Persist these contrast and explicit image dimension fixes in source.",
+                { n: applied.length, summary: summaryLabel, els: targets.length }
+              ),
+              changes,
+              fixes,
+              edits: {},
+              baselineShot: primary === firstTarget ? preFixShot : null,
+              silentToast: true,
+              relX: 0.92,
+              relY: 0.14,
+              pageX: Math.round(rect.right + (window.scrollX || 0)),
+              pageY: Math.round(rect.top + (window.scrollY || 0)),
+            },
+          });
+          reconcileResolvedFindings(appliedItems);
+        } finally {
+          batchFixInFlight = false;
+          if (batchSafeFixBtn.isConnected) {
+            batchSafeFixBtn.disabled = latestSafeFixes.length === 0;
+          }
+        }
+      },
+    });
+
+    const toolsBar = el("div", { class: "rl-audit-tools" }, [tabOrderBtn, batchSafeFixBtn]);
+
+    const bpDefs = [
+      { id: "all", label: t("all", "All") },
+      { id: "mobile", label: "390px" },
+      { id: "desktop", label: "1440px" },
+      { id: "both", label: t("auditBpBoth", "Both") },
+    ];
+    const bpPills = new Map();
+    const bpBar = el(
+      "div",
+      { class: "rl-audit-bp-bar", role: "group", "aria-label": t("auditBatchGroupLabel", "Viewport Breakpoints"), style: { display: "none" } },
+      bpDefs.map((def) => {
+        const countEl = el("span", { class: "rl-tab-count", text: "0" });
+        const btn = el(
+          "button",
+          {
+            class: "rl-audit-bp-btn",
+            type: "button",
+            "aria-pressed": "false",
+            onClick: () => store.setState({ auditBpFilter: def.id }),
+          },
+          [el("span", { text: def.label }), countEl]
+        );
+        bpPills.set(def.id, { btn, countEl });
+        return btn;
+      })
+    );
+
+    const catDefs = [
+      { id: "all", label: t("all", "All") },
+      { id: "contrast", label: t("a11yAuditGroupContrast", "Contrast") },
+      { id: "ariaForms", label: t("auditTabAriaForms", "ARIA & Forms") },
+      { id: "focus", label: t("auditTabFocus", "Focus") },
+      { id: "headingOrder", label: t("auditTabHeadings", "Headings") },
+      { id: "media", label: t("auditTabMedia", "CLS / Alt") },
+      { id: "name", label: t("auditTabNames", "Names") },
+      { id: "targetSize", label: t("auditTabTarget", "Target") },
+      { id: "overflow", label: t("auditTabOverflow", "Overflow") },
+    ];
+    const catTabs = new Map();
+    const tabs = el(
+      "div",
+      { class: "rl-drawer-tabs", role: "tablist" },
+      catDefs.map((def) => {
+        const countEl = el("span", { class: "rl-tab-count", text: "0" });
+        const btn = el(
+          "button",
+          {
+            class: "rl-filter-tab",
+            type: "button",
+            role: "tab",
+            "aria-selected": "false",
+            onClick: () => store.setState({ auditFilter: def.id }),
+          },
+          [el("span", { text: def.label }), countEl]
+        );
+        catTabs.set(def.id, { btn, countEl });
+        return btn;
+      })
+    );
+
+    const bodyEl = el("div", { class: "rl-drawer-body" });
+    const cleanEmptyEl = el("div", { class: "rl-empty-state" }, [
+      svgIcon("check", 22),
+      el("div", { style: { fontWeight: "600", color: "var(--rl-text)" }, text: t("auditClean", "No issues in this category") }),
+      el("div", { style: { fontSize: "12px" }, text: t("auditCleanHint", "All scanned elements passed this check.") }),
+    ]);
+
+    const batchGroupHeaders = new Map();
+    const groupDefs = [
+      { id: "mobile", label: t("auditGroupMobile", "Mobile · 390px only"), previewWidth: 390 },
+      { id: "desktop", label: t("auditGroupDesktop", "Desktop · 1440px only"), previewWidth: null },
+      { id: "both", label: t("auditGroupBoth", "Both · 390px & 1440px"), previewWidth: null },
+    ];
+    for (const def of groupDefs) {
+      const countEl = el("span", { class: "rl-tab-count", text: "0" });
+      const previewBtn = def.previewWidth
+        ? el("button", {
+            class: "rl-audit-group-act",
+            type: "button",
+            text: t("auditPreviewMobile", "Preview 390px"),
+            onClick: () => {
+              if (store.getState().viewportWidth === 390) actions.setViewport(null);
+              else actions.setViewport(390);
+            },
+          })
+        : null;
+      const headEl = el("div", { class: `rl-audit-group-head is-${def.id}` }, [
+        el("div", { class: "rl-audit-group-title" }, [el("span", { text: def.label }), countEl]),
+        previewBtn,
+      ]);
+      batchGroupHeaders.set(def.id, { headEl, countEl, previewBtn });
+    }
+
+    return {
+      toolsBar,
+      tabOrderBtn,
+      batchSafeFixBtn,
+      bpBar,
+      bpPills,
+      tabs,
+      catTabs,
+      bodyEl,
+      cleanEmptyEl,
+      batchGroupHeaders,
+      cardCache: new Map(), // key -> { card, itemRef, isBatch }
+    };
+  }
+
+  function buildTokensView() {
+    const scoreNumEl = el("span", { class: "rl-drift-score-num rl-mono is-good", text: "100%" });
+    const rootBadgeEl = el("span", { class: "rl-drift-root-badge rl-mono", text: "" });
+    const scoreFillEl = el("div", { class: "rl-drift-score-fill is-good", style: { width: "100%" } });
+    const metaTextEl = el("span", { text: "" });
+    const selectAllBtn = el("button", {
+      type: "button",
+      class: "rl-audit-group-act",
+      text: t("tokenDriftSelectAll", "Select all"),
+      onClick: () => {
+        const clusters = latestDriftReport?.clusters || [];
+        if (selectedDriftIds.size === clusters.length) selectedDriftIds.clear();
+        else selectedDriftIds = new Set(clusters.map((c) => c.id));
+        if (!syncDriftUiInPlace()) render();
+      },
+    });
+
+    const summaryCard = el("div", { class: "rl-drift-summary", style: { display: "none" } }, [
+      el("div", { class: "rl-drift-summary-top" }, [
+        el("div", { class: "rl-drift-score-wrap" }, [
+          scoreNumEl,
+          el("span", { class: "rl-drift-score-lbl", text: t("tokenDriftScoreLabel", "Consistency") }),
+        ]),
+        rootBadgeEl,
+      ]),
+      el("div", { class: "rl-drift-score-bar" }, [scoreFillEl]),
+      el("div", { class: "rl-drift-summary-meta" }, [metaTextEl, selectAllBtn]),
+    ]);
+
+    const driftCatDefs = [
+      { id: "all", label: t("all", "All") },
+      { id: "color", label: t("tokenDriftTabColors", "Colors") },
+      { id: "radius", label: t("tokenDriftTabRadius", "Radius") },
+      { id: "spacing", label: t("tokenDriftTabSpacing", "Spacing") },
+      { id: "font", label: t("tokenDriftTabFonts", "Fonts") },
+    ];
+    const driftCatTabs = new Map();
+    const driftTabs = el(
+      "div",
+      { class: "rl-drawer-tabs", role: "tablist" },
+      driftCatDefs.map((def) => {
+        const countEl = el("span", { class: "rl-tab-count", text: "0" });
+        const btn = el(
+          "button",
+          {
+            class: "rl-filter-tab",
+            type: "button",
+            role: "tab",
+            "aria-selected": "false",
+            onClick: () => store.setState({ auditDriftFilter: def.id }),
+          },
+          [el("span", { text: def.label }), countEl]
+        );
+        driftCatTabs.set(def.id, { btn, countEl });
+        return btn;
+      })
+    );
+
+    const driftBody = el("div", { class: "rl-drawer-body" });
+    const cleanEmptyEl = el("div", { class: "rl-empty-state" }, [
+      svgIcon("check", 22),
+      el("div", { style: { fontWeight: "600", color: "var(--rl-text)" }, text: t("tokenDriftClean", "No token drift in this category") }),
+      el("div", { style: { fontSize: "12px" }, text: t("tokenDriftCleanHint", "All scanned styles align with your :root design tokens.") }),
+    ]);
+
+    const previewAllBtn = el("button", {
+      type: "button",
+      class: "rl-btn is-sm",
+      text: t("tokenDriftPreviewAll", "Preview all"),
+      onClick: () => togglePreviewAllSelected(latestDriftReport),
+    });
+    const sendPlanBtn = el("button", {
+      type: "button",
+      class: "rl-btn is-primary is-sm rl-drift-send-btn",
+      "data-testid": "token-drift-send-plan",
+      text: t("tokenDriftSendPlan", "Send Refactoring Plan ({n})", { n: 0 }),
+      onClick: () => void sendTokenDriftPlan(latestDriftReport),
+    });
+    const driftFooter = el("div", { class: "rl-drift-footer", style: { display: "none" } }, [
+      previewAllBtn,
+      sendPlanBtn,
+    ]);
+
+    return {
+      summaryCard,
+      scoreNumEl,
+      rootBadgeEl,
+      scoreFillEl,
+      metaTextEl,
+      selectAllBtn,
+      driftTabs,
+      driftCatTabs,
+      driftBody,
+      cleanEmptyEl,
+      driftFooter,
+      previewAllBtn,
+      sendPlanBtn,
+      cardCache: new Map(), // cluster.id -> { card, checkbox, previewBtn, clusterRef }
+    };
   }
 
   function ensureShell(curLang) {
@@ -1458,12 +1856,27 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
       [a11yModeBtn, tokensModeBtn]
     );
 
-    const progressSlot = el("div", { style: { display: "contents" } });
+    const progressFillEl = el("div", { class: "rl-progress-fill", style: { width: "0%" } });
+    const progressBarEl = el("div", { class: "rl-progress-bar", style: { display: "none" } }, [progressFillEl]);
+    const progressSlot = el("div", { style: { display: "contents" } }, [progressBarEl]);
+
+    const scanPhaseEl = el("div", { class: "rl-audit-phase", style: { display: "none" } });
+    const scanProgressTextEl = el("div", { class: "rl-mono", text: "" });
+    const scanMetaEl = el("div", {
+      class: "rl-mono",
+      style: { fontSize: "11px", color: "var(--rl-text-dim)", display: "none" },
+      text: "",
+    });
+    const scanStateEl = el("div", { class: "rl-empty-state" }, [scanPhaseEl, scanProgressTextEl, scanMetaEl]);
+
     const contentSlot = el("div", { style: { display: "contents" } });
     drawerEl.appendChild(head);
     drawerEl.appendChild(sectionSwitch);
     drawerEl.appendChild(progressSlot);
     drawerEl.appendChild(contentSlot);
+
+    const a11yView = buildA11yView();
+    const tokensView = buildTokensView();
 
     shellRefs = {
       titleTextEl,
@@ -1475,7 +1888,16 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
       tokensModeBtn,
       tokensCountEl,
       progressSlot,
+      progressBarEl,
+      progressFillEl,
+      scanStateEl,
+      scanPhaseEl,
+      scanProgressTextEl,
+      scanMetaEl,
       contentSlot,
+      a11yView,
+      tokensView,
+      mountedSection: "",
     };
     return shellRefs;
   }
@@ -1488,16 +1910,7 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
     }
 
     const curLang = typeof t.getLang === "function" ? t.getLang() : "";
-    const prevBody = drawerEl && typeof drawerEl.querySelector === "function" ? drawerEl.querySelector(".rl-drawer-body") : null;
-    const prevTabs = drawerEl && typeof drawerEl.querySelector === "function" ? drawerEl.querySelector(".rl-drawer-tabs") : null;
-    const savedScrollTop = prevBody ? prevBody.scrollTop || 0 : 0;
-    const savedTabsScrollLeft = prevTabs ? prevTabs.scrollLeft || 0 : 0;
-    const prevSection = drawerEl?.dataset?.auditSection || "";
-
     const shell = ensureShell(curLang);
-    clear(shell.contentSlot);
-    tabOrderBtnEl = null;
-    driftUi = null;
 
     const allFindings = state.auditFindings || [];
     const isBatch = state.auditMode === "batch";
@@ -1543,9 +1956,11 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
     };
     const visible = categoryMap[filter] || bpFiltered;
     const safeFixes = selectSafeAutoFixFindings(allFindings);
+    latestSafeFixes = safeFixes;
 
     const section = state.auditSection === "tokens" ? "tokens" : "a11y";
     const driftReport = state.auditDriftReport;
+    latestDriftReport = driftReport;
     const driftClusters = driftReport?.clusters || [];
     const driftFilter = state.auditDriftFilter || "all";
     const visibleDrift = driftFilter === "all"
@@ -1568,474 +1983,226 @@ export function createAuditDrawer(root, { store, t, actions, apiBase = "" }) {
     shell.tokensModeBtn.setAttribute("aria-selected", section === "tokens" ? "true" : "false");
     shell.tokensCountEl.textContent = String(driftClusters.length);
 
-    resetScanUiRefs();
-    clear(shell.progressSlot);
     if (state.auditScanning) {
-      const fillEl = el("div", { class: "rl-progress-fill", style: { width: `${state.auditProgress}%` } });
-      scanUi.fillEl = fillEl;
-      shell.progressSlot.appendChild(el("div", { class: "rl-progress-bar" }, [fillEl]));
-    }
-
-    const counts = state.auditBatchCounts;
-    const bpBar =
-      isBatch && counts && !state.auditScanning
-        ? el("div", { class: "rl-audit-bp-bar", role: "group", "aria-label": t("auditBatchGroupLabel", "Viewport Breakpoints") }, [
-            bpPill("all", t("all", "All"), counts.total, bpFilter),
-            bpPill("mobile", "390px", counts.mobileTotal, bpFilter, counts.mobileOnly),
-            bpPill("desktop", "1440px", counts.desktopTotal, bpFilter, counts.desktopOnly),
-            bpPill("both", t("auditBpBoth", "Both"), counts.both, bpFilter),
-          ])
-        : null;
-
-    tabOrderBtnEl = !state.auditScanning
-      ? el("button", {
-          class: `rl-btn is-sm${tabOrderOn ? " is-primary" : ""}`,
-          type: "button",
-          "aria-pressed": tabOrderOn ? "true" : "false",
-          title: t("auditTabOrderHint", "Show numbered keyboard Tab Order arrows & focus anomalies"),
-          text:
-            tabOrderOn && tabSummary
-              ? t("auditTabOrderBtnOn", "Tab Order ({n})", { n: tabSummary.total })
-              : t("auditTabOrderBtn", "Tab Order"),
-          onClick: () => setTabOrderEnabled(!tabOrderOn),
-        })
-      : null;
-
-    const toolsBar = !state.auditScanning
-      ? el("div", { class: "rl-audit-tools" }, [
-          tabOrderBtnEl,
-          (() => {
-            const batchBtn = el("button", {
-              class: `rl-btn is-sm${safeFixes.length > 0 ? " is-primary" : ""}`,
-              type: "button",
-              disabled: safeFixes.length === 0 || batchFixInFlight ? "disabled" : null,
-              title: t(
-                "auditBatchSafeFixHint",
-                "Fix all safe contrast & image CLS dimensions at once and create one grouped handoff pin"
-              ),
-              text:
-                safeFixes.length > 0
-                  ? t("auditBatchSafeFixBtn", "Apply safe fixes ({n})", { n: safeFixes.length })
-                  : t("auditBatchSafeFixNone", "Safe fixes (0)"),
-              onClick: async () => {
-                if (batchFixInFlight || !safeFixes.length || typeof actions.commitBatchSafeAuditFixes !== "function") return;
-                batchFixInFlight = true;
-                batchBtn.disabled = true;
-                actions.clearHighlight?.();
-                try {
-                  const firstTarget = safeFixes.find((it) => it?.element && it.fix && it.element.isConnected !== false)?.element || null;
-                  const preFixShot =
-                    firstTarget && store.getState().settings.screenshot !== false
-                      ? await captureElementCrop(firstTarget, {
-                          apiBase,
-                          preset: store.getState().settings.capturePreset,
-                        }).catch(() => null)
-                      : null;
-                  const applied = [];
-                  const appliedItems = [];
-                  const targets = [];
-                  const tSet = new Set();
-                  const selectors = [];
-                  const sSet = new Set();
-                  const sources = [];
-                  const srcSet = new Set();
-                  const changes = [];
-                  const fixes = [];
-                  const counts = { contrast: 0, imageCls: 0 };
-
-                  for (const item of safeFixes) {
-                    const target = item.element;
-                    if (!target || !item.fix || target.isConnected === false) continue;
-                    const res = applyAuditFixLive(target, item.fix);
-                    if (!res.changes.length) continue;
-                    const sel = item.selector || cssPath(target);
-                    applied.push({ target, fix: item.fix, revert: res.revert });
-                    appliedItems.push(item);
-                    if (!tSet.has(target)) {
-                      tSet.add(target);
-                      targets.push(target);
-                    }
-                    if (sel && !sSet.has(sel)) {
-                      sSet.add(sel);
-                      selectors.push(sel);
-                    }
-                    const src = inspectElementSource(target, { fresh: true });
-                    if (src) {
-                      const key = `${src.component || ""}|${src.file || ""}|${src.line || ""}`;
-                      if (!srcSet.has(key)) {
-                        srcSet.add(key);
-                        sources.push(src);
-                      }
-                    }
-                    if (item.check === "contrast") counts.contrast += 1;
-                    else if (item.check === "imageCls") counts.imageCls += 1;
-                    const lbl = item.label || quickLabel(target);
-                    for (const ch of res.changes) {
-                      changes.push({
-                        prop: safeFixes.length > 1 && lbl ? `${lbl} · ${ch.prop}` : ch.prop,
-                        before: ch.before,
-                        after: ch.after,
-                      });
-                    }
-                    fixes.push({
-                      check: String(item.check || item.fix.prop || "a11y"),
-                      prop: typeof item.fix.prop === "string" ? item.fix.prop : "",
-                      before: String(res.changes?.[0]?.before ?? item.fix.before ?? ""),
-                      after: String(item.fix.after ?? ""),
-                      selector: sel,
-                    });
-                  }
-
-                  if (!applied.length) return;
-                  const parts = [];
-                  if (counts.contrast > 0) parts.push(`${counts.contrast} contrast`);
-                  if (counts.imageCls > 0) parts.push(`${counts.imageCls} image CLS`);
-                  const summaryLabel = parts.join(" + ") || `${applied.length} fixes`;
-                  const primary = targets[0];
-                  const rect = getViewportRect(primary) || primary.getBoundingClientRect();
-
-                  await actions.commitBatchSafeAuditFixes({
-                    targets,
-                    summaryLabel,
-                    count: applied.length,
-                    revert: () => {
-                      for (let i = applied.length - 1; i >= 0; i -= 1) {
-                        try {
-                          applied[i].revert();
-                        } catch {
-                          // ignore
-                        }
-                      }
-                    },
-                    reapply: () => {
-                      const next = applied.map((it) => {
-                        const re = applyAuditFixLive(it.target, it.fix);
-                        return { target: it.target, fix: it.fix, revert: re.revert };
-                      });
-                      applied.length = 0;
-                      applied.push(...next);
-                    },
-                    draft: {
-                      kind: "group",
-                      tag: "a11y-batch",
-                      target: primary,
-                      targets,
-                      selector: selectors[0] || "",
-                      selectors,
-                      label: t("auditBatchFixLabel", "A11y Safe Fixes ({n})", { n: applied.length }),
-                      component: sources[0]?.component || null,
-                      source: sources[0] || null,
-                      sources: sources.length > 1 ? sources : undefined,
-                      comment: t(
-                        "auditBatchFixComment",
-                        "Applied {n} safe A11y fixes ({summary}) across {els} element(s). Persist these contrast and explicit image dimension fixes in source.",
-                        { n: applied.length, summary: summaryLabel, els: targets.length }
-                      ),
-                      changes,
-                      fixes,
-                      edits: {},
-                      baselineShot: primary === firstTarget ? preFixShot : null,
-                      silentToast: true,
-                      relX: 0.92,
-                      relY: 0.14,
-                      pageX: Math.round(rect.right + (window.scrollX || 0)),
-                      pageY: Math.round(rect.top + (window.scrollY || 0)),
-                    },
-                  });
-                  reconcileResolvedFindings(appliedItems);
-                } finally {
-                  batchFixInFlight = false;
-                  if (batchBtn.isConnected) batchBtn.disabled = false;
-                }
-              },
-            });
-            return batchBtn;
-          })(),
-        ])
-      : null;
-
-    const tabs = el("div", { class: "rl-drawer-tabs", role: "tablist" }, [
-      catTab("all", t("all", "All"), bpFiltered.length, filter),
-      catTab("contrast", t("a11yAuditGroupContrast", "Contrast"), (byCheck.contrast || []).length, filter),
-      catTab("ariaForms", t("auditTabAriaForms", "ARIA & Forms"), ariaFormsItems.length, filter),
-      catTab("focus", t("auditTabFocus", "Focus"), focusItems.length, filter),
-      catTab("headingOrder", t("auditTabHeadings", "Headings"), headingItems.length, filter),
-      catTab("media", t("auditTabMedia", "CLS / Alt"), mediaItems.length, filter),
-      catTab("name", t("auditTabNames", "Names"), nameItems.length, filter),
-      catTab("targetSize", t("auditTabTarget", "Target"), targetItems.length, filter),
-      catTab("overflow", t("auditTabOverflow", "Overflow"), overflowItems.length, filter),
-    ]);
-
-    const body = el("div", { class: "rl-drawer-body" });
-
-    if (state.auditScanning) {
-      const phaseEl = el("div", {
-        class: "rl-audit-phase",
-        text: state.auditPhase || "",
-        style: { display: state.auditPhase ? "" : "none" },
-      });
-      const progressTextEl = el("div", {
-        class: "rl-mono",
-        text: t("auditScanningProgress", "Scanning DOM… {p}%", { p: state.auditProgress }),
-      });
+      shell.progressBarEl.style.display = "";
+      shell.progressFillEl.style.width = `${state.auditProgress}%`;
       const metaText = formatScanMeta();
-      const metaEl = el("div", {
-        class: "rl-mono",
-        style: { fontSize: "11px", color: "var(--rl-text-dim)", display: metaText ? "" : "none" },
-        text: metaText,
-      });
-      scanUi.phaseEl = phaseEl;
-      scanUi.progressTextEl = progressTextEl;
-      scanUi.metaEl = metaEl;
-      scanUi.mounted = true;
-      body.appendChild(el("div", { class: "rl-empty-state" }, [phaseEl, progressTextEl, metaEl]));
-    } else if (!visible.length) {
-      body.appendChild(
-        el("div", { class: "rl-empty-state" }, [
-          svgIcon("check", 22),
-          el("div", { style: { fontWeight: "600", color: "var(--rl-text)" }, text: t("auditClean", "No issues in this category") }),
-          el("div", { style: { fontSize: "12px" }, text: t("auditCleanHint", "All scanned elements passed this check.") }),
-        ])
-      );
-    } else if (isBatch) {
-      const mobileOnly = visible.filter((f) => f.bpScope === "mobile");
-      const desktopOnly = visible.filter((f) => f.bpScope === "desktop");
-      const bothBp = visible.filter((f) => f.bpScope === "both");
-
-      const sections = [
-        {
-          id: "mobile",
-          label: t("auditGroupMobile", "Mobile · 390px only"),
-          items: mobileOnly,
-          previewWidth: 390,
-        },
-        {
-          id: "desktop",
-          label: t("auditGroupDesktop", "Desktop · 1440px only"),
-          items: desktopOnly,
-          previewWidth: null,
-        },
-        {
-          id: "both",
-          label: t("auditGroupBoth", "Both · 390px & 1440px"),
-          items: bothBp,
-          previewWidth: null,
-        },
-      ];
-
-      for (const sec of sections) {
-        if (!sec.items.length) continue;
-        body.appendChild(
-          el("div", { class: `rl-audit-group-head is-${sec.id}` }, [
-            el("div", { class: "rl-audit-group-title" }, [
-              el("span", { text: sec.label }),
-              el("span", { class: "rl-tab-count", text: String(sec.items.length) }),
-            ]),
-            sec.previewWidth
-              ? el("button", {
-                  class: "rl-audit-group-act",
-                  type: "button",
-                  text: store.getState().viewportWidth === 390
-                    ? t("auditResetViewport", "Reset 1440px")
-                    : t("auditPreviewMobile", "Preview 390px"),
-                  onClick: () => {
-                    if (store.getState().viewportWidth === 390) actions.setViewport(null);
-                    else actions.setViewport(390);
-                    render();
-                  },
-                })
-              : null,
-          ])
-        );
-        for (const item of sec.items) {
-          body.appendChild(renderFindingCard(item, true));
-        }
-      }
+      shell.scanPhaseEl.textContent = state.auditPhase || "";
+      shell.scanPhaseEl.style.display = state.auditPhase ? "" : "none";
+      shell.scanProgressTextEl.textContent = t("auditScanningProgress", "Scanning DOM… {p}%", { p: state.auditProgress });
+      shell.scanMetaEl.textContent = metaText;
+      shell.scanMetaEl.style.display = metaText ? "" : "none";
+      scanUi = {
+        mounted: true,
+        fillEl: shell.progressFillEl,
+        progressTextEl: shell.scanProgressTextEl,
+        phaseEl: shell.scanPhaseEl,
+        metaEl: shell.scanMetaEl,
+      };
     } else {
-      for (const item of visible) {
-        body.appendChild(renderFindingCard(item, false));
-      }
+      shell.progressBarEl.style.display = "none";
+      resetScanUiRefs();
     }
 
     if (section === "tokens") {
-      driftUi = { selectAllBtn: null, previewAllBtn: null, sendPlanBtn: null, cards: new Map() };
+      const tv = shell.tokensView;
+      if (shell.mountedSection !== "tokens") {
+        clear(shell.contentSlot);
+        shell.contentSlot.appendChild(tv.summaryCard);
+        shell.contentSlot.appendChild(tv.driftTabs);
+        shell.contentSlot.appendChild(tv.driftBody);
+        shell.contentSlot.appendChild(tv.driftFooter);
+        shell.mountedSection = "tokens";
+      }
+      if (drawerEl.dataset) drawerEl.dataset.auditSection = "tokens";
+      tabOrderBtnEl = null;
+
       const driftScore = driftReport?.consistencyScore ?? 100;
       const scoreTone = driftScore >= 85 ? "is-good" : driftScore >= 65 ? "is-warn" : "is-bad";
       const driftCounts = driftReport?.counts || { all: 0, color: 0, radius: 0, spacing: 0, font: 0 };
 
-      const selectAllBtn =
-        driftClusters.length > 0
-          ? el("button", {
-              type: "button",
-              class: "rl-audit-group-act",
-              text:
-                selectedDriftIds.size === driftClusters.length
-                  ? t("tokenDriftSelectNone", "Deselect all")
-                  : t("tokenDriftSelectAll", "Select all"),
-              onClick: () => {
-                if (selectedDriftIds.size === driftClusters.length) selectedDriftIds.clear();
-                else selectedDriftIds = new Set(driftClusters.map((c) => c.id));
-                if (!syncDriftUiInPlace()) render();
-              },
-            })
-          : null;
-      driftUi.selectAllBtn = selectAllBtn;
-
-      const summaryCard =
-        !state.auditScanning && driftReport
-          ? el("div", { class: "rl-drift-summary" }, [
-              el("div", { class: "rl-drift-summary-top" }, [
-                el("div", { class: "rl-drift-score-wrap" }, [
-                  el("span", { class: `rl-drift-score-num rl-mono ${scoreTone}`, text: `${driftScore}%` }),
-                  el("span", { class: "rl-drift-score-lbl", text: t("tokenDriftScoreLabel", "Consistency") }),
-                ]),
-                el("span", {
-                  class: "rl-drift-root-badge rl-mono",
-                  text: t("tokenDriftRootBadge", "{n} :root tokens", { n: driftReport.rootTokens?.total || 0 }),
-                }),
-              ]),
-              el("div", { class: "rl-drift-score-bar" }, [
-                el("div", { class: `rl-drift-score-fill ${scoreTone}`, style: { width: `${driftScore}%` } }),
-              ]),
-              el("div", { class: "rl-drift-summary-meta" }, [
-                el("span", {
-                  text: t("tokenDriftSummaryMeta", "{v} drifted values · {e} elements", {
-                    v: driftReport.driftedVariants || 0,
-                    e: driftReport.affectedElements || 0,
-                  }),
-                }),
-                selectAllBtn,
-              ]),
-            ])
-          : null;
-
-      const driftTabs = el("div", { class: "rl-drawer-tabs", role: "tablist" }, [
-        driftCatTab("all", t("all", "All"), driftCounts.all, driftFilter),
-        driftCatTab("color", t("tokenDriftTabColors", "Colors"), driftCounts.color, driftFilter),
-        driftCatTab("radius", t("tokenDriftTabRadius", "Radius"), driftCounts.radius, driftFilter),
-        driftCatTab("spacing", t("tokenDriftTabSpacing", "Spacing"), driftCounts.spacing, driftFilter),
-        driftCatTab("font", t("tokenDriftTabFonts", "Fonts"), driftCounts.font, driftFilter),
-      ]);
-
-      const driftBody = el("div", { class: "rl-drawer-body" });
-      if (state.auditScanning) {
-        driftBody.appendChild(
-          body.firstChild ||
-            el("div", { class: "rl-empty-state", text: t("auditScanningProgress", "Scanning DOM… {p}%", { p: state.auditProgress }) })
-        );
-      } else if (!visibleDrift.length) {
-        driftBody.appendChild(
-          el("div", { class: "rl-empty-state" }, [
-            svgIcon("check", 22),
-            el("div", { style: { fontWeight: "600", color: "var(--rl-text)" }, text: t("tokenDriftClean", "No token drift in this category") }),
-            el("div", { style: { fontSize: "12px" }, text: t("tokenDriftCleanHint", "All scanned styles align with your :root design tokens.") }),
-          ])
-        );
+      if (!state.auditScanning && driftReport) {
+        tv.summaryCard.style.display = "";
+        tv.scoreNumEl.className = `rl-drift-score-num rl-mono ${scoreTone}`;
+        tv.scoreNumEl.textContent = `${driftScore}%`;
+        tv.rootBadgeEl.textContent = t("tokenDriftRootBadge", "{n} :root tokens", { n: driftReport.rootTokens?.total || 0 });
+        tv.scoreFillEl.className = `rl-drift-score-fill ${scoreTone}`;
+        tv.scoreFillEl.style.width = `${driftScore}%`;
+        tv.metaTextEl.textContent = t("tokenDriftSummaryMeta", "{v} drifted values · {e} elements", {
+          v: driftReport.driftedVariants || 0,
+          e: driftReport.affectedElements || 0,
+        });
+        tv.selectAllBtn.style.display = driftClusters.length > 0 ? "" : "none";
       } else {
+        tv.summaryCard.style.display = "none";
+      }
+
+      for (const [id, tab] of tv.driftCatTabs) {
+        const active = driftFilter === id;
+        tab.btn.classList.toggle("is-active", active);
+        tab.btn.setAttribute("aria-selected", active ? "true" : "false");
+        tab.countEl.textContent = String(driftCounts[id] || 0);
+      }
+
+      if (state.auditScanning) {
+        reconcileChildren(tv.driftBody, [shell.scanStateEl]);
+      } else if (!visibleDrift.length) {
+        reconcileChildren(tv.driftBody, [tv.cleanEmptyEl]);
+      } else {
+        const desiredCards = [];
+        const activeIds = new Set();
         for (const cluster of visibleDrift) {
-          driftBody.appendChild(renderDriftClusterCard(cluster));
+          activeIds.add(cluster.id);
+          let entry = tv.cardCache.get(cluster.id);
+          if (!entry || entry.clusterRef !== cluster) {
+            entry = renderDriftClusterCard(cluster);
+            tv.cardCache.set(cluster.id, entry);
+          }
+          desiredCards.push(entry.card);
         }
+        for (const key of Array.from(tv.cardCache.keys())) {
+          if (!activeIds.has(key)) tv.cardCache.delete(key);
+        }
+        reconcileChildren(tv.driftBody, desiredCards);
       }
 
-      const selectedCount = driftClusters.filter((c) => selectedDriftIds.has(c.id)).length;
-      const previewAllBtn =
-        !state.auditScanning && driftClusters.length > 0
-          ? el("button", {
-              type: "button",
-              class: `rl-btn is-sm${activeDriftPreviews.size > 0 ? " is-primary" : ""}`,
-              disabled: selectedCount === 0 && activeDriftPreviews.size === 0 ? "disabled" : null,
-              text:
-                activeDriftPreviews.size > 0
-                  ? t("tokenDriftRevertPreview", "Revert preview")
-                  : t("tokenDriftPreviewAll", "Preview all"),
-              onClick: () => togglePreviewAllSelected(driftReport),
-            })
-          : null;
-      const sendPlanBtn =
-        !state.auditScanning && driftClusters.length > 0
-          ? el("button", {
-              type: "button",
-              class: "rl-btn is-primary is-sm rl-drift-send-btn",
-              "data-testid": "token-drift-send-plan",
-              disabled: selectedCount === 0 ? "disabled" : null,
-              text: t("tokenDriftSendPlan", "Send Refactoring Plan ({n})", { n: selectedCount }),
-              onClick: () => void sendTokenDriftPlan(driftReport),
-            })
-          : null;
-      driftUi.previewAllBtn = previewAllBtn;
-      driftUi.sendPlanBtn = sendPlanBtn;
-
-      const driftFooter =
-        previewAllBtn && sendPlanBtn
-          ? el("div", { class: "rl-drift-footer" }, [previewAllBtn, sendPlanBtn])
-          : null;
-
-      if (drawerEl.dataset) drawerEl.dataset.auditSection = "tokens";
-      if (summaryCard) shell.contentSlot.appendChild(summaryCard);
-      shell.contentSlot.appendChild(driftTabs);
-      shell.contentSlot.appendChild(driftBody);
-      if (driftFooter) shell.contentSlot.appendChild(driftFooter);
-      if (prevSection === "tokens" && !state.auditScanning) {
-        if (savedScrollTop > 0) driftBody.scrollTop = savedScrollTop;
-        if (savedTabsScrollLeft > 0) driftTabs.scrollLeft = savedTabsScrollLeft;
-      }
+      const showFooter = !state.auditScanning && driftClusters.length > 0;
+      tv.driftFooter.style.display = showFooter ? "" : "none";
+      driftUi = {
+        selectAllBtn: driftClusters.length > 0 ? tv.selectAllBtn : null,
+        previewAllBtn: showFooter ? tv.previewAllBtn : null,
+        sendPlanBtn: showFooter ? tv.sendPlanBtn : null,
+        cards: tv.cardCache,
+      };
+      syncDriftUiInPlace();
       if (tabOrderOn) scheduleTabOrderSync();
       return;
     }
 
-    if (drawerEl.dataset) drawerEl.dataset.auditSection = "a11y";
-    if (toolsBar) shell.contentSlot.appendChild(toolsBar);
-    if (bpBar) shell.contentSlot.appendChild(bpBar);
-    shell.contentSlot.appendChild(tabs);
-    shell.contentSlot.appendChild(body);
-    if (prevSection === "a11y" && !state.auditScanning) {
-      if (savedScrollTop > 0) body.scrollTop = savedScrollTop;
-      if (savedTabsScrollLeft > 0) tabs.scrollLeft = savedTabsScrollLeft;
+    // A11y & Overflow View (persistent DOM shell + keyed finding card reconciliation)
+    const av = shell.a11yView;
+    if (shell.mountedSection !== "a11y") {
+      clear(shell.contentSlot);
+      shell.contentSlot.appendChild(av.toolsBar);
+      shell.contentSlot.appendChild(av.bpBar);
+      shell.contentSlot.appendChild(av.tabs);
+      shell.contentSlot.appendChild(av.bodyEl);
+      shell.mountedSection = "a11y";
     }
+    if (drawerEl.dataset) drawerEl.dataset.auditSection = "a11y";
+    driftUi = null;
+
+    av.toolsBar.style.display = state.auditScanning ? "none" : "";
+    tabOrderBtnEl = state.auditScanning ? null : av.tabOrderBtn;
+    av.tabOrderBtn.classList.toggle("is-primary", tabOrderOn);
+    av.tabOrderBtn.setAttribute("aria-pressed", tabOrderOn ? "true" : "false");
+    av.tabOrderBtn.textContent =
+      tabOrderOn && tabSummary
+        ? t("auditTabOrderBtnOn", "Tab Order ({n})", { n: tabSummary.total })
+        : t("auditTabOrderBtn", "Tab Order");
+
+    av.batchSafeFixBtn.classList.toggle("is-primary", safeFixes.length > 0);
+    av.batchSafeFixBtn.disabled = safeFixes.length === 0 || batchFixInFlight;
+    av.batchSafeFixBtn.textContent =
+      safeFixes.length > 0
+        ? t("auditBatchSafeFixBtn", "Apply safe fixes ({n})", { n: safeFixes.length })
+        : t("auditBatchSafeFixNone", "Safe fixes (0)");
+
+    const counts = state.auditBatchCounts;
+    if (isBatch && counts && !state.auditScanning) {
+      av.bpBar.style.display = "";
+      const bpCountMap = {
+        all: String(counts.total),
+        mobile: counts.mobileOnly > 0 ? `${counts.mobileTotal} (${counts.mobileOnly}!)` : String(counts.mobileTotal),
+        desktop: counts.desktopOnly > 0 ? `${counts.desktopTotal} (${counts.desktopOnly}!)` : String(counts.desktopTotal),
+        both: String(counts.both),
+      };
+      for (const [id, pill] of av.bpPills) {
+        const active = bpFilter === id;
+        pill.btn.classList.toggle("is-active", active);
+        pill.btn.setAttribute("aria-pressed", active ? "true" : "false");
+        pill.countEl.textContent = bpCountMap[id] || "0";
+      }
+    } else {
+      av.bpBar.style.display = "none";
+    }
+
+    const catCounts = {
+      all: bpFiltered.length,
+      contrast: (byCheck.contrast || []).length,
+      ariaForms: ariaFormsItems.length,
+      focus: focusItems.length,
+      headingOrder: headingItems.length,
+      media: mediaItems.length,
+      name: nameItems.length,
+      targetSize: targetItems.length,
+      overflow: overflowItems.length,
+    };
+    for (const [id, tab] of av.catTabs) {
+      const active = filter === id;
+      tab.btn.classList.toggle("is-active", active);
+      tab.btn.setAttribute("aria-selected", active ? "true" : "false");
+      tab.countEl.textContent = String(catCounts[id] || 0);
+    }
+
+    const body = av.bodyEl;
+    const savedScrollTop = body.scrollTop;
+
+    if (state.auditScanning) {
+      reconcileChildren(body, [shell.scanStateEl]);
+    } else if (!visible.length) {
+      reconcileChildren(body, [av.cleanEmptyEl]);
+    } else {
+      const desiredNodes = [];
+      const activeKeys = new Set();
+      const getCard = (item, batchFlag) => {
+        const baseKey = findingKey(item);
+        const key = `${batchFlag ? "b" : "s"}::${baseKey}::${item.bpScope || ""}::${item.value || ""}`;
+        activeKeys.add(key);
+        let cached = av.cardCache.get(key);
+        if (!cached || cached.itemRef !== item || cached.isBatch !== batchFlag) {
+          cached = { card: renderFindingCard(item, batchFlag), itemRef: item, isBatch: batchFlag };
+          av.cardCache.set(key, cached);
+        }
+        return cached.card;
+      };
+
+      if (isBatch) {
+        const groups = [
+          { id: "mobile", items: visible.filter((f) => f.bpScope === "mobile") },
+          { id: "desktop", items: visible.filter((f) => f.bpScope === "desktop") },
+          { id: "both", items: visible.filter((f) => f.bpScope === "both") },
+        ];
+        for (const sec of groups) {
+          if (!sec.items.length) continue;
+          const hdr = av.batchGroupHeaders.get(sec.id);
+          hdr.countEl.textContent = String(sec.items.length);
+          if (hdr.previewBtn) {
+            hdr.previewBtn.textContent =
+              state.viewportWidth === 390
+                ? t("auditResetViewport", "Reset 1440px")
+                : t("auditPreviewMobile", "Preview 390px");
+          }
+          desiredNodes.push(hdr.headEl);
+          for (const item of sec.items) {
+            desiredNodes.push(getCard(item, true));
+          }
+        }
+      } else {
+        for (const item of visible) {
+          desiredNodes.push(getCard(item, false));
+        }
+      }
+
+      for (const k of Array.from(av.cardCache.keys())) {
+        if (!activeKeys.has(k)) av.cardCache.delete(k);
+      }
+      reconcileChildren(body, desiredNodes);
+    }
+
+    if (savedScrollTop > 0) body.scrollTop = savedScrollTop;
+
     if (tabOrderOn) scheduleTabOrderSync();
-  }
-
-  function driftCatTab(id, label, count, current) {
-    return el("button", {
-      class: `rl-filter-tab${current === id ? " is-active" : ""}`,
-      type: "button",
-      role: "tab",
-      "aria-selected": current === id ? "true" : "false",
-      onClick: () => store.setState({ auditDriftFilter: id }),
-    }, [
-      el("span", { text: label }),
-      el("span", { class: "rl-tab-count", text: String(count) }),
-    ]);
-  }
-
-  function bpPill(id, label, count, current, uniqueCount) {
-    const suffix = uniqueCount > 0 ? `${count} (${uniqueCount}!)` : String(count);
-    return el(
-      "button",
-      {
-        class: `rl-audit-bp-btn${current === id ? " is-active" : ""}`,
-        type: "button",
-        "aria-pressed": current === id ? "true" : "false",
-        onClick: () => store.setState({ auditBpFilter: id }),
-      },
-      [
-        el("span", { text: label }),
-        el("span", { class: "rl-tab-count", text: suffix }),
-      ]
-    );
-  }
-
-  function catTab(id, label, count, current) {
-    return el("button", {
-      class: `rl-filter-tab${current === id ? " is-active" : ""}`,
-      type: "button",
-      role: "tab",
-      "aria-selected": current === id ? "true" : "false",
-      onClick: () => store.setState({ auditFilter: id }),
-    }, [
-      el("span", { text: label }),
-      el("span", { class: "rl-tab-count", text: String(count) }),
-    ]);
   }
 
   const AUDIT_WATCH_KEYS = new Set([

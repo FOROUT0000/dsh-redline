@@ -2460,7 +2460,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       store.setState({ minimized: Boolean(rawSettings.hideToolbar) });
     }
     syncTheme();
-    refreshAllUi();
+    if (langChanged) refreshAllUi();
     return true;
   }
 

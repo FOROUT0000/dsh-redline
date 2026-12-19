@@ -23,6 +23,7 @@ const fmtPropEntries = (list) => (Array.isArray(list) ? list.map((e) => `${e.key
 export function createComposer(root, { t, lang, getSimState, getAnimationFrame, getCapturePropsDefault, getSmartContextBudget, getComponentProps, loadComponentProps, mountReproCard, onSubmit, onCancel, onRecordRepro, onInstantReplay, onCopyTrace, onHighlightSelector, onClearHighlight }) {
   let card = null;
   let activeAnchor = null;
+  let activeGroupElements = [];
   let activeInput = null;
   let cleanupDrag = null;
   let recognition = null;
@@ -39,6 +40,7 @@ export function createComposer(root, { t, lang, getSimState, getAnimationFrame, 
       card = null;
     }
     activeAnchor = null;
+    activeGroupElements = [];
     activeInput = null;
   }
 
@@ -54,6 +56,14 @@ export function createComposer(root, { t, lang, getSimState, getAnimationFrame, 
     dictating = false;
   }
 
+  function sameGroupSelection(nextGroup) {
+    if (nextGroup.length !== activeGroupElements.length) return false;
+    for (let i = 0; i < nextGroup.length; i += 1) {
+      if (nextGroup[i] !== activeGroupElements[i]) return false;
+    }
+    return true;
+  }
+
   function open({ target, groupElements = [], clickPoint, repro = null, reference = null, animationFrame = null, draftComment = "", preserveBaseline = false }) {
     const isGroup = groupElements.length >= 2;
     const anchorEl = isGroup ? groupElements[0] : target;
@@ -61,12 +71,16 @@ export function createComposer(root, { t, lang, getSimState, getAnimationFrame, 
       close();
       return;
     }
-    if (!isGroup && !repro && !animationFrame && !draftComment && card && card.isConnected && activeAnchor === anchorEl) {
+    const isSameSelection = isGroup
+      ? sameGroupSelection(groupElements)
+      : activeGroupElements.length === 0 && activeAnchor === anchorEl;
+    if (!repro && !reference && !animationFrame && !draftComment && card && card.isConnected && isSameSelection) {
       activeInput?.focus();
       return;
     }
     close();
     activeAnchor = anchorEl;
+    activeGroupElements = isGroup ? groupElements.slice() : [];
     const rawInitRect = anchorEl.getBoundingClientRect();
     const initialRect = rawInitRect && rawInitRect.width > 0 && rawInitRect.height > 0
       ? { left: rawInitRect.left, top: rawInitRect.top, width: rawInitRect.width, height: rawInitRect.height, right: rawInitRect.right, bottom: rawInitRect.bottom }
@@ -153,53 +167,91 @@ export function createComposer(root, { t, lang, getSimState, getAnimationFrame, 
 
     const propsSlot = el("div");
     if (!isGroup) body.appendChild(propsSlot);
+    let propsStripRefs = null;
 
     function renderPropsStrip() {
-      clear(propsSlot);
-      if (!detectedPropsSnap) return;
+      if (!detectedPropsSnap) {
+        if (propsStripRefs) {
+          clear(propsSlot);
+          propsStripRefs = null;
+        }
+        return;
+      }
       const propsSummary = fmtPropEntries(detectedPropsSnap.props);
       const stateSummary = fmtPropEntries(detectedPropsSnap.state);
-      if (!propsSummary && !stateSummary) return;
-      propsSlot.appendChild(
-        el("div", { class: `rl-props-strip${includePropsSnap ? "" : " is-excluded"}` }, [
+      if (!propsSummary && !stateSummary) {
+        if (propsStripRefs) {
+          clear(propsSlot);
+          propsStripRefs = null;
+        }
+        return;
+      }
+      if (!propsStripRefs) {
+        const redactBadge = el("span", {
+          class: "rl-props-redact-badge",
+          style: { display: "none" },
+        });
+        const toggleBtn = el("button", {
+          class: "rl-props-toggle",
+          type: "button",
+          "data-rl-action": "toggle-props-snap",
+          title: t("propsSnapToggleTip", "Include sanitized component props & state in handoff"),
+          onClick: () => {
+            userToggledProps = true;
+            includePropsSnap = !includePropsSnap;
+            renderPropsStrip();
+          },
+        });
+        const propsValEl = el("span");
+        const propsLineEl = el("div", { class: "rl-props-line", style: { display: "none" } }, [
+          el("span", { class: "rl-props-k", text: `${t("propsSnapProps", "props")}: ` }),
+          propsValEl,
+        ]);
+        const stateValEl = el("span");
+        const stateLineEl = el("div", { class: "rl-props-line", style: { display: "none" } }, [
+          el("span", { class: "rl-props-k", text: `${t("propsSnapState", "state")}: ` }),
+          stateValEl,
+        ]);
+        const stripEl = el("div", { class: "rl-props-strip" }, [
           el("div", { class: "rl-props-head" }, [
             el("div", { class: "rl-props-ident" }, [
               el("span", { class: "rl-props-title", text: t("propsSnapTitle", "Props / State") }),
-              detectedPropsSnap.redactedCount > 0
-                ? el("span", {
-                    class: "rl-props-redact-badge",
-                    text: t("propsSnapRedacted", "{n} redacted", { n: detectedPropsSnap.redactedCount }),
-                  })
-                : null,
+              redactBadge,
             ]),
-            el("button", {
-              class: `rl-props-toggle${includePropsSnap ? " is-on" : ""}`,
-              type: "button",
-              "data-rl-action": "toggle-props-snap",
-              "aria-pressed": includePropsSnap ? "true" : "false",
-              title: t("propsSnapToggleTip", "Include sanitized component props & state in handoff"),
-              text: includePropsSnap ? t("propsSnapOn", "Attached") : t("propsSnapOff", "Excluded"),
-              onClick: () => {
-                userToggledProps = true;
-                includePropsSnap = !includePropsSnap;
-                renderPropsStrip();
-              },
-            }),
+            toggleBtn,
           ]),
-          propsSummary
-            ? el("div", { class: "rl-props-line", title: propsSummary }, [
-                el("span", { class: "rl-props-k", text: `${t("propsSnapProps", "props")}: ` }),
-                el("span", { text: propsSummary }),
-              ])
-            : null,
-          stateSummary
-            ? el("div", { class: "rl-props-line", title: stateSummary }, [
-                el("span", { class: "rl-props-k", text: `${t("propsSnapState", "state")}: ` }),
-                el("span", { text: stateSummary }),
-              ])
-            : null,
-        ])
-      );
+          propsLineEl,
+          stateLineEl,
+        ]);
+        propsSlot.appendChild(stripEl);
+        propsStripRefs = { stripEl, redactBadge, toggleBtn, propsLineEl, propsValEl, stateLineEl, stateValEl };
+      }
+
+      propsStripRefs.stripEl.classList.toggle("is-excluded", !includePropsSnap);
+      if (detectedPropsSnap.redactedCount > 0) {
+        propsStripRefs.redactBadge.textContent = t("propsSnapRedacted", "{n} redacted", { n: detectedPropsSnap.redactedCount });
+        propsStripRefs.redactBadge.style.display = "";
+      } else {
+        propsStripRefs.redactBadge.style.display = "none";
+      }
+      propsStripRefs.toggleBtn.classList.toggle("is-on", includePropsSnap);
+      propsStripRefs.toggleBtn.setAttribute("aria-pressed", includePropsSnap ? "true" : "false");
+      propsStripRefs.toggleBtn.textContent = includePropsSnap ? t("propsSnapOn", "Attached") : t("propsSnapOff", "Excluded");
+
+      if (propsSummary) {
+        propsStripRefs.propsLineEl.title = propsSummary;
+        propsStripRefs.propsValEl.textContent = propsSummary;
+        propsStripRefs.propsLineEl.style.display = "";
+      } else {
+        propsStripRefs.propsLineEl.style.display = "none";
+      }
+      if (stateSummary) {
+        propsStripRefs.stateLineEl.title = stateSummary;
+        propsStripRefs.stateValEl.textContent = stateSummary;
+        propsStripRefs.stateLineEl.style.display = "";
+      } else {
+        propsStripRefs.stateLineEl.style.display = "none";
+      }
     }
 
     if (!isGroup && !detectedPropsSnap && typeof loadComponentProps === "function") {

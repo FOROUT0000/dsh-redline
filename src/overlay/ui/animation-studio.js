@@ -19,6 +19,9 @@ export function createAnimationStudio(root, { t, actions, onStateChange }) {
   let unbindDrag = null;
   let isScrubbing = false;
   let lastTrackSignature = "";
+  let lastPausedIcon = null;
+  let lastTelemetryKey = "";
+  let telemetryChipEls = [];
   let rowNodes = new Map();
 
   // Cached DOM refs for zero-flicker live sync
@@ -114,6 +117,7 @@ export function createAnimationStudio(root, { t, actions, onStateChange }) {
     ]);
 
     pauseIconWrap = el("span", { class: "rl-motion-icon-wrap" }, [svgIcon("pause", 13)]);
+    lastPausedIcon = false;
     pauseLabel = el("span", { text: t("motionFreeze") });
     pauseBtn = el(
       "button",
@@ -411,8 +415,11 @@ export function createAnimationStudio(root, { t, actions, onStateChange }) {
     countBadge.classList.toggle("has-items", metrics.activeCount > 0);
 
     pauseBtn.classList.toggle("is-frozen", paused);
-    clear(pauseIconWrap);
-    pauseIconWrap.appendChild(svgIcon(paused ? "play" : "pause", 13));
+    if (lastPausedIcon !== paused) {
+      lastPausedIcon = paused;
+      clear(pauseIconWrap);
+      pauseIconWrap.appendChild(svgIcon(paused ? "play" : "pause", 13));
+    }
     pauseLabel.textContent = paused ? t("motionResume") : t("motionFreeze");
 
     catchBtn.classList.toggle("is-armed", catchNext);
@@ -437,11 +444,10 @@ export function createAnimationStudio(root, { t, actions, onStateChange }) {
     }
     timeReadout.textContent = `${formatTimeMs(metrics.currentTimeMs)} / ${formatTimeMs(maxMs)} · ${metrics.progressPct}%`;
 
-    // Live mid-frame computed telemetry strip (shows transform / opacity / easing right at current frame)
+    // Live mid-frame computed telemetry strip (reuse chip nodes in-place for zero DOM churn)
     const inspectTrack = focusedTrack || tracks[0] || null;
-    clear(frameTelemetry);
+    const chips = [];
     if (inspectTrack) {
-      const chips = [];
       if (inspectTrack.easing && inspectTrack.easing !== "linear") {
         chips.push(inspectTrack.easing);
       }
@@ -451,25 +457,39 @@ export function createAnimationStudio(root, { t, actions, onStateChange }) {
         const shortTf = cf.transform.length > 34 ? `${cf.transform.slice(0, 33)}…` : cf.transform;
         chips.push(`transform: ${shortTf}`);
       }
-      if (chips.length > 0) {
-        frameTelemetry.style.display = "flex";
-        for (const c of chips.slice(0, 3)) {
-          frameTelemetry.appendChild(el("span", { class: "rl-motion-chip", text: c, title: c }));
-        }
-      } else {
+    }
+    const visibleChips = chips.slice(0, 3);
+    const telemetryKey = visibleChips.join("\u001f");
+    if (telemetryKey !== lastTelemetryKey) {
+      lastTelemetryKey = telemetryKey;
+      if (visibleChips.length === 0) {
         frameTelemetry.style.display = "none";
+      } else {
+        frameTelemetry.style.display = "flex";
+        for (let i = 0; i < visibleChips.length; i += 1) {
+          let chipEl = telemetryChipEls[i];
+          if (!chipEl) {
+            chipEl = el("span", { class: "rl-motion-chip" });
+            telemetryChipEls.push(chipEl);
+            frameTelemetry.appendChild(chipEl);
+          }
+          chipEl.textContent = visibleChips[i];
+          chipEl.title = visibleChips[i];
+          chipEl.style.display = "";
+        }
+        for (let i = visibleChips.length; i < telemetryChipEls.length; i += 1) {
+          telemetryChipEls[i].style.display = "none";
+        }
       }
-    } else {
-      frameTelemetry.style.display = "none";
     }
 
     resetBtn.disabled = !isModified && !focusedId;
 
-    // Track list reconciliation without disrupting user interaction
+    // Track list reconciliation without disrupting focus/hover on pause or track focus changes
     const sig =
       tracks.length === 0
         ? "empty"
-        : `${tracks.map((tr) => `${tr.id}:${tr.name}:${tr.selector}`).join("|")}::${focusedId || ""}::${paused ? 1 : 0}`;
+        : tracks.map((tr) => `${tr.id}:${tr.name}:${tr.selector}`).join("|");
 
     if (sig !== lastTrackSignature) {
       lastTrackSignature = sig;
@@ -491,6 +511,7 @@ export function createAnimationStudio(root, { t, actions, onStateChange }) {
       for (const track of tracks) {
         const refs = rowNodes.get(track.id);
         if (!refs) continue;
+        refs.row.classList.toggle("is-focused", focusedId === track.id);
         refs.progressFill.style.width = `${track.progressPct}%`;
         refs.timeEl.textContent = formatTrackTime(track);
         refs.stateEl.className = `rl-motion-track-state is-${track.playState}`;
@@ -544,6 +565,10 @@ export function createAnimationStudio(root, { t, actions, onStateChange }) {
     if (card) card.remove();
     card = null;
     rowNodes.clear();
+    telemetryChipEls = [];
+    lastPausedIcon = null;
+    lastTelemetryKey = "";
+    lastTrackSignature = "";
   }
 
   return {

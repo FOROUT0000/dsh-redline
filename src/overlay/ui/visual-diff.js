@@ -40,11 +40,21 @@ export function createVisualDiff(root, { store, t, actions, apiBase = "" }) {
   let beforeCorner = null;
   let afterCorner = null;
   let hudEl = null;
+  let hudTitleEl = null;
+  let hudSizeDeltaEl = null;
   let readoutEl = null;
   let deltaBadgeEl = null;
   let onionRangeEl = null;
+  let rescanBtnEl = null;
   let blinkBtnEl = null;
+  let acceptBtnEl = null;
+  let acceptLabelEl = null;
+  let followUpBtnEl = null;
+  let followUpLabelEl = null;
+  let closeBtnEl = null;
+  let segEl = null;
   let modeBtns = {};
+  let hudBuilt = false;
 
   let activeBaseline = null;
   let activeTarget = null;
@@ -357,11 +367,6 @@ export function createVisualDiff(root, { store, t, actions, apiBase = "" }) {
 
   function rebuildHudControls() {
     if (!hudEl || !activeBaseline) return;
-    clear(hudEl);
-    modeBtns = {};
-    onionRangeEl = null;
-    blinkBtnEl = null;
-
     const titleText = activeBaseline.label || activeBaseline.selector || t("diffTitle", "Visual Diff");
     const sizeDelta = lastStageRect?.sizeDelta;
     const hasSizeDelta = sizeDelta && (sizeDelta.dw !== 0 || sizeDelta.dh !== 0);
@@ -369,30 +374,32 @@ export function createVisualDiff(root, { store, t, actions, apiBase = "" }) {
       ? `${sizeDelta.dw >= 0 ? "+" : ""}${sizeDelta.dw}×${sizeDelta.dh >= 0 ? "+" : ""}${sizeDelta.dh}px`
       : "";
 
-    const seg = el("div", { class: "rl-seg-sm", role: "tablist", "aria-label": t("diffModesAria", "Comparison modes") });
     const modes = [
       { id: "split", label: t("diffModeSplit", "Split") },
       { id: "onion", label: t("diffModeOnion", "Onion") },
       { id: "diff", label: t("diffModePixel", "Diff") },
     ];
-    for (const m of modes) {
-      const btn = el("button", {
-        class: `rl-seg-btn${compareMode === m.id ? " is-active" : ""}`,
-        type: "button",
-        role: "tab",
-        "aria-selected": String(compareMode === m.id),
-        text: m.label,
-        onClick: () => setMode(m.id),
-      });
-      modeBtns[m.id] = btn;
-      seg.appendChild(btn);
-    }
 
-    readoutEl = el("span", { class: "rl-diff-readout", text: "" });
-    deltaBadgeEl = el("span", { class: "rl-diff-delta", text: "" });
+    if (!hudBuilt) {
+      clear(hudEl);
+      modeBtns = {};
 
-    const controlCluster = el("div", { class: "rl-diff-controls" });
-    if (compareMode === "onion") {
+      segEl = el("div", { class: "rl-seg-sm", role: "tablist", "aria-label": t("diffModesAria", "Comparison modes") });
+      for (const m of modes) {
+        const btn = el("button", {
+          class: "rl-seg-btn",
+          type: "button",
+          role: "tab",
+          text: m.label,
+          onClick: () => setMode(m.id),
+        });
+        modeBtns[m.id] = btn;
+        segEl.appendChild(btn);
+      }
+
+      readoutEl = el("span", { class: "rl-diff-readout", text: "" });
+      deltaBadgeEl = el("span", { class: "rl-diff-delta", text: "" });
+
       onionRangeEl = el("input", {
         class: "rl-diff-range",
         type: "range",
@@ -407,14 +414,10 @@ export function createVisualDiff(root, { store, t, actions, apiBase = "" }) {
           applyVisualState();
         },
       });
-      controlCluster.appendChild(onionRangeEl);
-      controlCluster.appendChild(readoutEl);
-    } else if (compareMode === "split") {
-      controlCluster.appendChild(readoutEl);
-    } else {
-      controlCluster.appendChild(readoutEl);
-      controlCluster.appendChild(
-        el("button", {
+
+      rescanBtnEl = el(
+        "button",
+        {
           class: "rl-icon-btn",
           type: "button",
           title: t("diffRescan", "Recalculate pixel diff"),
@@ -422,13 +425,12 @@ export function createVisualDiff(root, { store, t, actions, apiBase = "" }) {
             pixelDeltaInfo = null;
             void computeLivePixelDelta();
           },
-        }, [svgIcon("refresh", 13)])
+        },
+        [svgIcon("refresh", 13)]
       );
-    }
 
-    if (compareMode !== "diff") {
       blinkBtnEl = el("button", {
-        class: `rl-btn is-sm${blinkActive ? " is-active" : ""}`,
+        class: "rl-btn is-sm",
         type: "button",
         title: t("diffBlinkHint", "Toggle full Before snapshot (Space)"),
         text: t("diffBlink", "Before"),
@@ -437,44 +439,107 @@ export function createVisualDiff(root, { store, t, actions, apiBase = "" }) {
           applyVisualState();
         },
       });
-      controlCluster.appendChild(blinkBtnEl);
+
+      const controlCluster = el("div", { class: "rl-diff-controls" }, [
+        onionRangeEl,
+        readoutEl,
+        rescanBtnEl,
+        blinkBtnEl,
+      ]);
+
+      hudTitleEl = el("span", { class: "rl-diff-title" });
+      hudSizeDeltaEl = el("span", { class: "rl-diff-size-delta" });
+      const metaWrap = el("div", { class: "rl-diff-meta" }, [
+        hudTitleEl,
+        hudSizeDeltaEl,
+        deltaBadgeEl,
+      ]);
+
+      acceptLabelEl = el("span");
+      acceptBtnEl = el(
+        "button",
+        {
+          class: "rl-btn is-sm rl-diff-accept",
+          type: "button",
+          onClick: () => {
+            if (activeBaseline) actions.acceptBaseline(activeBaseline.id);
+          },
+        },
+        [svgIcon("check", 13), acceptLabelEl]
+      );
+
+      followUpLabelEl = el("span");
+      followUpBtnEl = el(
+        "button",
+        {
+          class: "rl-btn is-sm",
+          type: "button",
+          onClick: () => {
+            if (!activeBaseline) return;
+            const targetEl = activeTarget && activeTarget.isConnected ? activeTarget : locate(activeBaseline.selector);
+            actions.closeVisualDiff();
+            if (targetEl) actions.openComposerForTarget(targetEl, { preserveBaseline: true });
+          },
+        },
+        [svgIcon("comment", 13), followUpLabelEl]
+      );
+
+      closeBtnEl = el(
+        "button",
+        {
+          class: "rl-icon-btn",
+          type: "button",
+          onClick: () => actions.closeVisualDiff(),
+        },
+        [svgIcon("close", 14)]
+      );
+
+      const actionsWrap = el("div", { class: "rl-diff-actions" }, [
+        acceptBtnEl,
+        followUpBtnEl,
+        closeBtnEl,
+      ]);
+
+      hudEl.appendChild(metaWrap);
+      hudEl.appendChild(segEl);
+      hudEl.appendChild(controlCluster);
+      hudEl.appendChild(actionsWrap);
+      hudBuilt = true;
     }
 
-    const metaWrap = el("div", { class: "rl-diff-meta" }, [
-      el("span", { class: "rl-diff-title", title: titleText, text: titleText }),
-      sizeText ? el("span", { class: "rl-diff-size-delta", text: sizeText }) : null,
-      compareMode !== "diff" ? deltaBadgeEl : null,
-    ]);
+    hudTitleEl.title = titleText;
+    hudTitleEl.textContent = titleText;
+    hudSizeDeltaEl.textContent = sizeText;
+    hudSizeDeltaEl.style.display = sizeText ? "" : "none";
+    deltaBadgeEl.style.display = compareMode !== "diff" ? "" : "none";
 
-    const actionsWrap = el("div", { class: "rl-diff-actions" }, [
-      el("button", {
-        class: "rl-btn is-sm rl-diff-accept",
-        type: "button",
-        title: t("diffAcceptTitle", "Mark fix verified and clear baseline"),
-        onClick: () => actions.acceptBaseline(activeBaseline.id),
-      }, [svgIcon("check", 13), el("span", { text: t("diffAccept", "Accept") })]),
-      el("button", {
-        class: "rl-btn is-sm",
-        type: "button",
-        title: t("diffFollowUpTitle", "Add follow-up note on this element"),
-        onClick: () => {
-          const targetEl = activeTarget && activeTarget.isConnected ? activeTarget : locate(activeBaseline.selector);
-          actions.closeVisualDiff();
-          if (targetEl) actions.openComposerForTarget(targetEl, { preserveBaseline: true });
-        },
-      }, [svgIcon("comment", 13), el("span", { text: t("diffFollowUp", "Note") })]),
-      el("button", {
-        class: "rl-icon-btn",
-        type: "button",
-        title: `${t("close", "Close")} (Esc)`,
-        onClick: () => actions.closeVisualDiff(),
-      }, [svgIcon("close", 14)]),
-    ]);
+    segEl.setAttribute("aria-label", t("diffModesAria", "Comparison modes"));
+    for (const m of modes) {
+      const btn = modeBtns[m.id];
+      if (!btn) continue;
+      const active = compareMode === m.id;
+      btn.textContent = m.label;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", String(active));
+    }
 
-    hudEl.appendChild(metaWrap);
-    hudEl.appendChild(seg);
-    hudEl.appendChild(controlCluster);
-    hudEl.appendChild(actionsWrap);
+    onionRangeEl.style.display = compareMode === "onion" ? "" : "none";
+    onionRangeEl.value = String(Math.round(onionOpacity * 100));
+    onionRangeEl.setAttribute("aria-label", t("diffOpacityAria", "Baseline opacity"));
+
+    rescanBtnEl.style.display = compareMode === "diff" ? "" : "none";
+    rescanBtnEl.title = t("diffRescan", "Recalculate pixel diff");
+
+    blinkBtnEl.style.display = compareMode !== "diff" ? "" : "none";
+    blinkBtnEl.title = t("diffBlinkHint", "Toggle full Before snapshot (Space)");
+    blinkBtnEl.textContent = t("diffBlink", "Before");
+    blinkBtnEl.classList.toggle("is-active", blinkActive);
+
+    acceptBtnEl.title = t("diffAcceptTitle", "Mark fix verified and clear baseline");
+    acceptLabelEl.textContent = t("diffAccept", "Accept");
+    followUpBtnEl.title = t("diffFollowUpTitle", "Add follow-up note on this element");
+    followUpLabelEl.textContent = t("diffFollowUp", "Note");
+    closeBtnEl.title = `${t("close", "Close")} (Esc)`;
 
     if (lastStageRect) {
       const hudW = hudEl.offsetWidth || 440;
@@ -516,11 +581,21 @@ export function createVisualDiff(root, { store, t, actions, apiBase = "" }) {
     beforeCorner = null;
     afterCorner = null;
     hudEl = null;
+    hudTitleEl = null;
+    hudSizeDeltaEl = null;
     readoutEl = null;
     deltaBadgeEl = null;
     onionRangeEl = null;
+    rescanBtnEl = null;
     blinkBtnEl = null;
+    acceptBtnEl = null;
+    acceptLabelEl = null;
+    followUpBtnEl = null;
+    followUpLabelEl = null;
+    closeBtnEl = null;
+    segEl = null;
     modeBtns = {};
+    hudBuilt = false;
     activeBaseline = null;
     activeTarget = null;
     lastStageRect = null;
