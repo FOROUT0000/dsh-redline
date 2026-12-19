@@ -4,14 +4,114 @@ import { formatSourceSummary } from "../core/component-source.js";
 import { findBaselineForPin } from "../core/baseline-diff-meta.js";
 import { formatSimStateSummary } from "../core/state-simulator-meta.js";
 
+const LEDGER_KEYS = new Set([
+  "ledgerOpen",
+  "minimized",
+  "ledgerFilter",
+  "pins",
+  "baselines",
+  "activeDiffId",
+  "selectedPinId",
+]);
+
 export function createPinLedger(root, { store, t, actions }) {
   let drawerEl = null;
+  let headTitleEl = null;
+  let headCountEl = null;
+  let closeBtnEl = null;
+  let tabsEl = null;
+  let bodyEl = null;
+  let tabBtns = null;
+  let lastLang = "";
+  let lastFilter = "";
+  const rowByPinId = new Map();
+  const rowByBaseId = new Map();
 
   function close() {
     if (drawerEl) {
       drawerEl.remove();
       drawerEl = null;
     }
+    headTitleEl = null;
+    headCountEl = null;
+    closeBtnEl = null;
+    tabsEl = null;
+    bodyEl = null;
+    tabBtns = null;
+    lastFilter = "";
+    rowByPinId.clear();
+    rowByBaseId.clear();
+  }
+
+  function ensureShell(curLang) {
+    if (!drawerEl || !drawerEl.isConnected) {
+      drawerEl = el("aside", { class: "rl-drawer", role: "region", "aria-label": t("ledgerTitle", "Pin Ledger") });
+      root.appendChild(drawerEl);
+      headTitleEl = el("span", { text: t("ledgerTitle", "Pin Ledger") });
+      headCountEl = el("span", { class: "rl-mono", style: { fontSize: "12px", color: "var(--rl-text-dim)" } });
+      closeBtnEl = el("button", {
+        class: "rl-icon-btn",
+        type: "button",
+        title: t("close", "Close"),
+        onClick: () => store.setState({ ledgerOpen: false }),
+      }, [svgIcon("close", 15)]);
+
+      const head = el("div", { class: "rl-drawer-head" }, [
+        el("div", { class: "rl-drawer-title" }, [
+          svgIcon("ledger", 16),
+          headTitleEl,
+          headCountEl,
+        ]),
+        el("div", { class: "rl-pop-actions" }, [closeBtnEl]),
+      ]);
+
+      tabBtns = {
+        all: filterTab("all"),
+        open: filterTab("open"),
+        resolved: filterTab("resolved"),
+        baselines: filterTab("baselines"),
+      };
+      tabsEl = el("div", { class: "rl-drawer-tabs", role: "tablist" }, [
+        tabBtns.all,
+        tabBtns.open,
+        tabBtns.resolved,
+        tabBtns.baselines,
+      ]);
+
+      bodyEl = el("div", { class: "rl-drawer-body" });
+
+      drawerEl.appendChild(head);
+      drawerEl.appendChild(tabsEl);
+      drawerEl.appendChild(bodyEl);
+      lastLang = curLang;
+      return;
+    }
+
+    if (curLang !== lastLang) {
+      drawerEl.setAttribute("aria-label", t("ledgerTitle", "Pin Ledger"));
+      if (headTitleEl) headTitleEl.textContent = t("ledgerTitle", "Pin Ledger");
+      if (closeBtnEl) closeBtnEl.title = t("close", "Close");
+      lastLang = curLang;
+    }
+  }
+
+  function syncSelectionOnly(state) {
+    if (!drawerEl || !drawerEl.isConnected) return false;
+    const filter = state.ledgerFilter || "all";
+    if (filter !== lastFilter) return false;
+    if (filter === "baselines") {
+      for (const [id, rec] of rowByBaseId.entries()) {
+        const isCurrent = state.activeDiffId === id;
+        rec.item.classList.toggle("is-selected", isCurrent);
+        if (rec.cmpBtn) rec.cmpBtn.className = `rl-btn is-sm${isCurrent ? "" : " is-primary"}`;
+        if (rec.cmpText) rec.cmpText.textContent = isCurrent ? t("close", "Close") : t("diffCompare", "Compare");
+      }
+      return true;
+    }
+    for (const [id, item] of rowByPinId.entries()) {
+      item.classList.toggle("is-selected", state.selectedPinId === id);
+    }
+    return true;
   }
 
   function render() {
@@ -21,49 +121,45 @@ export function createPinLedger(root, { store, t, actions }) {
       return;
     }
 
-    if (!drawerEl) {
-      drawerEl = el("aside", { class: "rl-drawer", role: "region", "aria-label": t("ledgerTitle", "Pin Ledger") });
-      root.appendChild(drawerEl);
-    }
-
-    clear(drawerEl);
+    const curLang = typeof t.getLang === "function" ? t.getLang() : "";
+    ensureShell(curLang);
 
     const allPins = (state.pins || []).filter((p) => p.kind !== "draw");
     const openPins = allPins.filter((p) => !p.resolved);
     const resolvedPins = allPins.filter((p) => p.resolved);
     const baselines = Array.isArray(state.baselines) ? state.baselines : [];
     const filter = state.ledgerFilter || "all";
+    const filterChanged = lastFilter !== "" && lastFilter !== filter;
+    lastFilter = filter;
     const visible =
       filter === "open" ? openPins : filter === "resolved" ? resolvedPins : allPins;
 
-    const head = el("div", { class: "rl-drawer-head" }, [
-      el("div", { class: "rl-drawer-title" }, [
-        svgIcon("ledger", 16),
-        el("span", { text: t("ledgerTitle", "Pin Ledger") }),
-        el("span", { class: "rl-mono", style: { fontSize: "12px", color: "var(--rl-text-dim)" }, text: `${openPins.length}/${allPins.length}` }),
-      ]),
-      el("div", { class: "rl-pop-actions" }, [
-        el("button", {
-          class: "rl-icon-btn",
-          type: "button",
-          title: t("close", "Close"),
-          onClick: () => store.setState({ ledgerOpen: false }),
-        }, [svgIcon("close", 15)]),
-      ]),
-    ]);
+    headCountEl.textContent = `${openPins.length}/${allPins.length}`;
 
-    const tabs = el("div", { class: "rl-drawer-tabs", role: "tablist" }, [
-      filterTab("all", `${t("all", "All")} (${allPins.length})`, filter),
-      filterTab("open", `${t("open", "Open")} (${openPins.length})`, filter),
-      filterTab("resolved", `${t("resolvedStatus", "Resolved")} (${resolvedPins.length})`, filter),
-      filterTab("baselines", `${t("diffTabBaselines", "Diffs")} (${baselines.length})`, filter),
-    ]);
+    const prevTabsScrollLeft = tabsEl.scrollLeft;
+    const tabMeta = [
+      ["all", `${t("all", "All")} (${allPins.length})`],
+      ["open", `${t("open", "Open")} (${openPins.length})`],
+      ["resolved", `${t("resolvedStatus", "Resolved")} (${resolvedPins.length})`],
+      ["baselines", `${t("diffTabBaselines", "Diffs")} (${baselines.length})`],
+    ];
+    for (const [id, label] of tabMeta) {
+      const btn = tabBtns[id];
+      const active = filter === id;
+      btn.textContent = label;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", String(active));
+    }
+    tabsEl.scrollLeft = prevTabsScrollLeft;
 
-    const body = el("div", { class: "rl-drawer-body" });
+    const prevBodyScrollTop = bodyEl.scrollTop;
+    clear(bodyEl);
+    rowByPinId.clear();
+    rowByBaseId.clear();
 
     if (filter === "baselines") {
       if (!baselines.length) {
-        body.appendChild(
+        bodyEl.appendChild(
           el("div", { class: "rl-empty-state" }, [
             svgIcon("compare", 22),
             el("div", { style: { fontWeight: "600", color: "var(--rl-text)" }, text: t("diffEmptyTitle", "No saved baselines yet") }),
@@ -75,6 +171,20 @@ export function createPinLedger(root, { store, t, actions }) {
           const isCurrent = state.activeDiffId === base.id;
           const srcText = formatSourceSummary(base.source) || (base.component ? `<${base.component}>` : "");
           const capturedTime = base.capturedAt ? new Date(base.capturedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+          const cmpText = el("span", { text: isCurrent ? t("close", "Close") : t("diffCompare", "Compare") });
+          const cmpBtn = el("button", {
+            class: `rl-btn is-sm${isCurrent ? "" : " is-primary"}`,
+            type: "button",
+            onClick: () => {
+              if (store.getState().activeDiffId === base.id) {
+                actions.closeVisualDiff();
+              } else {
+                store.setState({ ledgerOpen: false });
+                actions.openVisualDiff(base.id);
+              }
+            },
+          }, [svgIcon("compare", 13), cmpText]);
+
           const item = el(
             "div",
             {
@@ -131,26 +241,16 @@ export function createPinLedger(root, { store, t, actions }) {
                   class: "rl-mono",
                   text: `${base.elWidth || base.width}×${base.elHeight || base.height}px${capturedTime ? ` · ${capturedTime}` : ""}`,
                 }),
-                el("button", {
-                  class: `rl-btn is-sm${isCurrent ? "" : " is-primary"}`,
-                  type: "button",
-                  onClick: () => {
-                    if (isCurrent) {
-                      actions.closeVisualDiff();
-                    } else {
-                      store.setState({ ledgerOpen: false });
-                      actions.openVisualDiff(base.id);
-                    }
-                  },
-                }, [svgIcon("compare", 13), el("span", { text: isCurrent ? t("close", "Close") : t("diffCompare", "Compare") })]),
+                cmpBtn,
               ]),
             ]
           );
-          body.appendChild(item);
+          rowByBaseId.set(base.id, { item, cmpBtn, cmpText });
+          bodyEl.appendChild(item);
         }
       }
     } else if (!visible.length) {
-      body.appendChild(
+      bodyEl.appendChild(
         el("div", { class: "rl-empty-state" }, [
           svgIcon("comment", 22),
           el("div", { style: { fontWeight: "600", color: "var(--rl-text)" }, text: t("ledgerEmpty", "No pins in this view") }),
@@ -278,27 +378,44 @@ export function createPinLedger(root, { store, t, actions }) {
           ]),
         ]);
 
-        body.appendChild(item);
+        rowByPinId.set(pin.id, item);
+        bodyEl.appendChild(item);
       });
     }
 
-    drawerEl.appendChild(head);
-    drawerEl.appendChild(tabs);
-    drawerEl.appendChild(body);
+    bodyEl.scrollTop = filterChanged ? 0 : prevBodyScrollTop;
   }
 
-  function filterTab(id, label, current) {
+  function filterTab(id) {
     return el("button", {
-      class: `rl-filter-tab${current === id ? " is-active" : ""}`,
+      class: "rl-filter-tab",
       type: "button",
       role: "tab",
-      "aria-selected": String(current === id),
-      text: label,
+      "aria-selected": "false",
       onClick: () => store.setState({ ledgerFilter: id }),
     });
   }
 
-  const unsub = store.subscribe(render);
+  const unsub = store.subscribe((state, changed) => {
+    if (Array.isArray(changed)) {
+      const curLang = typeof t.getLang === "function" ? t.getLang() : "";
+      const langChanged = changed.includes("settings") && curLang !== lastLang;
+      const relevant = langChanged || changed.some((k) => LEDGER_KEYS.has(k));
+      if (!relevant) return;
+
+      if (
+        !langChanged &&
+        drawerEl &&
+        drawerEl.isConnected &&
+        state.ledgerOpen &&
+        !state.minimized &&
+        changed.every((k) => k === "selectedPinId" || k === "activeDiffId")
+      ) {
+        if (syncSelectionOnly(state)) return;
+      }
+    }
+    render();
+  });
   render();
 
   return {

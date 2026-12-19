@@ -211,6 +211,8 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, apiBas
   let cleanupDrag = null;
   let fileInput = null;
   let panelRefs = null;
+  let lastPanelHasRef = null;
+  let lastPanelLang = "";
   let persistTimer = null;
   let rafScrollId = 0;
   let lastRouteKey = pageKeyOf(pageUrl());
@@ -1141,6 +1143,8 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, apiBas
       panel = null;
     }
     panelRefs = null;
+    lastPanelHasRef = null;
+    lastPanelLang = "";
   }
 
   function ensureFileInput() {
@@ -1167,15 +1171,30 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, apiBas
       return;
     }
 
-    const prevLeft = panel ? panel.style.left : "";
-    const prevTop = panel ? panel.style.top : "";
-    closePanel();
+    const reusing = Boolean(panel && panel.isConnected);
+    const prevLeft = reusing ? panel.style.left : "";
+    const prevTop = reusing ? panel.style.top : "";
+    const prevBody = reusing ? panel.querySelector(".rl-ref-body") : null;
+    const prevScrollTop = prevBody ? prevBody.scrollTop : 0;
+    const hadSameRefState = reusing && lastPanelHasRef === Boolean(ref);
 
-    panel = el("section", {
-      class: "rl-card rl-ref-panel",
-      role: "dialog",
-      "aria-label": t("refTitle", "Reference Overlay"),
-    });
+    if (cleanupDrag) {
+      cleanupDrag();
+      cleanupDrag = null;
+    }
+    panelRefs = null;
+
+    if (reusing) {
+      clear(panel);
+      panel.setAttribute("aria-label", t("refTitle", "Reference Overlay"));
+    } else {
+      if (panel) panel.remove();
+      panel = el("section", {
+        class: "rl-card rl-ref-panel",
+        role: "dialog",
+        "aria-label": t("refTitle", "Reference Overlay"),
+      });
+    }
 
     const head = el("div", { class: "rl-pop-head" }, [
       el("div", { class: "rl-pop-title-wrap" }, [
@@ -1619,7 +1638,9 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, apiBas
 
     panel.appendChild(head);
     panel.appendChild(body);
-    root.appendChild(panel);
+    if (!reusing) {
+      root.appendChild(panel);
+    }
 
     const panelW = Math.min(352, Math.max(280, window.innerWidth - 24));
     const defaultTop = window.innerWidth <= 520 ? 14 : 72;
@@ -1628,11 +1649,17 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, apiBas
     if (prevLeft && prevTop) {
       panel.style.left = prevLeft;
       panel.style.top = prevTop;
-    } else {
+    } else if (!reusing) {
       panel.style.left = `${Math.max(12, window.innerWidth - panelW - 16)}px`;
       panel.style.top = `${defaultTop}px`;
     }
 
+    if (hadSameRefState) {
+      body.scrollTop = prevScrollTop;
+    }
+
+    lastPanelHasRef = Boolean(ref);
+    lastPanelLang = typeof t.getLang === "function" ? t.getLang() : "";
     cleanupDrag = makeDraggable(panel, head);
     if (ref) syncPanelInPlace();
   }
@@ -1794,6 +1821,11 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, apiBas
         if (ref && ref.visible && fidelityState.status === "idle") {
           scheduleFidelityCompute({ forceCapture: !liveShotCache });
         }
+        const curLang = typeof t.getLang === "function" ? t.getLang() : "";
+        if (panel && panel.isConnected && Boolean(ref) === lastPanelHasRef && curLang === lastPanelLang) {
+          if (ref) syncPanelInPlace();
+          return;
+        }
       }
       renderPanel();
     }
@@ -1853,7 +1885,14 @@ export function createReferenceOverlay(root, { store, t, actions, toasts, apiBas
     clear: clearReference,
     refresh: () => {
       mountStage();
-      if (panel) renderPanel();
+      if (panel && panel.isConnected) {
+        const curLang = typeof t.getLang === "function" ? t.getLang() : "";
+        if (Boolean(ref) === lastPanelHasRef && curLang === lastPanelLang) {
+          if (ref) syncPanelInPlace();
+        } else {
+          renderPanel();
+        }
+      }
     },
     destroy() {
       unsub();

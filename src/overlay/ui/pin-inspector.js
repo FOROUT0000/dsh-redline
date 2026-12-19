@@ -10,6 +10,8 @@ import { formatSimStateSummary } from "../core/state-simulator-meta.js";
 
 export function createPinInspector(root, { store, t, actions }) {
   let card = null;
+  let activePinId = null;
+  let renderContentFn = null;
   let cleanupDrag = null;
   let previewRevert = null;
 
@@ -30,9 +32,15 @@ export function createPinInspector(root, { store, t, actions }) {
       card.remove();
       card = null;
     }
+    activePinId = null;
+    renderContentFn = null;
   }
 
   function open(pinId) {
+    if (card && card.isConnected && activePinId === pinId && renderContentFn) {
+      renderContentFn();
+      return;
+    }
     close();
     const state = store.getState();
     const pin = state.pins.find((p) => p.id === pinId);
@@ -40,12 +48,97 @@ export function createPinInspector(root, { store, t, actions }) {
 
     const target = pin.selector ? locate(pin.selector) : null;
     let editingComment = false;
+    activePinId = pinId;
 
     card = el("section", {
       class: "rl-card",
       role: "dialog",
       "aria-label": t("pinNumberLabel", "Pin #{n}", { n: pin.index || "" }),
     });
+
+    const titleEl = el("div", { class: "rl-pop-title" });
+    const subEl = el("div", { class: "rl-pop-sub" });
+    const spotlightBtn = el("button", {
+      class: "rl-icon-btn",
+      type: "button",
+      title: t("spotlight", "Toggle Focus Spotlight"),
+      onClick: () => {
+        const latest = store.getState().pins.find((p) => p.id === pinId);
+        if (!latest) return;
+        actions.toggleSpotlight(latest.id);
+        syncChrome(latest);
+      },
+    }, [svgIcon("focus", 15)]);
+
+    const duplicateBtn = el("button", {
+      class: "rl-icon-btn",
+      type: "button",
+      title: t("duplicate", "Duplicate pin"),
+      onClick: () => {
+        const latest = store.getState().pins.find((p) => p.id === pinId);
+        if (latest) actions.duplicatePin(latest.id);
+      },
+    }, [svgIcon("duplicate", 14)]);
+
+    const closeBtn = el("button", {
+      class: "rl-icon-btn",
+      type: "button",
+      title: t("close", "Close"),
+      onClick: () => {
+        close();
+        store.setState({ selectedPinId: null, spotlightPinId: null });
+      },
+    }, [svgIcon("close", 15)]);
+
+    const head = el("div", { class: "rl-pop-head" }, [
+      el("div", { class: "rl-pop-title-wrap" }, [titleEl, subEl]),
+      el("div", { class: "rl-pop-actions" }, [spotlightBtn, duplicateBtn, closeBtn]),
+    ]);
+
+    const body = el("div", { class: "rl-pop-body" });
+
+    const resolveBtnText = el("span");
+    const resolveBtn = el("button", {
+      class: "rl-btn is-sm is-primary",
+      type: "button",
+      onClick: () => {
+        const latest = store.getState().pins.find((p) => p.id === pinId);
+        if (!latest) return;
+        actions.toggleResolvePin(latest.id);
+        const updated = store.getState().pins.find((p) => p.id === pinId);
+        if (updated) syncChrome(updated);
+      },
+    }, [svgIcon("check", 13), resolveBtnText]);
+
+    const deleteBtn = el("button", {
+      class: "rl-btn is-ghost is-sm",
+      type: "button",
+      style: { color: "var(--rl-danger)" },
+      onClick: () => {
+        close();
+        actions.deletePin(pinId);
+      },
+    }, [svgIcon("trash", 13), el("span", { text: t("delete", "Delete") })]);
+
+    const foot = el("div", { class: "rl-pop-foot" }, [resolveBtn, deleteBtn]);
+
+    card.appendChild(head);
+    card.appendChild(body);
+    card.appendChild(foot);
+
+    function syncChrome(latest) {
+      const kindLabel = t(
+        latest.kind === "style" ? "pinKindStyle" : latest.kind === "group" ? "pinKindGroup" : "pinKindComment",
+        latest.kind || "comment"
+      );
+      card.setAttribute("aria-label", t("pinNumberLabel", "Pin #{n}", { n: latest.index || "" }));
+      titleEl.textContent = `#${latest.index || 1} · ${latest.label || latest.selector || t("pinWord", "Pin")}`;
+      subEl.textContent = `${kindLabel}${latest.pseudo || ""}${latest.resolved ? ` · ${t("resolvedStatus", "Resolved")}` : ""}`;
+      spotlightBtn.classList.toggle("is-active", store.getState().spotlightPinId === latest.id);
+      resolveBtn.className = `rl-btn is-sm${latest.resolved ? "" : " is-primary"}`;
+      resolveBtnText.textContent = latest.resolved ? t("reopen", "Reopen") : t("resolve", "Resolve");
+      card.classList.toggle("is-wide", Boolean(latest.repro));
+    }
 
     function renderContent() {
       if (!card) return;
@@ -54,53 +147,11 @@ export function createPinInspector(root, { store, t, actions }) {
         close();
         return;
       }
-      clear(card);
 
-      const kindLabel = t(
-        latest.kind === "style" ? "pinKindStyle" : latest.kind === "group" ? "pinKindGroup" : "pinKindComment",
-        latest.kind || "comment"
-      );
+      syncChrome(latest);
 
-      const head = el("div", { class: "rl-pop-head" }, [
-        el("div", { class: "rl-pop-title-wrap" }, [
-          el("div", {
-            class: "rl-pop-title",
-            text: `#${latest.index || 1} · ${latest.label || latest.selector || t("pinWord", "Pin")}`,
-          }),
-          el("div", {
-            class: "rl-pop-sub",
-            text: `${kindLabel}${latest.pseudo || ""}${latest.resolved ? ` · ${t("resolvedStatus", "Resolved")}` : ""}`,
-          }),
-        ]),
-        el("div", { class: "rl-pop-actions" }, [
-          el("button", {
-            class: `rl-icon-btn${store.getState().spotlightPinId === latest.id ? " is-active" : ""}`,
-            type: "button",
-            title: t("spotlight", "Toggle Focus Spotlight"),
-            onClick: () => {
-              actions.toggleSpotlight(latest.id);
-              renderContent();
-            },
-          }, [svgIcon("focus", 15)]),
-          el("button", {
-            class: "rl-icon-btn",
-            type: "button",
-            title: t("duplicate", "Duplicate pin"),
-            onClick: () => actions.duplicatePin(latest.id),
-          }, [svgIcon("duplicate", 14)]),
-          el("button", {
-            class: "rl-icon-btn",
-            type: "button",
-            title: t("close", "Close"),
-            onClick: () => {
-              close();
-              store.setState({ selectedPinId: null, spotlightPinId: null });
-            },
-          }, [svgIcon("close", 15)]),
-        ]),
-      ]);
-
-      const body = el("div", { class: "rl-pop-body" });
+      const prevScrollTop = body.scrollTop;
+      clear(body);
 
       const liveTarget = latest.selector ? locate(latest.selector) : target;
 
@@ -531,42 +582,15 @@ export function createPinInspector(root, { store, t, actions }) {
         }
       }
 
-      const foot = el("div", { class: "rl-pop-foot" }, [
-        el("button", {
-          class: `rl-btn is-sm${latest.resolved ? "" : " is-primary"}`,
-          type: "button",
-          onClick: () => {
-            actions.toggleResolvePin(latest.id);
-            renderContent();
-          },
-        }, [
-          svgIcon("check", 13),
-          el("span", { text: latest.resolved ? t("reopen", "Reopen") : t("resolve", "Resolve") }),
-        ]),
-        el("button", {
-          class: "rl-btn is-ghost is-sm",
-          type: "button",
-          style: { color: "var(--rl-danger)" },
-          onClick: () => {
-            close();
-            actions.deletePin(latest.id);
-          },
-        }, [svgIcon("trash", 13), el("span", { text: t("delete", "Delete") })]),
-      ]);
-
-      card.appendChild(head);
-      card.appendChild(body);
-      card.appendChild(foot);
-
-      if (cleanupDrag) cleanupDrag();
-      cleanupDrag = makeDraggable(card, head);
+      body.scrollTop = prevScrollTop;
     }
 
+    renderContentFn = renderContent;
     root.appendChild(card);
     renderContent();
+    cleanupDrag = makeDraggable(card, head);
 
     const hasRepro = Boolean(pin.repro);
-    if (hasRepro) card.classList.add("is-wide");
     const anchorRect = target
       ? target.getBoundingClientRect()
       : { left: 120, top: 120, right: 160, bottom: 160, width: 40, height: 40 };
@@ -587,7 +611,12 @@ export function createPinInspector(root, { store, t, actions }) {
     close,
     refresh: () => {
       const id = store.getState().selectedPinId;
-      if (card && id) open(id);
+      if (!card || !card.isConnected || !id) return;
+      if (id === activePinId && renderContentFn) {
+        renderContentFn();
+      } else {
+        open(id);
+      }
     },
     isOpen: () => Boolean(card),
   };

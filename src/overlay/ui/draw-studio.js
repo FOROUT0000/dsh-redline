@@ -346,125 +346,155 @@ export function createDrawStudio(root, { store, t, actions, apiBase = "", onSend
       root.appendChild(stepsPanel);
     }
 
-    const activeEl = root.activeElement;
-    const prevFocusedId = focusStepId || (activeEl && activeEl.dataset ? activeEl.dataset.stepId : null);
-    clear(stepsPanel);
+    if (!stepsPanel._refs) {
+      const titleEl = el("span", { class: "rl-draw-steps-title" });
+      const redactPillEl = el("span", { class: "rl-draw-redact-pill", style: { display: "none" } });
+      const head = el("div", { class: "rl-draw-steps-head" }, [titleEl, redactPillEl]);
+      const listEl = el("div", { class: "rl-draw-steps-list" });
+      const hintEl = el("div", {
+        class: "rl-draw-steps-hint",
+        text: t("drawRedactHint", "Sensitive regions will be irreversibly pixelated before sending the screenshot."),
+      });
+      stepsPanel.appendChild(head);
+      stepsPanel.appendChild(listEl);
+      stepsPanel.appendChild(hintEl);
+      stepsPanel._refs = { titleEl, redactPillEl, listEl, hintEl, rows: new Map() };
+    }
 
-    const head = el("div", { class: "rl-draw-steps-head" }, [
-      el("span", {
-        class: "rl-draw-steps-title",
-        text: steps.length > 0
-          ? t("drawStepNotesTitle", "Step Notes ({n})", { n: steps.length })
-          : t("drawRedactTitle", "Redacted Regions"),
-      }),
-      redactCount > 0
-        ? el("span", {
-            class: "rl-draw-redact-pill",
-            text: t("drawRedactCount", "{n} blurred", { n: redactCount }),
-          })
-        : null,
-    ]);
-    stepsPanel.appendChild(head);
+    const { titleEl, redactPillEl, listEl, hintEl, rows } = stepsPanel._refs;
+    titleEl.textContent =
+      steps.length > 0
+        ? t("drawStepNotesTitle", "Step Notes ({n})", { n: steps.length })
+        : t("drawRedactTitle", "Redacted Regions");
+    if (redactCount > 0) {
+      redactPillEl.style.display = "";
+      redactPillEl.textContent = t("drawRedactCount", "{n} blurred", { n: redactCount });
+    } else {
+      redactPillEl.style.display = "none";
+    }
 
     if (steps.length > 0) {
-      const list = el("div", { class: "rl-draw-steps-list" });
-      for (const st of steps) {
-        const isSel = doc.getSelectedId() === st.id;
-        const inputEl = el("input", {
-          class: "rl-draw-step-input",
-          type: "text",
-          "data-step-id": st.id,
-          value: st.note || "",
-          placeholder: t("drawStepNotePlaceholder", "Describe step #{n} for agent…", { n: st.step || 1 }),
-          onFocus: () => {
-            editingStepInput = true;
-            doc.select(st.id);
-            redraw();
-          },
-          onBlur: () => {
-            editingStepInput = false;
-          },
-          onInput: (ev) => {
-            const val = ev.target.value;
-            const current = doc.getItems().find((x) => x.id === st.id);
-            if (current) {
-              doc.update(st.id, { ...current, note: val }, false);
-              scheduleRedraw();
-            }
-          },
-          onKeydown: (ev) => {
-            ev.stopPropagation();
-            if (ev.key === "Enter" || ev.key === "Escape") {
-              ev.preventDefault();
-              inputEl.blur();
-            }
-          },
-        });
+      listEl.style.display = "";
+      hintEl.style.display = "none";
+      const activeIds = new Set(steps.map((s) => s.id));
+      for (const [id, rec] of rows) {
+        if (!activeIds.has(id)) {
+          rec.row.remove();
+          rows.delete(id);
+        }
+      }
 
-        const row = el(
-          "div",
-          {
-            class: `rl-draw-step-row${isSel ? " is-selected" : ""}`,
-            onClick: (ev) => {
-              if (ev.target.tagName === "BUTTON") return;
+      const selectedId = doc.getSelectedId();
+      const activeEl = root.activeElement;
+      for (let idx = 0; idx < steps.length; idx += 1) {
+        const st = steps[idx];
+        const isSel = selectedId === st.id;
+        let rec = rows.get(st.id);
+        if (!rec) {
+          const numEl = el("span", { class: "rl-draw-step-num" });
+          const targetEl = el("div", { class: "rl-draw-step-target", style: { display: "none" } });
+          const inputEl = el("input", {
+            class: "rl-draw-step-input",
+            type: "text",
+            "data-step-id": st.id,
+            value: st.note || "",
+            onFocus: () => {
+              editingStepInput = true;
               doc.select(st.id);
               redraw();
             },
-          },
-          [
-            el("span", {
-              class: "rl-draw-step-num",
-              style: {
-                background: st.color || "#e11d2e",
-                color: st.color === "#f5f4f0" || st.color === "#f59e0b" ? "#111216" : "#ffffff",
+            onBlur: () => {
+              editingStepInput = false;
+            },
+            onInput: (ev) => {
+              const val = ev.target.value;
+              const current = doc.getItems().find((x) => x.id === st.id);
+              if (current) {
+                doc.update(st.id, { ...current, note: val }, false);
+                scheduleRedraw();
+              }
+            },
+            onKeydown: (ev) => {
+              ev.stopPropagation();
+              if (ev.key === "Enter" || ev.key === "Escape") {
+                ev.preventDefault();
+                inputEl.blur();
+              }
+            },
+          });
+          const row = el(
+            "div",
+            {
+              class: "rl-draw-step-row",
+              onClick: (ev) => {
+                if (ev.target.tagName === "BUTTON") return;
+                doc.select(st.id);
+                redraw();
               },
-              text: String(st.step || 1),
-            }),
-            el("div", { class: "rl-draw-step-main" }, [
-              st.targetLabel || st.targetSelector
-                ? el("div", {
-                    class: "rl-draw-step-target",
-                    title: st.targetSelector || st.targetLabel,
-                    text: st.targetLabel || st.targetSelector,
-                  })
-                : null,
-              inputEl,
-            ]),
-            el(
-              "button",
-              {
-                class: "rl-icon-btn",
-                type: "button",
-                title: t("delete", "Delete"),
-                "aria-label": t("delete", "Delete"),
-                onClick: () => {
-                  doc.remove(st.id);
-                  redraw();
-                  renderBar();
-                  renderStepsPanel();
+            },
+            [
+              numEl,
+              el("div", { class: "rl-draw-step-main" }, [targetEl, inputEl]),
+              el(
+                "button",
+                {
+                  class: "rl-icon-btn",
+                  type: "button",
+                  title: t("delete", "Delete"),
+                  "aria-label": t("delete", "Delete"),
+                  onClick: () => {
+                    doc.remove(st.id);
+                    redraw();
+                    renderBar();
+                    renderStepsPanel();
+                  },
                 },
-              },
-              [svgIcon("close", 12)]
-            ),
-          ]
-        );
-        list.appendChild(row);
-      }
-      stepsPanel.appendChild(list);
+                [svgIcon("close", 12)]
+              ),
+            ]
+          );
+          rec = { row, numEl, targetEl, inputEl };
+          rows.set(st.id, rec);
+        }
 
-      if (prevFocusedId) {
-        const targetInput = stepsPanel.querySelector(`input[data-step-id="${prevFocusedId}"]`);
-        if (targetInput && typeof targetInput.focus === "function") {
-          targetInput.focus({ preventScroll: true });
+        rec.row.classList.toggle("is-selected", isSel);
+        rec.numEl.style.background = st.color || "#e11d2e";
+        rec.numEl.style.color = st.color === "#f5f4f0" || st.color === "#f59e0b" ? "#111216" : "#ffffff";
+        rec.numEl.textContent = String(st.step || 1);
+        const targetLabel = st.targetLabel || st.targetSelector || "";
+        if (targetLabel) {
+          rec.targetEl.style.display = "";
+          rec.targetEl.title = st.targetSelector || st.targetLabel;
+          rec.targetEl.textContent = targetLabel;
+        } else {
+          rec.targetEl.style.display = "none";
+        }
+        rec.inputEl.placeholder = t("drawStepNotePlaceholder", "Describe step #{n} for agent…", { n: st.step || 1 });
+        if (rec.inputEl !== activeEl && rec.inputEl.value !== (st.note || "")) {
+          rec.inputEl.value = st.note || "";
+        }
+        if (listEl.children[idx] !== rec.row) {
+          listEl.insertBefore(rec.row, listEl.children[idx] || null);
+        }
+      }
+
+      if (focusStepId) {
+        const targetRec = rows.get(focusStepId);
+        if (targetRec && typeof targetRec.inputEl.focus === "function") {
+          targetRec.inputEl.focus({ preventScroll: true });
         }
       }
     } else {
-      stepsPanel.appendChild(
-        el("div", {
-          class: "rl-draw-steps-hint",
-          text: t("drawRedactHint", "Sensitive regions will be irreversibly pixelated before sending the screenshot."),
-        })
+      listEl.style.display = "none";
+      hintEl.style.display = "";
+      hintEl.textContent = t(
+        "drawRedactHint",
+        "Sensitive regions will be irreversibly pixelated before sending the screenshot."
       );
+      if (rows.size > 0) {
+        clear(listEl);
+        rows.clear();
+      }
     }
   }
 
@@ -902,102 +932,108 @@ export function createDrawStudio(root, { store, t, actions, apiBase = "", onSend
     menu.style.top = `${Math.round(top)}px`;
   }
 
+  let barRefs = null;
+  let lastBarLang = "";
+
   function renderBar() {
     if (!bar || (magnetic && magnetic.isDragging())) return;
     syncDrawDockAttrs();
-    bar.setAttribute("aria-label", t("drawStudioAria", "Vector Drawing Studio"));
-    clear(bar);
-
+    const curLang = typeof t.getLang === "function" ? t.getLang() : "";
     const activeShapeDef = SHAPE_DEFS.find((s) => s.id === activeTool && s.id !== "stepArrow");
     const displayShapeDef = activeShapeDef || SHAPE_DEFS.find((s) => s.id === lastShape && s.id !== "stepArrow") || SHAPE_DEFS[1];
     const isShapeActive = Boolean(activeShapeDef);
 
-    const toggleSimpleTool = (toolId) => {
-      closeMenu();
-      commitTyping();
-      activeTool = activeTool === toolId ? null : toolId;
-      activeSnap = null;
-      doc.select(null);
-      redraw();
-      renderBar();
-    };
+    if (!barRefs || curLang !== lastBarLang) {
+      bar.setAttribute("aria-label", t("drawStudioAria", "Vector Drawing Studio"));
+      clear(bar);
+      lastBarLang = curLang;
 
-    const grip = el(
-      "button",
-      {
-        class: "rl-grip",
-        type: "button",
-        title: t("dragDrawDock", "Drag to move draw bar · Double-click to recenter"),
-        "aria-label": t("drawDockMoveAria", "Move drawing toolbar"),
-      },
-      [svgIcon("grip", 14)]
-    );
-    grip.addEventListener("pointerdown", (ev) => {
-      ev.preventDefault();
-      if (magnetic) magnetic.startDrag(ev, { immediate: true });
-    });
-    grip.addEventListener("dblclick", (ev) => {
-      ev.preventDefault();
-      if (magnetic) magnetic.animateDockTo("top-center");
-    });
+      const toggleSimpleTool = (toolId) => {
+        closeMenu();
+        commitTyping();
+        activeTool = activeTool === toolId ? null : toolId;
+        activeSnap = null;
+        doc.select(null);
+        redraw();
+        renderBar();
+      };
 
-    const toolGroup = el("div", { class: "rl-seg-track" });
-
-    toolGroup.appendChild(
-      el(
+      const grip = el(
         "button",
         {
-          class: `rl-tool-btn is-icon${activeTool === "stroke" ? " is-active" : ""}`,
+          class: "rl-grip",
+          type: "button",
+          title: t("dragDrawDock", "Drag to move draw bar · Double-click to recenter"),
+          "aria-label": t("drawDockMoveAria", "Move drawing toolbar"),
+        },
+        [svgIcon("grip", 14)]
+      );
+      grip.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        if (magnetic) magnetic.startDrag(ev, { immediate: true });
+      });
+      grip.addEventListener("dblclick", (ev) => {
+        ev.preventDefault();
+        if (magnetic) magnetic.animateDockTo("top-center");
+      });
+
+      const toolGroup = el("div", { class: "rl-seg-track" });
+
+      const strokeBtn = el(
+        "button",
+        {
+          class: "rl-tool-btn is-icon",
           type: "button",
           title: t("drawBrush", "Brush"),
           "aria-label": t("drawBrush", "Brush"),
           onClick: () => toggleSimpleTool("stroke"),
         },
         [svgIcon("draw", 15)]
-      )
-    );
+      );
+      toolGroup.appendChild(strokeBtn);
 
-    const shapesBtn = el(
-      "button",
-      {
-        class: `rl-tool-btn rl-tool-grouped${isShapeActive ? " is-active" : ""}`,
-        type: "button",
-        title: t("drawShapes", "Shapes"),
-        "aria-label": t("drawShapes", "Shapes"),
-        "aria-haspopup": "menu",
-        "aria-expanded": String(openMenuKind === "shapes"),
-        onClick: () => {
-          commitTyping();
-          openFlyout(
-            "shapes",
-            shapesBtn,
-            SHAPE_DEFS.map((def) => ({
-              value: def.id,
-              icon: def.icon,
-              label: t(def.labelKey, def.fallback),
-            })),
-            (picked) => {
-              if (picked !== "stepArrow") lastShape = picked;
-              activeTool = picked;
-              activeSnap = null;
-              doc.select(null);
-              redraw();
-              renderBar();
-            },
-            isShapeActive ? activeTool : activeTool === "stepArrow" ? "stepArrow" : null
-          );
-        },
-      },
-      [svgIcon(displayShapeDef.icon, 15), el("span", { class: "rl-dchev" }, [svgIcon("chevronDown", 11)])]
-    );
-    toolGroup.appendChild(shapesBtn);
-
-    // 1-click Numbered Step Arrow (links 1, 2, 3 arrows directly to structured payload notes)
-    toolGroup.appendChild(
-      el(
+      const shapeIconSlot = el("span", { style: { display: "inline-flex", alignItems: "center" } }, [
+        svgIcon(displayShapeDef.icon, 15),
+      ]);
+      const shapesBtn = el(
         "button",
         {
-          class: `rl-tool-btn is-icon${activeTool === "stepArrow" ? " is-active" : ""}`,
+          class: "rl-tool-btn rl-tool-grouped",
+          type: "button",
+          title: t("drawShapes", "Shapes"),
+          "aria-label": t("drawShapes", "Shapes"),
+          "aria-haspopup": "menu",
+          onClick: () => {
+            commitTyping();
+            const curShapeActive = SHAPE_DEFS.some((s) => s.id === activeTool && s.id !== "stepArrow");
+            openFlyout(
+              "shapes",
+              shapesBtn,
+              SHAPE_DEFS.map((def) => ({
+                value: def.id,
+                icon: def.icon,
+                label: t(def.labelKey, def.fallback),
+              })),
+              (picked) => {
+                if (picked !== "stepArrow") lastShape = picked;
+                activeTool = picked;
+                activeSnap = null;
+                doc.select(null);
+                redraw();
+                renderBar();
+              },
+              curShapeActive ? activeTool : activeTool === "stepArrow" ? "stepArrow" : null
+            );
+          },
+        },
+        [shapeIconSlot, el("span", { class: "rl-dchev" }, [svgIcon("chevronDown", 11)])]
+      );
+      toolGroup.appendChild(shapesBtn);
+
+      const stepBtn = el(
+        "button",
+        {
+          class: "rl-tool-btn is-icon",
           type: "button",
           "data-draw-tool": "stepArrow",
           title: t("drawStepArrowHint", "Numbered arrow linked to agent notes (1, 2, 3)"),
@@ -1005,84 +1041,79 @@ export function createDrawStudio(root, { store, t, actions, apiBase = "", onSend
           onClick: () => toggleSimpleTool("stepArrow"),
         },
         [svgIcon("stepArrow", 15)]
-      )
-    );
+      );
+      toolGroup.appendChild(stepBtn);
 
-    // Blur / Redact censorship tool (click to activate, chevron switches Mosaic vs Solid Blackout)
-    const redactBtn = el(
-      "button",
-      {
-        class: `rl-tool-btn rl-tool-grouped${activeTool === "redact" ? " is-active" : ""}`,
-        type: "button",
-        "data-draw-tool": "redact",
-        title: t("drawRedactToolHint", "Blur / Redact sensitive data (click element or drag box)"),
-        "aria-label": t("drawRedactTool", "Blur / Redact"),
-        "aria-haspopup": "menu",
-        "aria-expanded": String(openMenuKind === "redact"),
-        onClick: () => {
-          commitTyping();
-          if (activeTool !== "redact") {
-            closeMenu();
-            activeTool = "redact";
-            activeSnap = null;
-            doc.select(null);
-            redraw();
-            renderBar();
-          } else {
-            openFlyout(
-              "redact",
-              redactBtn,
-              [
-                { value: "mosaic", icon: "redact", label: t("drawRedactMosaic", "Blur / Mosaic") },
-                { value: "solid", icon: "rect", label: t("drawRedactSolid", "Solid Blackout") },
-              ],
-              (picked) => {
-                redactMode = picked;
-                activeTool = "redact";
-                renderBar();
-              },
-              redactMode
-            );
-          }
-        },
-      },
-      [svgIcon("redact", 15), el("span", { class: "rl-dchev" }, [svgIcon("chevronDown", 11)])]
-    );
-    toolGroup.appendChild(redactBtn);
-
-    toolGroup.appendChild(
-      el(
+      const redactBtn = el(
         "button",
         {
-          class: `rl-tool-btn is-icon${activeTool === "text" ? " is-active" : ""}`,
+          class: "rl-tool-btn rl-tool-grouped",
+          type: "button",
+          "data-draw-tool": "redact",
+          title: t("drawRedactToolHint", "Blur / Redact sensitive data (click element or drag box)"),
+          "aria-label": t("drawRedactTool", "Blur / Redact"),
+          "aria-haspopup": "menu",
+          onClick: () => {
+            commitTyping();
+            if (activeTool !== "redact") {
+              closeMenu();
+              activeTool = "redact";
+              activeSnap = null;
+              doc.select(null);
+              redraw();
+              renderBar();
+            } else {
+              openFlyout(
+                "redact",
+                redactBtn,
+                [
+                  { value: "mosaic", icon: "redact", label: t("drawRedactMosaic", "Blur / Mosaic") },
+                  { value: "solid", icon: "rect", label: t("drawRedactSolid", "Solid Blackout") },
+                ],
+                (picked) => {
+                  redactMode = picked;
+                  activeTool = "redact";
+                  renderBar();
+                },
+                redactMode
+              );
+            }
+          },
+        },
+        [svgIcon("redact", 15), el("span", { class: "rl-dchev" }, [svgIcon("chevronDown", 11)])]
+      );
+      toolGroup.appendChild(redactBtn);
+
+      const textBtn = el(
+        "button",
+        {
+          class: "rl-tool-btn is-icon",
           type: "button",
           title: t("drawText", "Text"),
           "aria-label": t("drawText", "Text"),
           onClick: () => toggleSimpleTool("text"),
         },
         [svgIcon("text", 15)]
-      )
-    );
+      );
+      toolGroup.appendChild(textBtn);
 
-    toolGroup.appendChild(
-      el(
+      const eraserBtn = el(
         "button",
         {
-          class: `rl-tool-btn is-icon${activeTool === "eraser" ? " is-active" : ""}`,
+          class: "rl-tool-btn is-icon",
           type: "button",
           title: t("drawErase", "Erase"),
           "aria-label": t("drawErase", "Erase"),
           onClick: () => toggleSimpleTool("eraser"),
         },
         [svgIcon("eraser", 15)]
-      )
-    );
+      );
+      toolGroup.appendChild(eraserBtn);
 
-    toolGroup.appendChild(
-      el(
+      const selectBtn = el(
         "button",
         {
-          class: `rl-tool-btn is-icon${activeTool === null ? " is-active" : ""}`,
+          class: "rl-tool-btn is-icon",
           type: "button",
           title: t("drawSelect", "Select & adjust points"),
           "aria-label": t("drawSelect", "Select & adjust points"),
@@ -1096,239 +1127,272 @@ export function createDrawStudio(root, { store, t, actions, apiBase = "", onSend
           },
         },
         [svgIcon("pointer", 15)]
-      )
-    );
+      );
+      toolGroup.appendChild(selectBtn);
 
-    // Smart DOM Snap Toggle
-    const snapBtn = el(
-      "button",
-      {
-        class: `rl-icon-btn${snapEnabled ? " is-snap-on" : ""}`,
-        type: "button",
-        "data-draw-snap": snapEnabled ? "on" : "off",
-        "aria-pressed": snapEnabled ? "true" : "false",
-        title: snapEnabled
-          ? t("drawSnapOnHint", "Smart DOM Snap ON (hold Alt to bypass)")
-          : t("drawSnapOffHint", "Smart DOM Snap OFF (click to enable)"),
-        "aria-label": t("drawSnapLabel", "Smart DOM Snap"),
-        onClick: () => {
-          snapEnabled = !snapEnabled;
-          if (!snapEnabled) activeSnap = null;
-          else refreshSnapTargets(true);
-          redraw();
-          renderBar();
+      const snapBtn = el(
+        "button",
+        {
+          class: "rl-icon-btn",
+          type: "button",
+          "aria-label": t("drawSnapLabel", "Smart DOM Snap"),
+          onClick: () => {
+            snapEnabled = !snapEnabled;
+            if (!snapEnabled) activeSnap = null;
+            else refreshSnapTargets(true);
+            redraw();
+            renderBar();
+          },
         },
-      },
-      [svgIcon("magnet", 15)]
-    );
+        [svgIcon("magnet", 15)]
+      );
 
-    const colorBtn = el(
-      "button",
-      {
-        class: "rl-tool-btn rl-tool-grouped",
-        type: "button",
-        title: t("drawColor", "Color"),
-        "aria-label": t("drawColor", "Color"),
-        "aria-haspopup": "menu",
-        onClick: () => {
-          openFlyout(
-            "color",
-            colorBtn,
-            DRAW_COLORS.map((c) => ({ value: c.value, color: c.value, label: t(c.labelKey, c.name) })),
-            (val) => {
-              activeColor = val;
-              if (typing) {
-                typing.color = val;
-                redraw();
-              }
-              renderBar();
-            },
-            activeColor
-          );
+      const colorDot = el("span", { class: "rl-dcolor-dot" });
+      const colorBtn = el(
+        "button",
+        {
+          class: "rl-tool-btn rl-tool-grouped",
+          type: "button",
+          title: t("drawColor", "Color"),
+          "aria-label": t("drawColor", "Color"),
+          "aria-haspopup": "menu",
+          onClick: () => {
+            openFlyout(
+              "color",
+              colorBtn,
+              DRAW_COLORS.map((c) => ({ value: c.value, color: c.value, label: t(c.labelKey, c.name) })),
+              (val) => {
+                activeColor = val;
+                if (typing) {
+                  typing.color = val;
+                  redraw();
+                }
+                renderBar();
+              },
+              activeColor
+            );
+          },
         },
-      },
-      [
-        el("span", { class: "rl-dcolor-dot", style: { background: activeColor } }),
-        el("span", { class: "rl-dchev" }, [svgIcon("chevronDown", 11)]),
-      ]
-    );
+        [colorDot, el("span", { class: "rl-dchev" }, [svgIcon("chevronDown", 11)])]
+      );
 
-    const widthBtn = el(
-      "button",
-      {
-        class: "rl-tool-btn rl-tool-grouped",
-        type: "button",
-        title: t("drawWidth", "Thickness"),
-        "aria-label": t("drawWidth", "Thickness"),
-        "aria-haspopup": "menu",
-        onClick: () => {
-          openFlyout(
-            "width",
-            widthBtn,
-            DRAW_WIDTHS.map((w) => ({ value: w.value, width: w.value, label: t(w.labelKey, w.fallback) })),
-            (val) => {
-              activeWidth = val;
-              renderBar();
-            },
-            activeWidth
-          );
+      const widthLine = el("span", { class: "rl-dwidth-line", style: { width: "16px" } });
+      const widthBtn = el(
+        "button",
+        {
+          class: "rl-tool-btn rl-tool-grouped",
+          type: "button",
+          title: t("drawWidth", "Thickness"),
+          "aria-label": t("drawWidth", "Thickness"),
+          "aria-haspopup": "menu",
+          onClick: () => {
+            openFlyout(
+              "width",
+              widthBtn,
+              DRAW_WIDTHS.map((w) => ({ value: w.value, width: w.value, label: t(w.labelKey, w.fallback) })),
+              (val) => {
+                activeWidth = val;
+                renderBar();
+              },
+              activeWidth
+            );
+          },
         },
-      },
-      [
-        el("span", { class: "rl-dwidth-line", style: { width: "16px", height: `${activeWidth}px` } }),
-        el("span", { class: "rl-dchev" }, [svgIcon("chevronDown", 11)]),
-      ]
-    );
+        [widthLine, el("span", { class: "rl-dchev" }, [svgIcon("chevronDown", 11)])]
+      );
 
-    const undoBtn = el(
-      "button",
-      {
-        class: "rl-icon-btn",
-        type: "button",
-        disabled: !doc.canUndo(),
-        title: t("drawUndo", "Undo"),
-        "aria-label": t("drawUndo", "Undo"),
-        onClick: () => {
-          closeMenu();
-          commitTyping();
-          doc.undo();
-          redraw();
-          renderBar();
-          renderStepsPanel();
+      const undoBtn = el(
+        "button",
+        {
+          class: "rl-icon-btn",
+          type: "button",
+          title: t("drawUndo", "Undo"),
+          "aria-label": t("drawUndo", "Undo"),
+          onClick: () => {
+            closeMenu();
+            commitTyping();
+            doc.undo();
+            redraw();
+            renderBar();
+            renderStepsPanel();
+          },
         },
-      },
-      [svgIcon("undo", 15)]
-    );
+        [svgIcon("undo", 15)]
+      );
 
-    const redoBtn = el(
-      "button",
-      {
-        class: "rl-icon-btn",
-        type: "button",
-        disabled: !doc.canRedo(),
-        title: t("drawRedo", "Redo"),
-        "aria-label": t("drawRedo", "Redo"),
-        onClick: () => {
-          closeMenu();
-          commitTyping();
-          doc.redo();
-          redraw();
-          renderBar();
-          renderStepsPanel();
+      const redoBtn = el(
+        "button",
+        {
+          class: "rl-icon-btn",
+          type: "button",
+          title: t("drawRedo", "Redo"),
+          "aria-label": t("drawRedo", "Redo"),
+          onClick: () => {
+            closeMenu();
+            commitTyping();
+            doc.redo();
+            redraw();
+            renderBar();
+            renderStepsPanel();
+          },
         },
-      },
-      [svgIcon("redo", 15)]
-    );
+        [svgIcon("redo", 15)]
+      );
 
-    const clearBtn = el(
-      "button",
-      {
-        class: "rl-icon-btn is-danger",
-        type: "button",
-        disabled: doc.getItems().length === 0,
-        title: t("drawClear", "Clear drawings"),
-        "aria-label": t("drawClear", "Clear drawings"),
-        onClick: () => {
-          closeMenu();
-          cancelTyping();
-          doc.clear();
-          redraw();
-          renderBar();
-          renderStepsPanel();
+      const clearBtn = el(
+        "button",
+        {
+          class: "rl-icon-btn is-danger",
+          type: "button",
+          title: t("drawClear", "Clear drawings"),
+          "aria-label": t("drawClear", "Clear drawings"),
+          onClick: () => {
+            closeMenu();
+            cancelTyping();
+            doc.clear();
+            redraw();
+            renderBar();
+            renderStepsPanel();
+          },
         },
-      },
-      [svgIcon("trash", 15)]
-    );
+        [svgIcon("trash", 15)]
+      );
 
-    const sendBtn = el(
-      "button",
-      {
-        class: "rl-btn is-primary is-sm",
-        type: "button",
-        disabled: sending || (doc.getItems().length === 0 && !typing?.text),
-        onClick: () => {
-          if (sending) return;
-          closeMenu();
-          commitTyping();
-          const items = doc.serialize();
-          doc.select(null);
-          activeSnap = null;
+      const sendBtn = el(
+        "button",
+        {
+          class: "rl-btn is-primary is-sm",
+          type: "button",
+          onClick: () => {
+            if (sending) return;
+            closeMenu();
+            commitTyping();
+            const items = doc.serialize();
+            doc.select(null);
+            activeSnap = null;
 
-          const redactions = normalizeRedactionRegions(items, {
-            scrollX: window.scrollX || 0,
-            scrollY: window.scrollY || 0,
-            width: window.innerWidth,
-            height: window.innerHeight,
-          });
-          const summary = buildSketchPayloadSummary(items);
-
-          // Render fallback opaque sketch (masks redactions even if html2canvas fails)
-          renderCanvasLayer(false);
-          const fallbackDataUrl = canvas ? canvas.toDataURL("image/png") : "";
-
-          // Render composite overlay layer (lets truly pixelated page capture shine underneath redaction frames)
-          if (redactions.length > 0) {
-            renderCanvasLayer(true);
-          }
-          const dataUrl = canvas ? canvas.toDataURL("image/png") : "";
-          renderCanvasLayer(false);
-
-          sending = true;
-          renderBar();
-          Promise.resolve(
-            onSend
-              ? onSend({
-                  items,
-                  dataUrl,
-                  fallbackDataUrl,
-                  redactions,
-                  stepNotes: summary.stepNotes,
-                  redactionCount: summary.redactionCount,
-                  comment: summary.comment,
-                  width: window.innerWidth,
-                  height: window.innerHeight,
-                })
-              : undefined
-          )
-            .catch(() => {})
-            .finally(() => {
-              sending = false;
-              renderBar();
-              renderStepsPanel();
+            const redactions = normalizeRedactionRegions(items, {
+              scrollX: window.scrollX || 0,
+              scrollY: window.scrollY || 0,
+              width: window.innerWidth,
+              height: window.innerHeight,
             });
-        },
-      },
-      [svgIcon("send", 13), el("span", { text: t("sendSketch", "Send Sketch") })]
-    );
+            const summary = buildSketchPayloadSummary(items);
 
-    const closeBtn = el(
-      "button",
-      {
-        class: "rl-icon-btn",
-        type: "button",
-        title: t("drawExit", "Exit canvas"),
-        "aria-label": t("drawExit", "Exit canvas"),
-        onClick: () => {
-          closeMenu();
-          commitTyping();
-          if (onClose) onClose();
-        },
-      },
-      [svgIcon("close", 15)]
-    );
+            renderCanvasLayer(false);
+            const fallbackDataUrl = canvas ? canvas.toDataURL("image/png") : "";
 
-    bar.appendChild(grip);
-    bar.appendChild(toolGroup);
-    bar.appendChild(el("span", { class: "rl-divider" }));
-    bar.appendChild(snapBtn);
-    bar.appendChild(colorBtn);
-    bar.appendChild(widthBtn);
-    bar.appendChild(el("span", { class: "rl-divider" }));
-    bar.appendChild(undoBtn);
-    bar.appendChild(redoBtn);
-    bar.appendChild(clearBtn);
-    bar.appendChild(sendBtn);
-    bar.appendChild(closeBtn);
+            if (redactions.length > 0) {
+              renderCanvasLayer(true);
+            }
+            const dataUrl = canvas ? canvas.toDataURL("image/png") : "";
+            renderCanvasLayer(false);
+
+            sending = true;
+            renderBar();
+            Promise.resolve(
+              onSend
+                ? onSend({
+                    items,
+                    dataUrl,
+                    fallbackDataUrl,
+                    redactions,
+                    stepNotes: summary.stepNotes,
+                    redactionCount: summary.redactionCount,
+                    comment: summary.comment,
+                    width: window.innerWidth,
+                    height: window.innerHeight,
+                  })
+                : undefined
+            )
+              .catch(() => {})
+              .finally(() => {
+                sending = false;
+                renderBar();
+                renderStepsPanel();
+              });
+          },
+        },
+        [svgIcon("send", 13), el("span", { text: t("sendSketch", "Send Sketch") })]
+      );
+
+      const closeBtn = el(
+        "button",
+        {
+          class: "rl-icon-btn",
+          type: "button",
+          title: t("drawExit", "Exit canvas"),
+          "aria-label": t("drawExit", "Exit canvas"),
+          onClick: () => {
+            closeMenu();
+            commitTyping();
+            if (onClose) onClose();
+          },
+        },
+        [svgIcon("close", 15)]
+      );
+
+      bar.appendChild(grip);
+      bar.appendChild(toolGroup);
+      bar.appendChild(el("span", { class: "rl-divider" }));
+      bar.appendChild(snapBtn);
+      bar.appendChild(colorBtn);
+      bar.appendChild(widthBtn);
+      bar.appendChild(el("span", { class: "rl-divider" }));
+      bar.appendChild(undoBtn);
+      bar.appendChild(redoBtn);
+      bar.appendChild(clearBtn);
+      bar.appendChild(sendBtn);
+      bar.appendChild(closeBtn);
+
+      barRefs = {
+        strokeBtn,
+        shapesBtn,
+        shapeIconSlot,
+        shapeIconId: displayShapeDef.icon,
+        stepBtn,
+        redactBtn,
+        textBtn,
+        eraserBtn,
+        selectBtn,
+        snapBtn,
+        colorDot,
+        widthLine,
+        undoBtn,
+        redoBtn,
+        clearBtn,
+        sendBtn,
+      };
+    }
+
+    barRefs.strokeBtn.classList.toggle("is-active", activeTool === "stroke");
+    barRefs.shapesBtn.classList.toggle("is-active", isShapeActive);
+    barRefs.shapesBtn.setAttribute("aria-expanded", String(openMenuKind === "shapes"));
+    if (barRefs.shapeIconId !== displayShapeDef.icon) {
+      barRefs.shapeIconSlot.replaceChildren(svgIcon(displayShapeDef.icon, 15));
+      barRefs.shapeIconId = displayShapeDef.icon;
+    }
+    barRefs.stepBtn.classList.toggle("is-active", activeTool === "stepArrow");
+    barRefs.redactBtn.classList.toggle("is-active", activeTool === "redact");
+    barRefs.redactBtn.setAttribute("aria-expanded", String(openMenuKind === "redact"));
+    barRefs.textBtn.classList.toggle("is-active", activeTool === "text");
+    barRefs.eraserBtn.classList.toggle("is-active", activeTool === "eraser");
+    barRefs.selectBtn.classList.toggle("is-active", activeTool === null);
+
+    barRefs.snapBtn.classList.toggle("is-snap-on", Boolean(snapEnabled));
+    barRefs.snapBtn.setAttribute("data-draw-snap", snapEnabled ? "on" : "off");
+    barRefs.snapBtn.setAttribute("aria-pressed", snapEnabled ? "true" : "false");
+    barRefs.snapBtn.title = snapEnabled
+      ? t("drawSnapOnHint", "Smart DOM Snap ON (hold Alt to bypass)")
+      : t("drawSnapOffHint", "Smart DOM Snap OFF (click to enable)");
+
+    barRefs.colorDot.style.background = activeColor;
+    barRefs.widthLine.style.height = `${activeWidth}px`;
+
+    barRefs.undoBtn.disabled = !doc.canUndo();
+    barRefs.redoBtn.disabled = !doc.canRedo();
+    barRefs.clearBtn.disabled = doc.getItems().length === 0;
+    barRefs.sendBtn.disabled = sending || (doc.getItems().length === 0 && !typing?.text);
 
     if (canvas) {
       canvas.style.cursor = activeTool === null ? "default" : activeTool === "text" ? "text" : "crosshair";
@@ -1493,6 +1557,8 @@ export function createDrawStudio(root, { store, t, actions, apiBase = "", onSend
       barWrap = null;
       barInner = null;
       bar = null;
+      barRefs = null;
+      lastBarLang = "";
     }
     if (stepsPanel) {
       stepsPanel.remove();
@@ -1513,7 +1579,7 @@ export function createDrawStudio(root, { store, t, actions, apiBase = "", onSend
   const unsub = store.subscribe((st, changed) => {
     if (changed.includes("mode") || changed.includes("minimized")) {
       if (st.mode === "draw" && !st.minimized) open();
-      else close();
+      else if (barWrap || isEditing) close();
       return;
     }
     if (changed.includes("pinsHidden")) {
@@ -1522,7 +1588,8 @@ export function createDrawStudio(root, { store, t, actions, apiBase = "", onSend
     }
     if (changed.includes("settings") && barWrap) {
       syncDrawDockAttrs();
-      renderBar();
+      const curLang = typeof t.getLang === "function" ? t.getLang() : "";
+      if (curLang !== lastBarLang) renderBar();
     }
   });
 

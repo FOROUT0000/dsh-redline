@@ -47,6 +47,9 @@ export function createDock(root, { store, t, actions }) {
   let hudRefs = null;
   let dockRecTimerEl = null;
   let lastDockRenderKey = "";
+  let lastRibbonKey = "";
+  let lastVpKey = "";
+  let lastMoreKey = "";
   let lastResolvedTier = "";
   let lastLayoutVw = 0;
   let destroyed = false;
@@ -64,6 +67,7 @@ export function createDock(root, { store, t, actions }) {
   }
 
   function closeVpMenu() {
+    lastVpKey = "";
     if (vpMenu) {
       vpMenu.remove();
       vpMenu = null;
@@ -71,6 +75,7 @@ export function createDock(root, { store, t, actions }) {
   }
 
   function closeMoreMenu() {
+    lastMoreKey = "";
     if (moreMenu) {
       moreMenu.remove();
       moreMenu = null;
@@ -81,6 +86,21 @@ export function createDock(root, { store, t, actions }) {
     closeVpMenu();
     closeMoreMenu();
   }
+
+  function positionMenu(menu, pos, isTop) {
+    menu.style.width = `${pos.width}px`;
+    menu.style.left = `${pos.left}px`;
+    menu.style.top = isTop ? `${pos.top}px` : "";
+    menu.style.bottom = isTop ? "" : `${pos.bottom}px`;
+  }
+
+  const pf = (id) => {
+    if (!id) return {};
+    const fn = () => actions.prefetchChunk?.(id);
+    return { onPointerenter: fn, onFocus: fn };
+  };
+
+  const themeIconOf = (theme) => (theme === "light" ? "themeLight" : theme === "hc" ? "themeHc" : "themeDark");
 
   const magnetic = createMagneticDockController(root, {
     wrap,
@@ -236,17 +256,24 @@ export function createDock(root, { store, t, actions }) {
         progressFill,
       };
       ribbonSlot.appendChild(hud);
+      lastRibbonKey = "";
       updateReproHudInPlace(state);
       return;
     }
 
     hudRefs = null;
-    clear(ribbonSlot);
-    if (state.viewportMenuOpen || state.moreMenuOpen) return;
+    if (state.viewportMenuOpen || state.moreMenuOpen) {
+      if (lastRibbonKey || ribbonSlot.childElementCount) {
+        clear(ribbonSlot);
+        lastRibbonKey = "";
+      }
+      return;
+    }
 
     let tag = "";
     let hint = "";
     let extraBtn = null;
+    let extraKey = "";
 
     if (mode === "repro-pick") {
       tag = t("modeReproPick", "Attach Repro");
@@ -267,6 +294,7 @@ export function createDock(root, { store, t, actions }) {
       tag = `${t("modeGroup", "Group")} (${groupSelection.length})`;
       hint = t("hintGroup", "Select multiple elements, then annotate them together");
       if (groupSelection.length >= 2) {
+        extraKey = `g:${groupSelection.length}`;
         extraBtn = el("button", {
           class: "rl-ribbon-action is-primary",
           type: "button",
@@ -296,6 +324,7 @@ export function createDock(root, { store, t, actions }) {
         : ms.catchNext
           ? t("motionRibbonCatchHint", "Trigger a tooltip, modal or transition to auto-freeze mid-frame")
           : t("motionRibbonSlowHint", "Page animations running at {rate} · Press M for scrubber", { rate: rateLabel });
+      extraKey = "m";
       extraBtn = el("button", {
         class: "rl-ribbon-action is-primary",
         type: "button",
@@ -314,6 +343,7 @@ export function createDock(root, { store, t, actions }) {
       }
       tag = t("simRibbonTag", "State Sim");
       hint = parts.join(" · ");
+      extraKey = "s";
       extraBtn = el("button", {
         class: "rl-ribbon-action",
         type: "button",
@@ -321,15 +351,25 @@ export function createDock(root, { store, t, actions }) {
         onClick: () => actions.resetAllSimulations(),
       });
     } else {
+      if (lastRibbonKey || ribbonSlot.childElementCount) {
+        clear(ribbonSlot);
+        lastRibbonKey = "";
+      }
       return;
     }
+
+    const hasEsc = mode !== "idle" || rulerOn;
+    const rKey = `${tag}\0${hint}\0${extraKey}\0${hasEsc ? 1 : 0}`;
+    if (rKey === lastRibbonKey && ribbonSlot.childElementCount > 0) return;
+    lastRibbonKey = rKey;
+    clear(ribbonSlot);
 
     const bar = el("div", { class: "rl-ribbon" }, [
       el("span", { class: "rl-ribbon-tag", text: tag }),
       el("span", { class: "rl-ribbon-sep", text: "·" }),
       el("span", { class: "rl-ribbon-hint", text: hint }),
       extraBtn,
-      mode !== "idle" || rulerOn
+      hasEsc
         ? el("button", {
             class: "rl-ribbon-action",
             type: "button",
@@ -342,19 +382,83 @@ export function createDock(root, { store, t, actions }) {
   }
 
   function renderVpMenu(state) {
-    closeVpMenu();
-    if (!state.viewportMenuOpen || !vpAnchorBtn || magnetic.isDragging()) return;
+    if (!state.viewportMenuOpen || !vpAnchorBtn || magnetic.isDragging()) {
+      closeVpMenu();
+      return;
+    }
     const rect = vpAnchorBtn.getBoundingClientRect();
     const isTop = state.settings.dock.startsWith("top");
     const env = state.envSim || { colorScheme: "auto", zoom: 1, textSpacing: false, reducedMotion: false };
     const reflow = state.envReflow || { horizontalOverflowPx: 0, clippedCount: 0, clipped: [] };
     const anySimActive = Boolean(state.viewportWidth || isEnvSimActive(env));
-
-    const menu = el("div", {
-      class: "rl-vp-menu is-env-studio",
-      role: "dialog",
-      "aria-label": t("simStudioTitle", "States & WCAG Simulator"),
+    const vw = getViewportWidth();
+    const dockRect = dockEl.getBoundingClientRect();
+    const useDockAnchor = vw <= 540 && dockRect.width > 0;
+    const pos = computeAnchoredPopoverPosition({
+      anchorRect: useDockAnchor ? dockRect : rect,
+      menuWidth: useDockAnchor ? Math.min(360, Math.max(300, Math.round(dockRect.width))) : 324,
+      viewportWidth: vw,
+      viewportHeight: window.innerHeight || 800,
+      isTop,
     });
+    const vpKey = JSON.stringify([
+      t.getLang?.(),
+      state.viewportWidth,
+      env,
+      state.envSchemeRules,
+      reflow.clippedCount,
+      reflow.horizontalOverflowPx,
+      reflow.clipped?.length || 0,
+      state.motionOpen,
+      state.motionState,
+      state.settings.viewportPresets,
+    ]);
+    const reuse = Boolean(vpMenu && vpMenu.isConnected);
+    if (reuse && vpKey === lastVpKey) {
+      positionMenu(vpMenu, pos, isTop);
+      return;
+    }
+    const prevScroll = reuse ? vpMenu.scrollTop : 0;
+    const menu = reuse
+      ? (clear(vpMenu), vpMenu)
+      : el("div", {
+          class: "rl-vp-menu is-env-studio",
+          role: "dialog",
+          "aria-label": t("simStudioTitle", "States & WCAG Simulator"),
+        });
+
+    const segBtn = (text, active, onClick, extra = "", title = "") =>
+      el("button", {
+        class: `rl-env-seg-btn${extra ? ` ${extra}` : ""}${active ? " is-active" : ""}`,
+        type: "button",
+        ...(title ? { title } : {}),
+        "aria-pressed": String(Boolean(active)),
+        text,
+        onClick,
+      });
+
+    const envGroup = (label, meta, content, metaCls = "") =>
+      el("div", { class: "rl-env-group" }, [
+        el("div", { class: "rl-env-label-row" }, [
+          el("span", { class: "rl-env-label", text: label }),
+          meta ? el("span", { class: `rl-env-meta${metaCls ? ` ${metaCls}` : ""}`, text: meta }) : null,
+        ]),
+        content,
+      ]);
+
+    const envToggle = (title, sub, badge, active, onClick, { monoBadge, ...extra } = {}) =>
+      el("button", {
+        class: `rl-env-toggle-row${active ? " is-active" : ""}`,
+        type: "button",
+        onClick,
+        ...extra,
+      }, [
+        el("div", { class: "rl-env-toggle-copy" }, [
+          el("span", { class: "rl-env-toggle-title", text: title }),
+          el("span", { class: "rl-env-toggle-sub rl-mono", text: sub }),
+        ]),
+        el("span", { class: `rl-env-switch${monoBadge ? " rl-mono" : ""}`, text: badge }),
+      ]);
 
     // Header
     menu.appendChild(
@@ -372,122 +476,72 @@ export function createDock(root, { store, t, actions }) {
     );
 
     // 1. Page Color Scheme (Auto | Light | Dark)
-    const schemeRow = el("div", { class: "rl-env-seg", role: "group", "aria-label": t("simColorSchemeLabel", "Page color scheme") });
-    for (const sc of [
-      { id: "auto", label: t("simSchemeAutoOpt", "Auto") },
-      { id: "light", label: t("simSchemeLight", "Light") },
-      { id: "dark", label: t("simSchemeDark", "Dark") },
-    ]) {
-      schemeRow.appendChild(
-        el("button", {
-          class: `rl-env-seg-btn${env.colorScheme === sc.id ? " is-active" : ""}`,
-          type: "button",
-          "aria-pressed": String(env.colorScheme === sc.id),
-          text: sc.label,
-          onClick: () => actions.updateEnvSim({ colorScheme: sc.id }),
-        })
-      );
-    }
+    const schemeRow = el("div", { class: "rl-env-seg", role: "group", "aria-label": t("simColorSchemeLabel", "Page color scheme") }, [
+      ["auto", t("simSchemeAutoOpt", "Auto")],
+      ["light", t("simSchemeLight", "Light")],
+      ["dark", t("simSchemeDark", "Dark")],
+    ].map(([id, lbl]) => segBtn(lbl, env.colorScheme === id, () => actions.updateEnvSim({ colorScheme: id }))));
     const schemeMeta =
       env.colorScheme !== "auto"
         ? state.envSchemeRules > 0
           ? t("simSchemeRulesApplied", "{n} native @media rule(s) active", { n: state.envSchemeRules })
           : t("simSchemeTokenApplied", "color-scheme & root theme active")
         : "";
-    menu.appendChild(
-      el("div", { class: "rl-env-group" }, [
-        el("div", { class: "rl-env-label-row" }, [
-          el("span", { class: "rl-env-label", text: t("simColorSchemeLabel", "Page Color Scheme") }),
-          schemeMeta ? el("span", { class: "rl-env-meta", text: schemeMeta }) : null,
-        ]),
-        schemeRow,
-      ])
-    );
+    menu.appendChild(envGroup(t("simColorSchemeLabel", "Page Color Scheme"), schemeMeta, schemeRow));
 
     // 2. Zoom / Resize Text (WCAG 1.4.4)
-    const zoomRow = el("div", { class: "rl-env-seg", role: "group", "aria-label": t("simZoomLabel", "Page Zoom (WCAG 1.4.4)") });
-    for (const z of ZOOM_PRESETS) {
-      zoomRow.appendChild(
-        el("button", {
-          class: `rl-env-seg-btn rl-mono${env.zoom === z ? " is-active" : ""}`,
-          type: "button",
-          "aria-pressed": String(env.zoom === z),
-          text: `${Math.round(z * 100)}%`,
-          onClick: () => actions.updateEnvSim({ zoom: z }),
-        })
-      );
-    }
-    menu.appendChild(
-      el("div", { class: "rl-env-group" }, [
-        el("div", { class: "rl-env-label-row" }, [
-          el("span", { class: "rl-env-label", text: t("simZoomLabel", "Zoom / Reflow") }),
-          el("span", { class: "rl-env-meta rl-mono", text: "WCAG 1.4.4" }),
-        ]),
-        zoomRow,
-      ])
+    const zoomRow = el(
+      "div",
+      { class: "rl-env-seg", role: "group", "aria-label": t("simZoomLabel", "Page Zoom (WCAG 1.4.4)") },
+      ZOOM_PRESETS.map((z) => segBtn(`${Math.round(z * 100)}%`, env.zoom === z, () => actions.updateEnvSim({ zoom: z }), "rl-mono"))
     );
+    menu.appendChild(envGroup(t("simZoomLabel", "Zoom / Reflow"), "WCAG 1.4.4", zoomRow, "rl-mono"));
 
     // 3. WCAG 1.4.12 Text Spacing & Reduced Motion toggles
+    const onLbl = t("toggleOn", "On");
+    const offLbl = t("toggleOff", "Off");
     menu.appendChild(
       el("div", { class: "rl-env-group" }, [
-        el("button", {
-          class: `rl-env-toggle-row${env.textSpacing ? " is-active" : ""}`,
-          type: "button",
-          "aria-pressed": String(Boolean(env.textSpacing)),
-          onClick: () => actions.updateEnvSim({ textSpacing: !env.textSpacing }),
-        }, [
-          el("div", { class: "rl-env-toggle-copy" }, [
-            el("span", { class: "rl-env-toggle-title", text: t("simTextSpacingTitle", "Text Spacing (WCAG 1.4.12)") }),
-            el("span", { class: "rl-env-toggle-sub rl-mono", text: "1.5× line · 0.12em · 0.16em word" }),
-          ]),
-          el("span", { class: "rl-env-switch", text: env.textSpacing ? t("toggleOn", "On") : t("toggleOff", "Off") }),
-        ]),
-        el("button", {
-          class: `rl-env-toggle-row${env.reducedMotion ? " is-active" : ""}`,
-          type: "button",
-          "aria-pressed": String(Boolean(env.reducedMotion)),
-          onClick: () => actions.updateEnvSim({ reducedMotion: !env.reducedMotion }),
-        }, [
-          el("div", { class: "rl-env-toggle-copy" }, [
-            el("span", { class: "rl-env-toggle-title", text: t("simReducedMotionTitle", "Reduced Motion") }),
-            el("span", { class: "rl-env-toggle-sub rl-mono", text: "prefers-reduced-motion: reduce" }),
-          ]),
-          el("span", { class: "rl-env-switch", text: env.reducedMotion ? t("toggleOn", "On") : t("toggleOff", "Off") }),
-        ]),
-        el("button", {
-          class: `rl-env-toggle-row${state.motionOpen || state.motionState?.isModified ? " is-active" : ""}`,
-          type: "button",
-          onPointerenter: () => actions.prefetchChunk?.("motion"),
-          onFocus: () => actions.prefetchChunk?.("motion"),
-          onClick: () => {
+        envToggle(
+          t("simTextSpacingTitle", "Text Spacing (WCAG 1.4.12)"),
+          "1.5× line · 0.12em · 0.16em word",
+          env.textSpacing ? onLbl : offLbl,
+          env.textSpacing,
+          () => actions.updateEnvSim({ textSpacing: !env.textSpacing }),
+          { "aria-pressed": String(Boolean(env.textSpacing)) }
+        ),
+        envToggle(
+          t("simReducedMotionTitle", "Reduced Motion"),
+          "prefers-reduced-motion: reduce",
+          env.reducedMotion ? onLbl : offLbl,
+          env.reducedMotion,
+          () => actions.updateEnvSim({ reducedMotion: !env.reducedMotion }),
+          { "aria-pressed": String(Boolean(env.reducedMotion)) }
+        ),
+        envToggle(
+          t("motionTitle", "Animation Inspector"),
+          "0.25× / 0.1× · scrubber · freeze",
+          state.motionState?.paused
+            ? t("motionPausedBadge", "PAUSED")
+            : state.motionState?.rate < 0.995
+              ? formatPlaybackRate(state.motionState.rate)
+              : formatHotkey(state.settings.hotkeys.motion || "m"),
+          state.motionOpen || state.motionState?.isModified,
+          () => {
             store.setState({ viewportMenuOpen: false });
             actions.openMotionInspector();
           },
-        }, [
-          el("div", { class: "rl-env-toggle-copy" }, [
-            el("span", { class: "rl-env-toggle-title", text: t("motionTitle", "Animation Inspector") }),
-            el("span", { class: "rl-env-toggle-sub rl-mono", text: "0.25× / 0.1× · scrubber · freeze" }),
-          ]),
-          el("span", {
-            class: "rl-env-switch rl-mono",
-            text: state.motionState?.paused
-              ? t("motionPausedBadge", "PAUSED")
-              : state.motionState?.rate < 0.995
-                ? formatPlaybackRate(state.motionState.rate)
-                : formatHotkey(state.settings.hotkeys.motion || "m"),
-          }),
-        ]),
+          { monoBadge: true, ...pf("motion") }
+        ),
       ])
     );
 
     // 3b. Color Blindness & Low Vision SVG Filter Simulator
     const av = env.vision || "none";
     menu.appendChild(
-      el("div", { class: "rl-env-group" }, [
-        el("div", { class: "rl-env-label-row" }, [
-          el("span", { class: "rl-env-label", text: t("simVisionLabel", "Color Blindness & Vision") }),
-          el("span", { class: "rl-env-meta", text: av !== "none" ? VISION_LABELS[av] || av : "SVG" }),
-        ]),
+      envGroup(
+        t("simVisionLabel", "Color Blindness & Vision"),
+        av !== "none" ? VISION_LABELS[av] || av : "SVG",
         el(
           "div",
           { class: "rl-env-seg", role: "group", "aria-label": t("simVisionLabel", "Color Blindness & Vision") },
@@ -498,18 +552,9 @@ export function createDock(root, { store, t, actions }) {
             ["tritanopia", "Tritan."],
             ["achromatopsia", "Achrom."],
             ["blur", "Blur"],
-          ].map(([id, lbl]) =>
-            el("button", {
-              class: `rl-env-seg-btn${av === id ? " is-active" : ""}`,
-              type: "button",
-              title: VISION_LABELS[id] || lbl,
-              "aria-pressed": String(av === id),
-              text: lbl,
-              onClick: () => actions.updateEnvSim({ vision: id }),
-            })
-          )
-        ),
-      ])
+          ].map(([id, lbl]) => segBtn(lbl, av === id, () => actions.updateEnvSim({ vision: id }), "", VISION_LABELS[id] || lbl))
+        )
+      )
     );
 
     // 4. Live Reflow & Clipping Diagnostics (when Zoom > 100%, Text Spacing, or Viewport Width active)
@@ -530,8 +575,7 @@ export function createDock(root, { store, t, actions }) {
             class: "rl-env-link-btn",
             type: "button",
             text: t("simOpenAudit", "A11y Audit"),
-            onPointerenter: () => actions.prefetchChunk?.("audit"),
-            onFocus: () => actions.prefetchChunk?.("audit"),
+            ...pf("audit"),
             onClick: () => {
               store.setState({ viewportMenuOpen: false });
               actions.toggleMode("audit");
@@ -540,102 +584,109 @@ export function createDock(root, { store, t, actions }) {
         ]),
       ];
       if (Array.isArray(reflow.clipped) && reflow.clipped.length > 0) {
-        const list = el("div", { class: "rl-env-clipped-list" });
-        for (const item of reflow.clipped.slice(0, 3)) {
-          list.appendChild(
-            el("button", {
-              class: "rl-env-clipped-item",
-              type: "button",
-              title: item.selector,
-              onMouseenter: () => item.element && actions.highlightElement(item.element),
-              onMouseleave: () => actions.clearHighlight(),
-              onClick: () => {
-                store.setState({ viewportMenuOpen: false });
-                if (item.element) {
-                  item.element.scrollIntoView({ behavior: "smooth", block: "center" });
-                  actions.pulseElement(item.element);
-                  actions.openStyleWorkbench(item.element);
-                }
-              },
-            }, [
-              el("span", { class: "rl-env-clipped-lbl rl-mono", text: item.label }),
-              el("span", {
-                class: "rl-env-clipped-ov rl-mono",
-                text: item.overflowY > 0 ? `+${item.overflowY}px Y` : `+${item.overflowX}px X`,
-              }),
-            ])
-          );
-        }
-        diagChildren.push(list);
+        diagChildren.push(
+          el(
+            "div",
+            { class: "rl-env-clipped-list" },
+            reflow.clipped.slice(0, 3).map((item) =>
+              el("button", {
+                class: "rl-env-clipped-item",
+                type: "button",
+                title: item.selector,
+                onMouseenter: () => item.element && actions.highlightElement(item.element),
+                onMouseleave: () => actions.clearHighlight(),
+                onClick: () => {
+                  store.setState({ viewportMenuOpen: false });
+                  if (item.element) {
+                    item.element.scrollIntoView({ behavior: "smooth", block: "center" });
+                    actions.pulseElement(item.element);
+                    actions.openStyleWorkbench(item.element);
+                  }
+                },
+              }, [
+                el("span", { class: "rl-env-clipped-lbl rl-mono", text: item.label }),
+                el("span", {
+                  class: "rl-env-clipped-ov rl-mono",
+                  text: item.overflowY > 0 ? `+${item.overflowY}px Y` : `+${item.overflowX}px X`,
+                }),
+              ])
+            )
+          )
+        );
       }
       menu.appendChild(el("div", { class: "rl-env-diag" }, diagChildren));
     }
 
     // 5. Responsive Viewport Width Presets
-    const vpSeg = el("div", { class: "rl-env-vp-grid", role: "group", "aria-label": t("viewportLabel", "Preview width") });
     const presets = [
       { label: "100%", width: null },
       ...state.settings.viewportPresets.map((w) => ({ label: `${w}`, width: w })),
     ];
-    for (const p of presets) {
-      const selected = state.viewportWidth === p.width;
-      vpSeg.appendChild(
-        el("button", {
-          class: `rl-env-seg-btn rl-mono${selected ? " is-active" : ""}`,
-          type: "button",
-          "aria-pressed": String(selected),
-          text: p.label,
-          onClick: () => actions.setViewport(p.width),
-        })
-      );
-    }
-    menu.appendChild(
-      el("div", { class: "rl-env-group" }, [
-        el("div", { class: "rl-env-label-row" }, [
-          el("span", { class: "rl-env-label", text: t("viewportLabel", "Preview Width") }),
-          el("span", { class: "rl-env-meta rl-mono", text: state.viewportWidth ? `${state.viewportWidth}px` : "100%" }),
-        ]),
-        vpSeg,
-      ])
+    const vpSeg = el(
+      "div",
+      { class: "rl-env-vp-grid", role: "group", "aria-label": t("viewportLabel", "Preview width") },
+      presets.map((p) => segBtn(p.label, state.viewportWidth === p.width, () => actions.setViewport(p.width), "rl-mono"))
     );
+    menu.appendChild(envGroup(t("viewportLabel", "Preview Width"), state.viewportWidth ? `${state.viewportWidth}px` : "100%", vpSeg, "rl-mono"));
 
-    const vw = getViewportWidth();
-    const dockRect = dockEl.getBoundingClientRect();
-    const useDockAnchor = vw <= 540 && dockRect.width > 0;
-    const pos = computeAnchoredPopoverPosition({
-      anchorRect: useDockAnchor ? dockRect : rect,
-      menuWidth: useDockAnchor ? Math.min(360, Math.max(300, Math.round(dockRect.width))) : 324,
-      viewportWidth: vw,
-      viewportHeight: window.innerHeight || 800,
-      isTop,
-    });
-    menu.style.width = `${pos.width}px`;
-    menu.style.left = `${pos.left}px`;
-    if (isTop) {
-      menu.style.top = `${pos.top}px`;
+    positionMenu(menu, pos, isTop);
+    lastVpKey = vpKey;
+    if (reuse) {
+      menu.scrollTop = prevScroll;
     } else {
-      menu.style.bottom = `${pos.bottom}px`;
+      vpMenu = menu;
+      root.appendChild(menu);
     }
-
-    vpMenu = menu;
-    root.appendChild(menu);
   }
 
   function renderMoreMenu(state, layout) {
-    closeMoreMenu();
     if (!state.moreMenuOpen || !layout?.useOverflowMenu || !moreAnchorBtn || magnetic.isDragging()) {
+      closeMoreMenu();
       return;
     }
     const rect = moreAnchorBtn.getBoundingClientRect();
     const isTop = state.settings.dock.startsWith("top");
     const hk = state.settings.hotkeys;
     const baselineCount = Array.isArray(state.baselines) ? state.baselines.length : 0;
-
-    const menu = el("div", {
-      class: "rl-dock-more-menu",
-      role: "dialog",
-      "aria-label": t("dockMoreToolsTitle", "More Tools"),
+    const vw = getViewportWidth();
+    const dockRect = dockEl.getBoundingClientRect();
+    const pos = computeAnchoredPopoverPosition({
+      anchorRect: dockRect.width > 0 ? dockRect : rect,
+      menuWidth: dockRect.width > 0 ? Math.min(360, Math.max(296, Math.round(dockRect.width))) : 320,
+      viewportWidth: vw,
+      viewportHeight: window.innerHeight || 800,
+      isTop,
     });
+    const moreKey = JSON.stringify([
+      t.getLang?.(),
+      state.settings.theme,
+      hk,
+      state.mode,
+      state.rulerOn,
+      state.pinsHidden,
+      state.activeDiffId,
+      baselineCount,
+      state.referenceOpen,
+      state.referenceActive,
+      state.referenceLocked,
+      state.motionOpen,
+      state.motionState,
+      state.reproRecording,
+      Boolean(state.replayBuffer?.issueCount > 0),
+    ]);
+    const reuse = Boolean(moreMenu && moreMenu.isConnected);
+    if (reuse && moreKey === lastMoreKey) {
+      positionMenu(moreMenu, pos, isTop);
+      return;
+    }
+    const prevScroll = reuse ? moreMenu.scrollTop : 0;
+    const menu = reuse
+      ? (clear(moreMenu), moreMenu)
+      : el("div", {
+          class: "rl-dock-more-menu",
+          role: "dialog",
+          "aria-label": t("dockMoreToolsTitle", "More Tools"),
+        });
 
     menu.appendChild(
       el("div", { class: "rl-more-head" }, [
@@ -649,7 +700,6 @@ export function createDock(root, { store, t, actions }) {
       ])
     );
 
-    const grid = el("div", { class: "rl-more-grid" });
     const makeTile = ({ icon, label, sub, active, passive, badge, prefetch, onClick, keepOpen = false }) =>
       el(
         "button",
@@ -657,8 +707,7 @@ export function createDock(root, { store, t, actions }) {
           class: `rl-more-tile${active ? " is-active" : passive ? " is-passive" : ""}`,
           type: "button",
           "aria-pressed": String(Boolean(active || passive)),
-          onPointerenter: prefetch ? () => actions.prefetchChunk?.(prefetch) : undefined,
-          onFocus: prefetch ? () => actions.prefetchChunk?.(prefetch) : undefined,
+          ...pf(prefetch),
           onClick: () => {
             if (!keepOpen) store.setState({ moreMenuOpen: false });
             onClick();
@@ -674,113 +723,26 @@ export function createDock(root, { store, t, actions }) {
         ]
       );
 
-    grid.appendChild(
-      makeTile({
-        icon: "group",
-        label: t("modeGroup", "Group"),
-        sub: formatHotkey(hk.group),
-        active: state.mode === "group",
-        onClick: () => actions.toggleMode("group"),
-      })
-    );
-    grid.appendChild(
-      makeTile({
-        icon: "ruler",
-        label: t("ruler", "Ruler"),
-        sub: formatHotkey(hk.ruler),
-        passive: state.rulerOn,
-        onClick: () => actions.toggleRuler(),
-      })
-    );
-    grid.appendChild(
-      makeTile({
-        icon: "audit",
-        label: t("modeAudit", "A11y Audit"),
-        sub: formatHotkey(hk.audit),
-        active: state.mode === "audit",
-        prefetch: "audit",
-        onClick: () => actions.toggleMode("audit"),
-      })
-    );
-    grid.appendChild(
-      makeTile({
-        icon: "layers",
-        label: t("refTitle", "Reference"),
-        sub: formatHotkey(hk.reference || "o"),
-        active: Boolean(state.referenceOpen || state.mode === "reference-snap"),
-        passive: Boolean(!state.referenceOpen && state.referenceActive),
-        prefetch: "reference",
-        onClick: () => actions.toggleReferenceOverlay(),
-      })
-    );
     const msMobile = state.motionState || {};
-    grid.appendChild(
-      makeTile({
-        icon: "motion",
-        label: t("motionShort", "Slow-Mo"),
-        sub: formatHotkey(hk.motion || "m"),
-        active: Boolean(state.motionOpen || msMobile.paused || state.mode === "motion-pick"),
-        passive: Boolean(!state.motionOpen && msMobile.isModified),
-        badge: msMobile.paused ? "⏸" : msMobile.rate > 0 && msMobile.rate < 0.995 ? formatPlaybackRate(msMobile.rate) : "",
-        prefetch: "motion",
-        onClick: () => actions.toggleMotionInspector(),
-      })
-    );
-    if (baselineCount > 0) {
-      grid.appendChild(
-        makeTile({
-          icon: "compare",
-          label: t("diffShort", "Diff"),
-          active: Boolean(state.activeDiffId),
-          badge: String(baselineCount),
-          prefetch: "diff",
-          onClick: () => actions.toggleVisualDiff(),
-        })
-      );
-    }
-    const themeIcon =
-      state.settings.theme === "light" ? "themeLight" : state.settings.theme === "hc" ? "themeHc" : "themeDark";
-    grid.appendChild(
-      makeTile({
-        icon: themeIcon,
-        label: t("theme", "Theme"),
-        sub: themeDisplayName(state.settings.theme),
-        keepOpen: true,
-        onClick: () => actions.cycleTheme(),
-      })
-    );
-    grid.appendChild(
-      makeTile({
-        icon: state.pinsHidden ? "eyeOff" : "eye",
-        label: t("eyeTitle", "Show/hide pins"),
-        sub: formatHotkey(hk.hidePins),
-        passive: state.pinsHidden,
-        onClick: () => actions.togglePinsHidden(),
-      })
-    );
-
-    menu.appendChild(grid);
-
-    const vw = getViewportWidth();
-    const dockRect = dockEl.getBoundingClientRect();
-    const anchor = dockRect.width > 0 ? dockRect : rect;
-    const pos = computeAnchoredPopoverPosition({
-      anchorRect: anchor,
-      menuWidth: dockRect.width > 0 ? Math.min(360, Math.max(296, Math.round(dockRect.width))) : 320,
-      viewportWidth: vw,
-      viewportHeight: window.innerHeight || 800,
-      isTop,
-    });
-    menu.style.width = `${pos.width}px`;
-    menu.style.left = `${pos.left}px`;
-    if (isTop) {
-      menu.style.top = `${pos.top}px`;
+    const tiles = [
+      { icon: "group", label: t("modeGroup", "Group"), sub: formatHotkey(hk.group), active: state.mode === "group", onClick: () => actions.toggleMode("group") },
+      { icon: "ruler", label: t("ruler", "Ruler"), sub: formatHotkey(hk.ruler), passive: state.rulerOn, onClick: () => actions.toggleRuler() },
+      { icon: "audit", label: t("modeAudit", "A11y Audit"), sub: formatHotkey(hk.audit), active: state.mode === "audit", prefetch: "audit", onClick: () => actions.toggleMode("audit") },
+      { icon: "layers", label: t("refTitle", "Reference"), sub: formatHotkey(hk.reference || "o"), active: Boolean(state.referenceOpen || state.mode === "reference-snap"), passive: Boolean(!state.referenceOpen && state.referenceActive), prefetch: "reference", onClick: () => actions.toggleReferenceOverlay() },
+      { icon: "motion", label: t("motionShort", "Slow-Mo"), sub: formatHotkey(hk.motion || "m"), active: Boolean(state.motionOpen || msMobile.paused || state.mode === "motion-pick"), passive: Boolean(!state.motionOpen && msMobile.isModified), badge: msMobile.paused ? "⏸" : msMobile.rate > 0 && msMobile.rate < 0.995 ? formatPlaybackRate(msMobile.rate) : "", prefetch: "motion", onClick: () => actions.toggleMotionInspector() },
+      baselineCount > 0 ? { icon: "compare", label: t("diffShort", "Diff"), active: Boolean(state.activeDiffId), badge: String(baselineCount), prefetch: "diff", onClick: () => actions.toggleVisualDiff() } : null,
+      { icon: themeIconOf(state.settings.theme), label: t("theme", "Theme"), sub: themeDisplayName(state.settings.theme), keepOpen: true, onClick: () => actions.cycleTheme() },
+      { icon: state.pinsHidden ? "eyeOff" : "eye", label: t("eyeTitle", "Show/hide pins"), sub: formatHotkey(hk.hidePins), passive: state.pinsHidden, onClick: () => actions.togglePinsHidden() },
+    ];
+    menu.appendChild(el("div", { class: "rl-more-grid" }, tiles.filter(Boolean).map(makeTile)));
+    positionMenu(menu, pos, isTop);
+    lastMoreKey = moreKey;
+    if (reuse) {
+      menu.scrollTop = prevScroll;
     } else {
-      menu.style.bottom = `${pos.bottom}px`;
+      moreMenu = menu;
+      root.appendChild(menu);
     }
-
-    moreMenu = menu;
-    root.appendChild(menu);
   }
 
   function themeDisplayName(theme) {
@@ -899,8 +861,7 @@ export function createDock(root, { store, t, actions }) {
               ? t("reproStopAttach", "Stop & Attach")
               : t("toolReproTitle", "Record Bug Micro-Repro (3–8s + Trace)"),
             "aria-pressed": String(Boolean(state.reproRecording || mode === "repro-pick")),
-            onPointerenter: () => actions.prefetchChunk?.("repro"),
-            onFocus: () => actions.prefetchChunk?.("repro"),
+            ...pf("repro"),
             onClick: () => {
               if (state.reproRecording) {
                 actions.stopReproRecording();
@@ -927,8 +888,7 @@ export function createDock(root, { store, t, actions }) {
                 type: "button",
                 title: `${t("reproInstantReplayTitle", "Instant Replay: Save last 8s")} (Shift+${formatHotkey(hk.repro || "b")})`,
                 "aria-label": t("reproSaveLast8s", "Save last 8s"),
-                onPointerenter: () => actions.prefetchChunk?.("repro"),
-                onFocus: () => actions.prefetchChunk?.("repro"),
+                ...pf("repro"),
                 onClick: () => actions.captureInstantReplay(),
               },
               [
@@ -951,8 +911,7 @@ export function createDock(root, { store, t, actions }) {
         title: `${t("toolLedger", "Pin Ledger")} (${formatHotkey(hk.ledger)})`,
         "aria-label": `${t("toolLedger", "Pin Ledger")} (${openCount})`,
         "aria-pressed": String(Boolean(ledgerOpen)),
-        onPointerenter: () => actions.prefetchChunk?.("pins"),
-        onFocus: () => actions.prefetchChunk?.("pins"),
+        ...pf("pins"),
         onClick: () => actions.toggleLedger(),
       },
       [svgIcon("ledger", 15), el("span", { class: "rl-count", text: String(openCount) })]
@@ -980,32 +939,9 @@ export function createDock(root, { store, t, actions }) {
     if (layout.showGrip) {
       dockEl.appendChild(grip);
     }
-    dockEl.appendChild(brand);
-    dockEl.appendChild(primaryTrack);
+    dockEl.append(brand, primaryTrack);
 
     if (!layout.useOverflowMenu) {
-      const groupBtn = toolBtn({
-        icon: "group",
-        iconOnly: true,
-        active: mode === "group",
-        title: `${t("toolGroup", "Multi-element group")} (${formatHotkey(hk.group)})`,
-        onClick: () => actions.toggleMode("group"),
-      });
-      const rulerBtn = toolBtn({
-        icon: "ruler",
-        iconOnly: true,
-        passive: rulerOn,
-        title: `${t("toolRuler", "Optical Box-Model Ruler")} (${formatHotkey(hk.ruler)})`,
-        onClick: () => actions.toggleRuler(),
-      });
-      const auditBtn = toolBtn({
-        icon: "audit",
-        iconOnly: true,
-        active: mode === "audit",
-        title: `${t("toolAudit", "Page A11y & Overflow Audit")} (${formatHotkey(hk.audit)})`,
-        prefetch: "audit",
-        onClick: () => actions.toggleMode("audit"),
-      });
       const refBtn = toolBtn({
         icon: "layers",
         iconOnly: true,
@@ -1015,9 +951,7 @@ export function createDock(root, { store, t, actions }) {
         prefetch: "reference",
         onClick: () => actions.toggleReferenceOverlay(),
       });
-      if (state.referenceActive) {
-        refBtn.classList.add("has-ref-active");
-      }
+      if (state.referenceActive) refBtn.classList.add("has-ref-active");
       const msDock = state.motionState || {};
       const motionBtn = toolBtn({
         icon: "motion",
@@ -1029,12 +963,7 @@ export function createDock(root, { store, t, actions }) {
         onClick: () => actions.toggleMotionInspector(),
       });
       if (msDock.isModified) {
-        motionBtn.appendChild(
-          el("span", {
-            class: `rl-tool-dot${msDock.paused ? " is-danger" : ""}`,
-            "aria-hidden": "true",
-          })
-        );
+        motionBtn.appendChild(el("span", { class: `rl-tool-dot${msDock.paused ? " is-danger" : ""}`, "aria-hidden": "true" }));
       }
       const diffBtn =
         baselineCount > 0
@@ -1046,44 +975,28 @@ export function createDock(root, { store, t, actions }) {
                 title: t("toolVisualDiff", "Before / After Visual Diff ({n} baseline)", { n: baselineCount }),
                 "aria-label": t("toolVisualDiff", "Before / After Visual Diff ({n} baseline)", { n: baselineCount }),
                 "aria-pressed": String(Boolean(activeDiffId)),
-                onPointerenter: () => actions.prefetchChunk?.("diff"),
-                onFocus: () => actions.prefetchChunk?.("diff"),
+                ...pf("diff"),
                 onClick: () => actions.toggleVisualDiff(),
               },
               [svgIcon("compare", 15), el("span", { class: "rl-count is-diff", text: String(baselineCount) })]
             )
           : null;
-      const themeIcon =
-        settings.theme === "light" ? "themeLight" : settings.theme === "hc" ? "themeHc" : "themeDark";
-      const themeBtn = toolBtn({
-        icon: themeIcon,
-        iconOnly: true,
-        title: t("toolThemeCycle", "Theme: {theme} (click to cycle)", {
-          theme: themeDisplayName(settings.theme),
-        }),
-        onClick: () => actions.cycleTheme(),
-      });
-      const hideBtn = toolBtn({
-        icon: pinsHidden ? "eyeOff" : "eye",
-        iconOnly: true,
-        passive: pinsHidden,
-        title: `${t("eyeTitle", "Show/hide pins")} (${formatHotkey(hk.hidePins)})`,
-        onClick: () => actions.togglePinsHidden(),
-      });
 
-      dockEl.appendChild(el("span", { class: "rl-divider" }));
-      dockEl.appendChild(groupBtn);
-      dockEl.appendChild(rulerBtn);
-      dockEl.appendChild(auditBtn);
-      dockEl.appendChild(refBtn);
-      dockEl.appendChild(motionBtn);
-      dockEl.appendChild(ledgerBtn);
-      if (diffBtn) dockEl.appendChild(diffBtn);
-      dockEl.appendChild(el("span", { class: "rl-divider" }));
-      dockEl.appendChild(vpAnchorBtn);
-      dockEl.appendChild(themeBtn);
-      dockEl.appendChild(hideBtn);
-      dockEl.appendChild(minBtn);
+      dockEl.append(
+        el("span", { class: "rl-divider" }),
+        toolBtn({ icon: "group", iconOnly: true, active: mode === "group", title: `${t("toolGroup", "Multi-element group")} (${formatHotkey(hk.group)})`, onClick: () => actions.toggleMode("group") }),
+        toolBtn({ icon: "ruler", iconOnly: true, passive: rulerOn, title: `${t("toolRuler", "Optical Box-Model Ruler")} (${formatHotkey(hk.ruler)})`, onClick: () => actions.toggleRuler() }),
+        toolBtn({ icon: "audit", iconOnly: true, active: mode === "audit", title: `${t("toolAudit", "Page A11y & Overflow Audit")} (${formatHotkey(hk.audit)})`, prefetch: "audit", onClick: () => actions.toggleMode("audit") }),
+        refBtn,
+        motionBtn,
+        ledgerBtn,
+        ...(diffBtn ? [diffBtn] : []),
+        el("span", { class: "rl-divider" }),
+        vpAnchorBtn,
+        toolBtn({ icon: themeIconOf(settings.theme), iconOnly: true, title: t("toolThemeCycle", "Theme: {theme} (click to cycle)", { theme: themeDisplayName(settings.theme) }), onClick: () => actions.cycleTheme() }),
+        toolBtn({ icon: pinsHidden ? "eyeOff" : "eye", iconOnly: true, passive: pinsHidden, title: `${t("eyeTitle", "Show/hide pins")} (${formatHotkey(hk.hidePins)})`, onClick: () => actions.togglePinsHidden() }),
+        minBtn
+      );
     } else {
       const overflowAct = getOverflowActivity({
         mode,
@@ -1117,10 +1030,7 @@ export function createDock(root, { store, t, actions }) {
         ]
       );
 
-      dockEl.appendChild(ledgerBtn);
-      dockEl.appendChild(vpAnchorBtn);
-      dockEl.appendChild(moreAnchorBtn);
-      dockEl.appendChild(minBtn);
+      dockEl.append(ledgerBtn, vpAnchorBtn, moreAnchorBtn, minBtn);
     }
   }
 
@@ -1305,8 +1215,7 @@ export function createDock(root, { store, t, actions }) {
         title: title || label || "",
         "aria-label": title || label || icon,
         "aria-pressed": String(Boolean(active || passive)),
-        onPointerenter: prefetch ? () => actions.prefetchChunk?.(prefetch) : undefined,
-        onFocus: prefetch ? () => actions.prefetchChunk?.(prefetch) : undefined,
+        ...pf(prefetch),
         onClick,
       },
       [
@@ -1337,7 +1246,12 @@ export function createDock(root, { store, t, actions }) {
     }
   }
 
-  const unsub = store.subscribe(render);
+  const DOCK_KEYS = new Set(
+    "mode,rulerOn,pinsHidden,minimized,ledgerOpen,viewportWidth,viewportMenuOpen,moreMenuOpen,groupSelection,pins,baselines,activeDiffId,reproRecording,reproElapsedMs,reproDurationMs,reproCounts,replayBuffer,referenceOpen,referenceActive,referenceLocked,motionOpen,motionState,envSim,envSchemeRules,envReflow,settings".split(",")
+  );
+  const unsub = store.subscribe((_st, changed) => {
+    if (!Array.isArray(changed) || changed.some((k) => DOCK_KEYS.has(k))) render();
+  });
   render();
 
   return {

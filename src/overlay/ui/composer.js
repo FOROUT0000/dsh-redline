@@ -22,6 +22,8 @@ const fmtPropEntries = (list) => (Array.isArray(list) ? list.map((e) => `${e.key
 
 export function createComposer(root, { t, lang, getSimState, getAnimationFrame, getCapturePropsDefault, getSmartContextBudget, getComponentProps, loadComponentProps, mountReproCard, onSubmit, onCancel, onRecordRepro, onInstantReplay, onCopyTrace, onHighlightSelector, onClearHighlight }) {
   let card = null;
+  let activeAnchor = null;
+  let activeInput = null;
   let cleanupDrag = null;
   let recognition = null;
   let dictating = false;
@@ -36,6 +38,8 @@ export function createComposer(root, { t, lang, getSimState, getAnimationFrame, 
       card.remove();
       card = null;
     }
+    activeAnchor = null;
+    activeInput = null;
   }
 
   function stopDictation() {
@@ -51,10 +55,18 @@ export function createComposer(root, { t, lang, getSimState, getAnimationFrame, 
   }
 
   function open({ target, groupElements = [], clickPoint, repro = null, reference = null, animationFrame = null, draftComment = "", preserveBaseline = false }) {
-    close();
     const isGroup = groupElements.length >= 2;
     const anchorEl = isGroup ? groupElements[0] : target;
-    if (!anchorEl) return;
+    if (!anchorEl) {
+      close();
+      return;
+    }
+    if (!isGroup && !repro && !animationFrame && !draftComment && card && card.isConnected && activeAnchor === anchorEl) {
+      activeInput?.focus();
+      return;
+    }
+    close();
+    activeAnchor = anchorEl;
     const rawInitRect = anchorEl.getBoundingClientRect();
     const initialRect = rawInitRect && rawInitRect.width > 0 && rawInitRect.height > 0
       ? { left: rawInitRect.left, top: rawInitRect.top, width: rawInitRect.width, height: rawInitRect.height, right: rawInitRect.right, bottom: rawInitRect.bottom }
@@ -685,6 +697,7 @@ export function createComposer(root, { t, lang, getSimState, getAnimationFrame, 
     card.style.left = `${Math.round(pos.left)}px`;
     card.style.top = `${Math.round(Math.max(12, Math.min(pos.top, window.innerHeight - 96 - cardMaxH)))}px`;
 
+    activeInput = textarea;
     cleanupDrag = makeDraggable(card, head);
     setTimeout(() => textarea.focus(), 20);
   }

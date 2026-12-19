@@ -1868,7 +1868,6 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         }
         const cur = store.getState();
         if (cur.mode === "audit" && !cur.minimized) {
-          inst.render();
           inst.runScan();
         }
       });
@@ -1882,7 +1881,6 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       if (cur) return cur.runScan(opts);
       void auditMod.load().then((inst) => {
         if (inst && !destroyed && store.getState().mode === "audit" && !store.getState().minimized) {
-          inst.render();
           inst.runScan(opts);
         }
       });
@@ -1892,7 +1890,6 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       if (cur) return cur.runBatchScan();
       void auditMod.load().then((inst) => {
         if (inst && !destroyed && store.getState().mode === "audit" && !store.getState().minimized) {
-          inst.render();
           inst.runBatchScan();
         }
       });

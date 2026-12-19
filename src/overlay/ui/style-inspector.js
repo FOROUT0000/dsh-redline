@@ -156,8 +156,15 @@ export function createStyleInspector(
   }
 
   function open(target) {
+    if (!target || target.nodeType !== 1) {
+      close(true);
+      return;
+    }
+    if (card && card.isConnected && activeTarget === target) {
+      if (refreshMetaFn) refreshMetaFn();
+      return;
+    }
     close(true);
-    if (!target || target.nodeType !== 1) return;
     activeTarget = target;
     stateCtrl.setTarget(target);
     livePatch = createLivePatch(target);
@@ -441,65 +448,76 @@ export function createStyleInspector(
 
     // Quick Page Environment Toggles (Dark/Light, Zoom 200%, WCAG 1.4.12 Text Spacing)
     const envQuickBar = el("div", { class: "rl-env-quick-bar" });
+    let envQuickBtns = null;
     function syncEnvQuickButtons() {
       if (!getEnvSim || !onUpdateEnvSim) {
         envQuickBar.style.display = "none";
         return;
       }
-      clear(envQuickBar);
       const env = getEnvSim();
-      const mkQuick = (btnLabel, active, title, onClick) =>
-        el("button", {
-          class: `rl-env-pill-btn${active ? " is-active" : ""}`,
-          type: "button",
-          title,
-          "aria-pressed": String(Boolean(active)),
-          text: btnLabel,
-          onClick: () => {
-            onClick();
-            tokens = collectPageTokenCatalog(activeTarget);
-            syncEnvQuickButtons();
-            renderBody();
-            syncLayoutOverlay();
-          },
-        });
-
-      envQuickBar.appendChild(
-        mkQuick(
-          env.colorScheme === "dark"
-            ? t("simSchemeDark", "Dark")
-            : env.colorScheme === "light"
-              ? t("simSchemeLight", "Light")
-              : t("simSchemeAuto", "Dark/Light"),
-          env.colorScheme !== "auto",
-          t("simSchemeCycleHint", "Cycle page color scheme (Auto → Dark → Light)"),
-          () => {
-            const next = env.colorScheme === "auto" ? "dark" : env.colorScheme === "dark" ? "light" : "auto";
+      const specs = [
+        {
+          label:
+            env.colorScheme === "dark"
+              ? t("simSchemeDark", "Dark")
+              : env.colorScheme === "light"
+                ? t("simSchemeLight", "Light")
+                : t("simSchemeAuto", "Dark/Light"),
+          active: env.colorScheme !== "auto",
+          title: t("simSchemeCycleHint", "Cycle page color scheme (Auto → Dark → Light)"),
+          run: () => {
+            const cur = getEnvSim();
+            const next = cur.colorScheme === "auto" ? "dark" : cur.colorScheme === "dark" ? "light" : "auto";
             onUpdateEnvSim({ colorScheme: next });
-          }
-        )
-      );
-      envQuickBar.appendChild(
-        mkQuick(
-          env.zoom === 2 ? "200%" : env.zoom === 1.5 ? "150%" : t("simZoom200Short", "Zoom 200%"),
-          env.zoom > 1,
-          t("simZoomHint", "Test WCAG 1.4.4 Resize Text / Zoom 200%"),
-          () => {
-            const nextZoom = env.zoom === 1 ? 2 : env.zoom === 2 ? 1.5 : 1;
+          },
+        },
+        {
+          label: env.zoom === 2 ? "200%" : env.zoom === 1.5 ? "150%" : t("simZoom200Short", "Zoom 200%"),
+          active: env.zoom > 1,
+          title: t("simZoomHint", "Test WCAG 1.4.4 Resize Text / Zoom 200%"),
+          run: () => {
+            const cur = getEnvSim();
+            const nextZoom = cur.zoom === 1 ? 2 : cur.zoom === 2 ? 1.5 : 1;
             onUpdateEnvSim({ zoom: nextZoom });
-          }
-        )
-      );
-      envQuickBar.appendChild(
-        mkQuick(
-          t("simTextSpacingShort", "WCAG 1.4.12"),
-          env.textSpacing,
-          t("simTextSpacingHint", "Test WCAG 1.4.12 Text Spacing (1.5× line, 0.12em letter, 0.16em word)"),
-          () => {
-            onUpdateEnvSim({ textSpacing: !env.textSpacing });
-          }
-        )
-      );
+          },
+        },
+        {
+          label: t("simTextSpacingShort", "WCAG 1.4.12"),
+          active: Boolean(env.textSpacing),
+          title: t("simTextSpacingHint", "Test WCAG 1.4.12 Text Spacing (1.5× line, 0.12em letter, 0.16em word)"),
+          run: () => {
+            const cur = getEnvSim();
+            onUpdateEnvSim({ textSpacing: !cur.textSpacing });
+          },
+        },
+      ];
+      if (!envQuickBtns) {
+        envQuickBtns = specs.map((spec) =>
+          el("button", {
+            class: `rl-env-pill-btn${spec.active ? " is-active" : ""}`,
+            type: "button",
+            title: spec.title,
+            "aria-pressed": String(Boolean(spec.active)),
+            text: spec.label,
+            onClick: () => {
+              spec.run();
+              tokens = collectPageTokenCatalog(activeTarget);
+              syncEnvQuickButtons();
+              renderBody();
+              syncLayoutOverlay();
+            },
+          })
+        );
+        for (const btn of envQuickBtns) envQuickBar.appendChild(btn);
+      } else {
+        for (let i = 0; i < specs.length; i += 1) {
+          const btn = envQuickBtns[i];
+          const spec = specs[i];
+          btn.textContent = spec.label;
+          btn.classList.toggle("is-active", Boolean(spec.active));
+          btn.setAttribute("aria-pressed", String(Boolean(spec.active)));
+        }
+      }
     }
     syncEnvQuickButtons();
 
@@ -550,7 +568,7 @@ export function createStyleInspector(
           for (const [k, node] of Object.entries(tabBtns)) {
             node.classList.toggle("is-active", k === id);
           }
-          renderBody();
+          renderBody({ resetScroll: true });
         },
       });
       tabBtns[id] = btn;
@@ -564,7 +582,7 @@ export function createStyleInspector(
       placeholder: t("searchProps", "Filter properties (e.g. padding, radius, shadow)…"),
       onInput: (ev) => {
         searchQuery = ev.target.value.trim().toLowerCase();
-        renderBody();
+        renderBody({ resetScroll: true });
       },
     });
     const searchRow = el("div", { class: "rl-search-row rl-search-row-split" }, [searchInput, twToggleBtn]);
@@ -683,6 +701,8 @@ export function createStyleInspector(
     card.appendChild(foot);
     root.appendChild(card);
 
+    let lastRespKey = "";
+    let lastUtilKey = "";
     function updateMeta() {
       const changes = livePatch.diff();
       const count = changes.length;
@@ -691,21 +711,25 @@ export function createStyleInspector(
       redoBtn.disabled = !history.canRedo();
 
       const responsive = getActiveResponsive();
-      if (responsive) {
-        responsiveScopeBar.style.display = "flex";
-        clear(responsiveScopeBar);
-        responsiveScopeBar.appendChild(
-          el("span", { class: "rl-resp-tag rl-mono", text: responsive.mediaQuery })
-        );
-        responsiveScopeBar.appendChild(
-          el("span", {
-            class: "rl-resp-note",
-            text: t("wbResponsiveHandoffTag", "Responsive handoff active"),
-          })
-        );
-      } else {
-        responsiveScopeBar.style.display = "none";
-        clear(responsiveScopeBar);
+      const respKey = responsive ? responsive.mediaQuery : "";
+      if (respKey !== lastRespKey) {
+        lastRespKey = respKey;
+        if (responsive) {
+          responsiveScopeBar.style.display = "flex";
+          clear(responsiveScopeBar);
+          responsiveScopeBar.appendChild(
+            el("span", { class: "rl-resp-tag rl-mono", text: responsive.mediaQuery })
+          );
+          responsiveScopeBar.appendChild(
+            el("span", {
+              class: "rl-resp-note",
+              text: t("wbResponsiveHandoffTag", "Responsive handoff active"),
+            })
+          );
+        } else {
+          responsiveScopeBar.style.display = "none";
+          clear(responsiveScopeBar);
+        }
       }
 
       if (utilityModeEnabled && count > 0) {
@@ -717,43 +741,50 @@ export function createStyleInspector(
           pseudo,
           framework: utilityDetect.framework || "tailwind",
         });
-        if (uDiff.hasUtilities) {
-          utilityPreviewEl.style.display = "flex";
-          clear(utilityPreviewEl);
-          utilityPreviewEl.appendChild(
-            el("div", { class: "rl-tw-diff-head" }, [
-              el("span", {
-                class: "rl-tw-diff-label",
-                text: uDiff.framework === "unocss" ? "UnoCSS diff" : "Tailwind diff",
-              }),
-              responsive
-                ? el("span", { class: "rl-tw-diff-mq rl-mono", text: responsive.mediaQuery })
-                : null,
-            ])
-          );
-          const list = el("div", { class: "rl-tw-diff-items rl-mono" });
-          for (const rep of uDiff.replacements.slice(0, 6)) {
-            list.appendChild(
-              el("span", { class: "rl-tw-diff-entry", title: `${rep.from} → ${rep.to}` }, [
-                el("span", { class: "rl-tw-old", text: rep.from }),
-                el("span", { class: "rl-tw-arrow", text: "→" }),
-                el("span", { class: "rl-tw-new", text: rep.to }),
+        const utilKey = uDiff.hasUtilities
+          ? JSON.stringify([uDiff.framework, respKey, uDiff.replacements.slice(0, 6), uDiff.added.slice(0, 6)])
+          : "";
+        if (utilKey !== lastUtilKey) {
+          lastUtilKey = utilKey;
+          if (uDiff.hasUtilities) {
+            utilityPreviewEl.style.display = "flex";
+            clear(utilityPreviewEl);
+            utilityPreviewEl.appendChild(
+              el("div", { class: "rl-tw-diff-head" }, [
+                el("span", {
+                  class: "rl-tw-diff-label",
+                  text: uDiff.framework === "unocss" ? "UnoCSS diff" : "Tailwind diff",
+                }),
+                responsive
+                  ? el("span", { class: "rl-tw-diff-mq rl-mono", text: responsive.mediaQuery })
+                  : null,
               ])
             );
+            const list = el("div", { class: "rl-tw-diff-items rl-mono" });
+            for (const rep of uDiff.replacements.slice(0, 6)) {
+              list.appendChild(
+                el("span", { class: "rl-tw-diff-entry", title: `${rep.from} → ${rep.to}` }, [
+                  el("span", { class: "rl-tw-old", text: rep.from }),
+                  el("span", { class: "rl-tw-arrow", text: "→" }),
+                  el("span", { class: "rl-tw-new", text: rep.to }),
+                ])
+              );
+            }
+            for (const addCls of uDiff.added.slice(0, 6)) {
+              list.appendChild(
+                el("span", { class: "rl-tw-diff-entry", title: `+${addCls}` }, [
+                  el("span", { class: "rl-tw-new", text: `+${addCls}` }),
+                ])
+              );
+            }
+            utilityPreviewEl.appendChild(list);
+          } else {
+            utilityPreviewEl.style.display = "none";
+            clear(utilityPreviewEl);
           }
-          for (const addCls of uDiff.added.slice(0, 6)) {
-            list.appendChild(
-              el("span", { class: "rl-tw-diff-entry", title: `+${addCls}` }, [
-                el("span", { class: "rl-tw-new", text: `+${addCls}` }),
-              ])
-            );
-          }
-          utilityPreviewEl.appendChild(list);
-        } else {
-          utilityPreviewEl.style.display = "none";
-          clear(utilityPreviewEl);
         }
-      } else {
+      } else if (lastUtilKey !== "") {
+        lastUtilKey = "";
         utilityPreviewEl.style.display = "none";
         clear(utilityPreviewEl);
       }
@@ -1360,9 +1391,30 @@ export function createStyleInspector(
       if (matchesSearch("glass", "glassmorphism", "backdrop", "blur", "frosted", "filter", "saturate")) {
         const rawBackdrop = currentEditOrComputed("backdrop-filter") || livePatch.getComputed("-webkit-backdrop-filter");
         const glass = parseBackdropFilter(rawBackdrop);
+        const glassStatusEl = el("span", {
+          class: "rl-mono rl-glass-status",
+          text: glass.enabled ? `${glass.blur}px · ${glass.saturate}%` : t("toggleOff", "Off"),
+        });
+        const glassSliderRefs = {};
+        const glassPresetBtns = [];
+        const syncGlassUi = () => {
+          const serialized = serializeBackdropFilter(glass);
+          glassStatusEl.textContent = glass.enabled ? `${glass.blur}px · ${glass.saturate}%` : t("toggleOff", "Off");
+          for (const entry of glassPresetBtns) {
+            const act =
+              (entry.preset.value === "none" && !glass.enabled) ||
+              (entry.preset.value !== "none" && serialized === entry.preset.value);
+            entry.btn.classList.toggle("is-active", act);
+          }
+          for (const [k, ref] of Object.entries(glassSliderRefs)) {
+            ref.range.value = String(glass[k]);
+            ref.readout.textContent = `${glass[k]}${ref.unitSuffix}`;
+          }
+        };
         const commitGlass = (commitHistory = true) => {
           const val = serializeBackdropFilter(glass);
           applyProp("backdrop-filter", val, commitHistory);
+          syncGlassUi();
         };
 
         const glassPresetRow = el(
@@ -1372,16 +1424,19 @@ export function createStyleInspector(
             const isAct =
               (preset.value === "none" && !glass.enabled) ||
               (preset.value !== "none" && serializeBackdropFilter(glass) === preset.value);
-            return el("button", {
+            const btn = el("button", {
               class: `rl-quick-tok-btn rl-mono${isAct ? " is-active" : ""}`,
               type: "button",
               title: `backdrop-filter: ${preset.value}`,
               text: preset.label,
               onClick: () => {
+                Object.assign(glass, parseBackdropFilter(preset.value));
                 applyProp("backdrop-filter", preset.value, true);
-                renderBody();
+                syncGlassUi();
               },
             });
+            glassPresetBtns.push({ preset, btn });
+            return btn;
           })
         );
 
@@ -1396,7 +1451,6 @@ export function createStyleInspector(
             onInput: () => {
               glass.enabled = true;
               glass[key] = Number(range.value);
-              valReadout.textContent = `${glass[key]}${unitSuffix}`;
               commitGlass(false);
             },
             onChange: () => {
@@ -1404,6 +1458,7 @@ export function createStyleInspector(
               updateMeta();
             },
           });
+          glassSliderRefs[key] = { range, readout: valReadout, unitSuffix };
           return el("div", { class: "rl-field" }, [
             el("div", { class: "rl-field-label" }, [el("span", { text: lbl }), valReadout]),
             el("div", { class: "rl-range-row" }, [range]),
@@ -1414,10 +1469,7 @@ export function createStyleInspector(
           el("div", { class: "rl-section" }, [
             el("div", { class: "rl-section-head" }, [
               el("span", { text: t("wbGlassmorphism", "Glassmorphism") }),
-              el("span", {
-                class: "rl-mono rl-glass-status",
-                text: glass.enabled ? `${glass.blur}px · ${glass.saturate}%` : t("toggleOff", "Off"),
-              }),
+              glassStatusEl,
             ]),
             glassPresetRow,
             mkGlassSlider("blur", t("wbGlassBlur", "Backdrop blur"), 0, 40, "px"),
@@ -1648,7 +1700,11 @@ export function createStyleInspector(
               onClick: () => {
                 layoutOverlayEnabled = !layoutOverlayEnabled;
                 syncLayoutOverlay();
-                renderBody();
+                tracksToggleBtn.classList.toggle("is-active", Boolean(layoutOverlayEnabled));
+                tracksToggleBtn.setAttribute("aria-pressed", String(Boolean(layoutOverlayEnabled)));
+                tracksToggleBtn.textContent = layoutOverlayEnabled
+                  ? t("wbTracksOn", "Tracks ON")
+                  : t("wbTracksOff", "Tracks OFF");
               },
             })
           : null;
@@ -1694,12 +1750,14 @@ export function createStyleInspector(
 
         const buildIconMatrix = (prop, title, items) => {
           const curVal = String(livePatch.getComputed(prop) || "").toLowerCase();
+          const fieldLbl = el("span", { class: `rl-field-label${isChanged(prop) ? " is-changed" : ""}`, text: title });
+          const matrixBtns = [];
           const row = el(
             "div",
             { class: "rl-align-matrix", role: "group", "aria-label": title },
             items.map((item) => {
               const active = curVal === item.val || (item.alias && curVal === item.alias);
-              return el("button", {
+              const btn = el("button", {
                 class: `rl-align-btn${active ? " is-active" : ""}`,
                 type: "button",
                 title: `${prop}: ${item.val}`,
@@ -1707,20 +1765,40 @@ export function createStyleInspector(
                 "aria-pressed": String(Boolean(active)),
                 onClick: () => {
                   applyProp(prop, item.val, true);
-                  renderBody();
+                  for (const entry of matrixBtns) {
+                    const isAct = entry.btn === btn;
+                    entry.btn.classList.toggle("is-active", isAct);
+                    entry.btn.setAttribute("aria-pressed", String(isAct));
+                  }
+                  fieldLbl.classList.toggle("is-changed", isChanged(prop));
                 },
               }, [item.glyph ? buildAlignGlyph(item.glyph) : el("span", { class: "rl-mono", text: item.text })]);
+              matrixBtns.push({ btn, item });
+              return btn;
             })
           );
-          return el("div", { class: "rl-field" }, [
-            el("span", { class: `rl-field-label${isChanged(prop) ? " is-changed" : ""}`, text: title }),
-            row,
-          ]);
+          return el("div", { class: "rl-field" }, [fieldLbl, row]);
         };
 
         if (isFlex) {
           const curDir = String(livePatch.getComputed("flex-direction") || "row").toLowerCase();
-          const curWrap = String(livePatch.getComputed("flex-wrap") || "nowrap").toLowerCase();
+          let wrapOn = String(livePatch.getComputed("flex-wrap") || "nowrap").toLowerCase() === "wrap";
+          const dirLbl = el("span", {
+            class: `rl-field-label${isChanged("flex-direction") ? " is-changed" : ""}`,
+            text: t("wbFlexDirWrap", "Direction & Wrap"),
+          });
+          const dirBtns = [];
+          const wrapBtn = el("button", {
+            class: `rl-btn is-sm${wrapOn ? " is-primary" : ""}`,
+            type: "button",
+            title: "flex-wrap: wrap / nowrap",
+            text: t("wbWrap", "Wrap"),
+            onClick: () => {
+              wrapOn = !wrapOn;
+              applyProp("flex-wrap", wrapOn ? "wrap" : "nowrap", true);
+              wrapBtn.classList.toggle("is-primary", wrapOn);
+            },
+          });
           const dirRow = el("div", { class: "rl-flex-dir-row" }, [
             el(
               "div",
@@ -1730,36 +1808,27 @@ export function createStyleInspector(
                 { val: "column", text: "↓", title: "column" },
                 { val: "row-reverse", text: "←", title: "row-reverse" },
                 { val: "column-reverse", text: "↑", title: "column-reverse" },
-              ].map((d) =>
-                el("button", {
+              ].map((d) => {
+                const btn = el("button", {
                   class: `rl-seg-btn rl-mono${curDir === d.val ? " is-active" : ""}`,
                   type: "button",
                   title: `flex-direction: ${d.title}`,
                   text: d.text,
                   onClick: () => {
                     applyProp("flex-direction", d.val, true);
-                    renderBody();
+                    for (const x of dirBtns) x.classList.toggle("is-active", x === btn);
+                    dirLbl.classList.toggle("is-changed", isChanged("flex-direction"));
                   },
-                })
-              )
+                });
+                dirBtns.push(btn);
+                return btn;
+              })
             ),
-            el("button", {
-              class: `rl-btn is-sm${curWrap === "wrap" ? " is-primary" : ""}`,
-              type: "button",
-              title: "flex-wrap: wrap / nowrap",
-              text: t("wbWrap", "Wrap"),
-              onClick: () => {
-                applyProp("flex-wrap", curWrap === "wrap" ? "nowrap" : "wrap", true);
-                renderBody();
-              },
-            }),
+            wrapBtn,
           ]);
 
           studioChildren.push(
-            el("div", { class: "rl-field" }, [
-              el("span", { class: `rl-field-label${isChanged("flex-direction") ? " is-changed" : ""}`, text: t("wbFlexDirWrap", "Direction & Wrap") }),
-              dirRow,
-            ]),
+            el("div", { class: "rl-field" }, [dirLbl, dirRow]),
             el("div", { class: "rl-grid-2" }, [
               buildIconMatrix("justify-content", t("prop.justify-content", "Justify"), [
                 { val: "flex-start", alias: "start", glyph: "j-start" },
@@ -2167,20 +2236,26 @@ export function createStyleInspector(
         const mLinkBtn = el("button", {
           class: `rl-icon-btn${linkMargin ? " is-active" : ""}`,
           type: "button",
+          "aria-pressed": String(Boolean(linkMargin)),
           title: t("linkMarginSides", "Link all margin sides"),
           onClick: () => {
             linkMargin = !linkMargin;
-            renderBody();
+            mLinkBtn.classList.toggle("is-active", linkMargin);
+            mLinkBtn.setAttribute("aria-pressed", String(linkMargin));
+            mLinkBtn.replaceChildren(svgIcon(linkMargin ? "link" : "unlink", 13));
           },
         }, [svgIcon(linkMargin ? "link" : "unlink", 13)]);
 
         const pLinkBtn = el("button", {
           class: `rl-icon-btn${linkPadding ? " is-active" : ""}`,
           type: "button",
+          "aria-pressed": String(Boolean(linkPadding)),
           title: t("linkPaddingSides", "Link all padding sides"),
           onClick: () => {
             linkPadding = !linkPadding;
-            renderBody();
+            pLinkBtn.classList.toggle("is-active", linkPadding);
+            pLinkBtn.setAttribute("aria-pressed", String(linkPadding));
+            pLinkBtn.replaceChildren(svgIcon(linkPadding ? "link" : "unlink", 13));
           },
         }, [svgIcon(linkPadding ? "link" : "unlink", 13)]);
 
@@ -2352,6 +2427,7 @@ export function createStyleInspector(
       if (matchesSearch("transform", "rotate", "scale", "translate", "move", "fx")) {
         const tr = parseSimpleTransform(livePatch.getComputed("transform"));
         const commitTr = () => applyProp("transform", serializeSimpleTransform(tr));
+        const trInputs = {};
         const mkTr = (key, lbl, step = 1) => {
           const inp = el("input", {
             class: "rl-input rl-mono",
@@ -2363,6 +2439,7 @@ export function createStyleInspector(
               commitTr();
             },
           });
+          trInputs[key] = inp;
           return el("div", { class: "rl-field" }, [el("span", { class: "rl-field-label", text: lbl }), inp]);
         };
 
@@ -2380,7 +2457,9 @@ export function createStyleInspector(
                   tr.rotate = 0;
                   tr.scale = 1;
                   commitTr();
-                  renderBody();
+                  for (const [k, inp] of Object.entries(trInputs)) {
+                    inp.value = String(tr[k]);
+                  }
                 },
               }),
             ]),
@@ -2397,7 +2476,8 @@ export function createStyleInspector(
       return nodes;
     }
 
-    function renderBody() {
+    function renderBody(opts = {}) {
+      const prevScrollTop = opts && opts.resetScroll ? 0 : body.scrollTop;
       clear(body);
       contrastListeners = [];
       colorFieldControllers = new Map();
@@ -2418,9 +2498,11 @@ export function createStyleInspector(
             el("div", { text: t("noPropMatches", "No matching CSS properties") }),
           ])
         );
+        body.scrollTop = 0;
         return;
       }
       for (const s of sections) body.appendChild(s);
+      body.scrollTop = prevScrollTop;
     }
 
     refreshMetaFn = () => {
