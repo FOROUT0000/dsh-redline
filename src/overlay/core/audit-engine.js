@@ -2,6 +2,13 @@
 // Extended A11y & Overflow Audit detectors (focus order, :focus-visible, heading hierarchy,
 // image CLS dimensions, mobile 390px overflow) and Multi-Viewport Batch Audit engine.
 
+import {
+  getCssomIndex,
+  createSelectorBuckets,
+  addSelectorToBuckets,
+  matchSelectorBuckets,
+} from "./cssom-index.js";
+
 export const BATCH_VIEWPORTS = Object.freeze([
   Object.freeze({ id: "mobile", width: 390, label: "Mobile · 390px" }),
   Object.freeze({ id: "desktop", width: 1440, label: "Desktop · 1440px" }),
@@ -147,27 +154,18 @@ export function analyzeCssRuleFocusEffect(selectorText, styleDecl) {
   return { visibleFocus, suppressedFocus, suppressedBase };
 }
 
-function walkStyleRules(rules, visit) {
-  if (!rules) return;
-  for (let i = 0; i < rules.length; i += 1) {
-    const rule = rules[i];
-    if (!rule) continue;
-    if (rule.type === 1 && rule.selectorText && rule.style) {
-      visit(rule);
-    } else if (rule.cssRules && rule.cssRules.length > 0) {
-      walkStyleRules(rule.cssRules, visit);
-    }
-  }
+function buildBucketSet(set) {
+  const buckets = createSelectorBuckets();
+  for (const sel of set) addSelectorToBuckets(buckets, sel);
+  return buckets;
 }
 
 /**
- * Builds a once-per-scan stylesheet index of selectors that suppress or provide :focus-visible styles.
+ * Builds a cached stylesheet index of selectors that suppress or provide :focus-visible styles,
+ * reusing cssom-index.js so document.styleSheets is never walked redundantly.
  */
 export function buildFocusStyleIndex(doc) {
-  const visibleFocusSet = new Set();
-  const suppressedFocusSet = new Set();
-  const suppressedBaseSet = new Set();
-  if (!doc || !doc.styleSheets) {
+  if (!doc || (!doc.styleSheets && !doc.adoptedStyleSheets)) {
     return {
       visibleFocusSelectors: [],
       suppressedFocusSelectors: [],
@@ -175,49 +173,38 @@ export function buildFocusStyleIndex(doc) {
     };
   }
 
-  for (let i = 0; i < doc.styleSheets.length; i += 1) {
-    const sheet = doc.styleSheets[i];
-    const owner = sheet?.ownerNode;
-    if (owner && typeof owner.getAttribute === "function") {
-      if (owner.getAttribute("data-rl-force") === "1" || owner.getAttribute("data-rl-batch-vp")) continue;
-    }
-    let rules = null;
-    try {
-      rules = sheet.cssRules || sheet.rules;
-    } catch {
-      continue;
-    }
-    walkStyleRules(rules, (rule) => {
-      const sel = rule.selectorText;
-      const st = rule.style;
-      if (
-        !/:focus/i.test(sel) &&
-        !st.outline &&
-        !st.outlineStyle &&
-        !st.outlineWidth &&
-        (typeof st.getPropertyValue !== "function" ||
-          (!st.getPropertyValue("outline") &&
-            !st.getPropertyValue("outline-style") &&
-            !st.getPropertyValue("outline-width")))
-      ) {
-        return;
-      }
-      const res = analyzeCssRuleFocusEffect(sel, st);
-      for (const s of res.visibleFocus) visibleFocusSet.add(s);
-      for (const s of res.suppressedFocus) suppressedFocusSet.add(s);
-      for (const s of res.suppressedBase) suppressedBaseSet.add(s);
-    });
+  const cssom = getCssomIndex(doc);
+  if (cssom.focusIndex) return cssom.focusIndex;
+
+  const visibleFocusSet = new Set();
+  const suppressedFocusSet = new Set();
+  const suppressedBaseSet = new Set();
+  const focusRules = cssom.focusRules || [];
+
+  for (let i = 0; i < focusRules.length; i += 1) {
+    const { selectorText, style } = focusRules[i];
+    const res = analyzeCssRuleFocusEffect(selectorText, style);
+    for (const s of res.visibleFocus) visibleFocusSet.add(s);
+    for (const s of res.suppressedFocus) suppressedFocusSet.add(s);
+    for (const s of res.suppressedBase) suppressedBaseSet.add(s);
   }
 
-  return {
+  const index = {
     visibleFocusSelectors: Array.from(visibleFocusSet),
     suppressedFocusSelectors: Array.from(suppressedFocusSet),
     suppressedBaseSelectors: Array.from(suppressedBaseSet),
+    visibleFocusBuckets: buildBucketSet(visibleFocusSet),
+    suppressedFocusBuckets: buildBucketSet(suppressedFocusSet),
+    suppressedBaseBuckets: buildBucketSet(suppressedBaseSet),
   };
+  cssom.focusIndex = index;
+  return index;
 }
 
-function matchesAnySelector(el, selectors) {
-  if (!el || typeof el.matches !== "function" || !Array.isArray(selectors) || !selectors.length) return false;
+function matchesAnySelector(el, selectors, buckets = null) {
+  if (!el || typeof el.matches !== "function") return false;
+  if (buckets) return matchSelectorBuckets(el, buckets);
+  if (!Array.isArray(selectors) || !selectors.length) return false;
   for (let i = 0; i < selectors.length; i += 1) {
     try {
       if (el.matches(selectors[i])) return true;
@@ -256,14 +243,14 @@ export function auditFocusVisibleElement(el, focusIndex, cs) {
   if (!inlineSuppresses) {
     if (!idx.suppressedFocusSelectors?.length && !idx.suppressedBaseSelectors?.length) return null;
 
-    const suppressedByFocusRule = matchesAnySelector(el, idx.suppressedFocusSelectors);
+    const suppressedByFocusRule = matchesAnySelector(el, idx.suppressedFocusSelectors, idx.suppressedFocusBuckets);
     const suppressedByBaseRule =
       !suppressedByFocusRule &&
       (!cs || cs.outlineStyle === "none" || cs.outlineWidth === "0px") &&
-      matchesAnySelector(el, idx.suppressedBaseSelectors);
+      matchesAnySelector(el, idx.suppressedBaseSelectors, idx.suppressedBaseBuckets);
 
     if (!suppressedByFocusRule && !suppressedByBaseRule) return null;
-    if (matchesAnySelector(el, idx.visibleFocusSelectors)) return null;
+    if (matchesAnySelector(el, idx.visibleFocusSelectors, idx.visibleFocusBuckets)) return null;
   }
 
   return {
@@ -522,47 +509,28 @@ export function evaluateMediaQueryForWidth(conditionText, widthPx) {
 /**
  * Collects CSS rules inside @media blocks that match `targetWidthPx` so a constrained 390px
  * batch pass activates responsive mobile layout rules even inside a 1440px browser window.
+ * Reuses cssom-index.js mediaBlocks cache instead of re-walking document.styleSheets.
  */
 export function buildBatchMediaOverrideCss(doc, targetWidthPx) {
-  if (!doc || !doc.styleSheets || !Number.isFinite(targetWidthPx)) return "";
+  if (!doc || (!doc.styleSheets && !doc.adoptedStyleSheets) || !Number.isFinite(targetWidthPx)) return "";
+  const cssom = getCssomIndex(doc);
+  if (!cssom.batchMediaCssCache) cssom.batchMediaCssCache = new Map();
+  if (cssom.batchMediaCssCache.has(targetWidthPx)) return cssom.batchMediaCssCache.get(targetWidthPx);
+
   const chunks = [];
-
-  function walkMedia(rules) {
-    if (!rules) return;
-    for (let i = 0; i < rules.length; i += 1) {
-      const rule = rules[i];
-      if (!rule) continue;
-      if (rule.type === 4 && rule.media) {
-        const cond = rule.conditionText || rule.media.mediaText || "";
-        const matched = evaluateMediaQueryForWidth(cond, targetWidthPx);
-        if (matched === true && rule.cssRules) {
-          for (let j = 0; j < rule.cssRules.length; j += 1) {
-            const inner = rule.cssRules[j];
-            if (inner && inner.cssText) chunks.push(inner.cssText);
-          }
-        }
-      } else if (rule.cssRules && rule.cssRules.length > 0 && rule.type !== 4) {
-        walkMedia(rule.cssRules);
-      }
+  const mediaBlocks = cssom.mediaBlocks || [];
+  for (let i = 0; i < mediaBlocks.length; i += 1) {
+    const { cond, cssRules } = mediaBlocks[i];
+    if (!cssRules || evaluateMediaQueryForWidth(cond, targetWidthPx) !== true) continue;
+    for (let j = 0; j < cssRules.length; j += 1) {
+      const inner = cssRules[j];
+      if (inner && inner.cssText) chunks.push(inner.cssText);
     }
   }
 
-  for (let i = 0; i < doc.styleSheets.length; i += 1) {
-    const sheet = doc.styleSheets[i];
-    const owner = sheet?.ownerNode;
-    if (owner && typeof owner.getAttribute === "function") {
-      if (owner.getAttribute("data-rl-force") === "1" || owner.getAttribute("data-rl-batch-vp")) continue;
-    }
-    let rules = null;
-    try {
-      rules = sheet.cssRules || sheet.rules;
-    } catch {
-      continue;
-    }
-    walkMedia(rules);
-  }
-
-  return chunks.join("\n");
+  const out = chunks.join("\n");
+  cssom.batchMediaCssCache.set(targetWidthPx, out);
+  return out;
 }
 
 /**
@@ -622,11 +590,6 @@ export function isOverflowContainedByAncestor(
  */
 export function pruneCascadeOverflowFindings(overflowFindings = [], viewportWidth = 390) {
   if (!Array.isArray(overflowFindings) || overflowFindings.length <= 1) return overflowFindings;
-  const elSet = new Set(overflowFindings.map((f) => f.element).filter(Boolean));
-  const byEl = new Map();
-  for (const f of overflowFindings) {
-    if (f.element) byEl.set(f.element, f);
-  }
 
   const hasIntrinsicPressure = (f) => {
     const meta = f._overflowMeta;
@@ -638,42 +601,47 @@ export function pruneCascadeOverflowFindings(overflowFindings = [], viewportWidt
     return false;
   };
 
+  const intrinsicByEl = new Map();
+  for (let i = 0; i < overflowFindings.length; i += 1) {
+    const f = overflowFindings[i];
+    if (f?.element) intrinsicByEl.set(f.element, hasIntrinsicPressure(f));
+  }
+
+  // Single O(N * D) upward parent-chain pass replaces O(N^2) node.contains() scans
+  const hasOverflowingAncestor = new Set();
+  const hasOverflowingDescendant = new Set();
+  const hasIntrinsicDescendant = new Set();
+
+  for (const [el, isIntrinsic] of intrinsicByEl.entries()) {
+    let cur = el.parentElement || (el.parentNode && el.parentNode.nodeType === 1 ? el.parentNode : null);
+    while (cur) {
+      if (intrinsicByEl.has(cur)) {
+        hasOverflowingAncestor.add(el);
+        const alreadyMarkedDesc = hasOverflowingDescendant.has(cur);
+        const alreadyMarkedIntr = hasIntrinsicDescendant.has(cur);
+        hasOverflowingDescendant.add(cur);
+        if (isIntrinsic) hasIntrinsicDescendant.add(cur);
+        if (alreadyMarkedDesc && (!isIntrinsic || alreadyMarkedIntr)) break;
+      }
+      cur = cur.parentElement || (cur.parentNode && cur.parentNode.nodeType === 1 ? cur.parentNode : null);
+    }
+  }
+
   const kept = [];
-  for (const item of overflowFindings) {
+  for (let i = 0; i < overflowFindings.length; i += 1) {
+    const item = overflowFindings[i];
     const node = item.element;
     if (!node) {
       kept.push(item);
       continue;
     }
 
-    const selfIntrinsic = hasIntrinsicPressure(item);
-
-    // 1. If a descendant of `node` ALSO overflows and explains the overflow (either because the descendant
-    // has intrinsic pressure, or because `node` itself does not), skip the wrapper `node`.
-    let hasBetterDescendant = false;
-    for (const otherEl of elSet) {
-      if (otherEl !== node && typeof node.contains === "function" && node.contains(otherEl)) {
-        const otherItem = byEl.get(otherEl);
-        if (!selfIntrinsic || (otherItem && hasIntrinsicPressure(otherItem))) {
-          hasBetterDescendant = true;
-          break;
-        }
-      }
-    }
+    const selfIntrinsic = intrinsicByEl.get(node);
+    const hasBetterDescendant = selfIntrinsic
+      ? hasIntrinsicDescendant.has(node)
+      : hasOverflowingDescendant.has(node);
     if (hasBetterDescendant) continue;
-
-    // 2. If an ancestor of `node` is also overflowing AND `node` has no intrinsic width pressure,
-    // `node` is just a passive victim (e.g. a normal <h3>, <p>, <span>, or width:100% <img> inside a stretched container).
-    let hasOverflowingAncestor = false;
-    let cur = node.parentElement;
-    while (cur) {
-      if (byEl.has(cur)) {
-        hasOverflowingAncestor = true;
-        break;
-      }
-      cur = cur.parentElement;
-    }
-    if (hasOverflowingAncestor && !selfIntrinsic) continue;
+    if (hasOverflowingAncestor.has(node) && !selfIntrinsic) continue;
 
     kept.push(item);
   }
@@ -1129,24 +1097,23 @@ const SAFE_AUTO_FIX_SET = new Set(SAFE_AUTO_FIX_CHECKS);
 export function selectSafeAutoFixFindings(findings) {
   if (!Array.isArray(findings) || !findings.length) return [];
   const out = [];
-  const seenElCheck = new Set();
+  const seenElCheck = new Map();
   const seenKeyCheck = new Set();
 
-  for (const item of findings) {
+  for (let i = 0; i < findings.length; i += 1) {
+    const item = findings[i];
     if (!item || !SAFE_AUTO_FIX_SET.has(item.check) || !item.fix) continue;
     if (item.element && typeof item.element.isConnected === "boolean" && !item.element.isConnected) {
       continue;
     }
     if (item.element) {
-      let bucket = null;
-      for (const entry of seenElCheck) {
-        if (entry.el === item.element && entry.check === item.check) {
-          bucket = entry;
-          break;
-        }
+      let checks = seenElCheck.get(item.element);
+      if (checks && checks.has(item.check)) continue;
+      if (!checks) {
+        checks = new Set();
+        seenElCheck.set(item.element, checks);
       }
-      if (bucket) continue;
-      seenElCheck.add({ el: item.element, check: item.check });
+      checks.add(item.check);
     } else {
       const key = `${item.selector || item.label || ""}::${item.check}`;
       if (seenKeyCheck.has(key)) continue;

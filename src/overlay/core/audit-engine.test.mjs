@@ -6,6 +6,7 @@ import {
   NON_VISUAL_AUDIT_TAGS,
   auditFocusOrderDescriptor,
   analyzeCssRuleFocusEffect,
+  buildFocusStyleIndex,
   auditFocusVisibleElement,
   auditHeadingHierarchy,
   extractHeadingEntry,
@@ -18,11 +19,13 @@ import {
   selectSafeAutoFixFindings,
   computeTabOrderGraph,
   evaluateMediaQueryForWidth,
+  buildBatchMediaOverrideCss,
   isOverflowContainedByAncestor,
   pruneCascadeOverflowFindings,
   mergeBatchAuditFindings,
   reconcileAuditFindingsAfterFix,
 } from "./audit-engine.js";
+import { getCssomIndex, disposeCssomIndex } from "./cssom-index.js";
 import { overflowWidth, applyAuditFixLive, auditElement, effectiveBackgroundColor, groupAuditFindings } from "./color-a11y.js";
 
 test("auditFocusOrderDescriptor flags positive tabindex on native and custom elements", () => {
@@ -565,6 +568,109 @@ test("audit-drawer Fix & Pin awaits commitAuditFix, reconciles in place without 
     !commitBody.includes('behavior: "smooth"'),
     "commitAuditFix must not fire smooth scroll mid-capture"
   );
+});
+
+test("buildFocusStyleIndex and buildBatchMediaOverrideCss reuse cssom-index once and bucket focus selectors", () => {
+  const mkDecl = (props) => {
+    const entries = Object.entries(props);
+    const st = {
+      length: entries.length,
+      cssText: entries.map(([k, v]) => `${k}: ${v};`).join(" "),
+      getPropertyValue: (p) => (p in props ? String(props[p]) : ""),
+      outline: props.outline || "",
+      outlineStyle: props["outline-style"] || "",
+      outlineWidth: props["outline-width"] || "",
+    };
+    entries.forEach(([k], i) => { st[i] = k; });
+    return st;
+  };
+  const rules = [];
+  for (let i = 0; i < 400; i += 1) {
+    rules.push({ type: 1, selectorText: `.noise-${i}:focus`, style: mkDecl({ outline: "none" }) });
+  }
+  rules.push({ type: 1, selectorText: ".bad-focus:focus", style: mkDecl({ outline: "none" }) });
+  rules.push({
+    type: 4,
+    conditionText: "(max-width: 600px)",
+    media: { mediaText: "(max-width: 600px)" },
+    cssRules: [{ type: 1, cssText: ".grid { grid-template-columns: 1fr; }", selectorText: ".grid", style: mkDecl({}) }],
+  });
+
+  const doc = {
+    head: { nodeType: 1, tagName: "HEAD" },
+    styleSheets: [
+      { cssRules: rules },
+      {
+        ownerNode: { dataset: { rlBatchVp: "1" }, getAttribute: (k) => (k === "data-rl-batch-vp" ? "1" : null) },
+        cssRules: [{ type: 4, conditionText: "(max-width: 600px)", cssRules: [{ cssText: ".leak { color: red; }" }] }],
+      },
+    ],
+  };
+
+  const focusIdx1 = buildFocusStyleIndex(doc);
+  const focusIdx2 = buildFocusStyleIndex(doc);
+  assert.equal(focusIdx1, focusIdx2, "buildFocusStyleIndex must reuse cached result on cssom index");
+
+  const mediaCss390 = buildBatchMediaOverrideCss(doc, 390);
+  const mediaCss390Again = buildBatchMediaOverrideCss(doc, 390);
+  const mediaCss1440 = buildBatchMediaOverrideCss(doc, 1440);
+  assert.equal(mediaCss390, mediaCss390Again);
+  assert.ok(mediaCss390.includes(".grid { grid-template-columns: 1fr; }"));
+  assert.equal(mediaCss390.includes(".leak"), false, "must ignore internal data-rl-batch-vp sheets");
+  assert.equal(mediaCss1440, "");
+
+  // Single CSSOM traversal shared across both buildFocusStyleIndex and buildBatchMediaOverrideCss
+  assert.equal(getCssomIndex(doc).stats.buildCount, 1);
+
+  let matchCalls = 0;
+  const targetBtn = {
+    nodeType: 1,
+    tagName: "BUTTON",
+    id: "btn-1",
+    classList: ["bad-focus"],
+    style: { outline: "", outlineStyle: "" },
+    hasAttribute: () => false,
+    getAttribute: () => null,
+    matches: (sel) => { matchCalls += 1; return sel === ".bad-focus"; },
+  };
+  const finding = auditFocusVisibleElement(targetBtn, focusIdx1, { outlineStyle: "none" });
+  assert.equal(finding.check, "focusVisible");
+  assert.ok(matchCalls <= 2, `expected <= 2 matches() calls via buckets against 400 rules, got ${matchCalls}`);
+
+  disposeCssomIndex(doc);
+});
+
+test("pruneCascadeOverflowFindings works in O(N*D) via parentElement without calling node.contains()", () => {
+  const root = { id: "root", parentElement: null, contains: () => { throw new Error("contains() must not be called"); } };
+  const branchA = { id: "branchA", parentElement: root, contains: root.contains };
+  const culprit = { id: "culprit", parentElement: branchA, contains: root.contains };
+  const leaf = { id: "leaf", parentElement: culprit, contains: root.contains };
+
+  const raw = [
+    { element: root, selector: "#root", check: "overflow", _overflowMeta: { minWidthPx: 0, explicitWidthPx: 0, nowrap: false, replacedMedia: false, rectWidth: 500, scrollWidth: 500, clientWidth: 500 } },
+    { element: branchA, selector: "#branchA", check: "overflow", _overflowMeta: { minWidthPx: 0, explicitWidthPx: 0, nowrap: false, replacedMedia: false, rectWidth: 500, scrollWidth: 500, clientWidth: 500 } },
+    { element: culprit, selector: "#culprit", check: "overflow", _overflowMeta: { minWidthPx: 460, explicitWidthPx: 0, nowrap: true, replacedMedia: false, rectWidth: 460, scrollWidth: 460, clientWidth: 460 } },
+    { element: leaf, selector: "#leaf", check: "overflow", _overflowMeta: { minWidthPx: 0, explicitWidthPx: 0, nowrap: false, replacedMedia: false, rectWidth: 80, scrollWidth: 80, clientWidth: 80 } },
+  ];
+  const pruned = pruneCascadeOverflowFindings(raw, 390);
+  assert.equal(pruned.length, 1);
+  assert.equal(pruned[0].selector, "#culprit");
+});
+
+test("selectSafeAutoFixFindings deduplicates large finding lists in O(N) via Map<Element, Set<string>>", () => {
+  const elements = Array.from({ length: 500 }, (_, i) => ({ id: `el-${i}`, isConnected: true }));
+  const findings = [];
+  for (let round = 0; round < 4; round += 1) {
+    for (const el of elements) {
+      findings.push({ check: "contrast", element: el, fix: { prop: "color", after: "#111" } });
+      findings.push({ check: "imageCls", element: el, fix: { prop: "width / height", attrs: { width: "100", height: "100" } } });
+    }
+  }
+  const t0 = performance.now();
+  const picked = selectSafeAutoFixFindings(findings);
+  const elapsedMs = performance.now() - t0;
+  assert.equal(picked.length, 1000);
+  assert.ok(elapsedMs < 50, `expected O(N) dedup on 4000 findings < 50ms, took ${elapsedMs.toFixed(1)}ms`);
 });
 
 

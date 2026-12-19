@@ -5,7 +5,14 @@
 // and builds a single unified refactoring plan for the coding agent.
 
 import { parseColor, hexOf } from "./color-a11y.js";
-import { getCssomIndex, walkDocumentStyleSheets, matchesMediaConds } from "./cssom-index.js";
+import {
+  getCssomIndex,
+  matchesMediaConds,
+  splitTopLevel,
+  createSelectorBuckets,
+  addSelectorToBuckets,
+  matchSelectorBuckets,
+} from "./cssom-index.js";
 import { recordOriginalStyleProp } from "./baseline-diff-meta.js";
 
 const COLOR_CLUSTER_THRESHOLD = 0.048; // OKLab ΔE_OK (~3-5% perceptual difference: groups #6b7280, #6d7280, #717684)
@@ -409,21 +416,49 @@ function canonicalPropFamily(propName) {
   return "";
 }
 
+const DYNAMIC_PSEUDO_RE = /:(?:hover|active|focus|focus-visible|focus-within|before|after|placeholder|selection)/i;
+
+function normalizeTokenizedPropIndex(rawIndex) {
+  if (!rawIndex || typeof rawIndex.entries !== "function") return null;
+  const normalized = new Map();
+  for (const [fam, val] of rawIndex.entries()) {
+    if (!val) continue;
+    if (val.byId && val.byClass && val.byTag && val.universal) {
+      normalized.set(fam, val);
+    } else if (Array.isArray(val) && val.length > 0) {
+      const buckets = createSelectorBuckets();
+      const seen = new Set();
+      for (let i = 0; i < val.length; i += 1) {
+        for (const sel of splitTopLevel(String(val[i] || ""), ",")) {
+          if (!sel || seen.has(sel)) continue;
+          seen.add(sel);
+          addSelectorToBuckets(buckets, sel);
+        }
+      }
+      if (buckets.all.length > 0) normalized.set(fam, buckets);
+    }
+  }
+  return normalized;
+}
+
 /**
- * Builds an index of CSS rules that declare var(--...) per canonical property family,
- * so we know when an element's property is ALREADY tokenized vs hardcoded.
+ * Builds a bucketed index of CSS rules that declare var(--...) per canonical property family,
+ * reusing cssom-index.js so we never re-walk document.styleSheets and match in O(1) subject buckets.
  */
 export function buildTokenizedPropIndex(doc, win = typeof window !== "undefined" ? window : null) {
   const byProp = new Map();
   if (!doc) return byProp;
 
-  walkDocumentStyleSheets(doc, (rule, mediaConds) => {
-    if (!matchesMediaConds(mediaConds, win)) return;
+  const cssom = getCssomIndex(doc);
+  const varRuleList = cssom.varRuleList || [];
+  const seenPerProp = new Map();
+
+  for (let r = 0; r < varRuleList.length; r += 1) {
+    const { rule, mediaConds } = varRuleList[r];
+    if (!matchesMediaConds(mediaConds, win)) continue;
     const st = rule.style;
     const selText = String(rule.selectorText || "").trim();
-    if (!st || !selText || selText.includes(":root")) return;
-    const cssText = String(st.cssText || "");
-    if (!cssText.includes("var(--")) return;
+    if (!st || !selText || selText.includes(":root")) continue;
 
     const matchedFamilies = new Set();
     for (let i = 0; i < st.length; i += 1) {
@@ -436,65 +471,120 @@ export function buildTokenizedPropIndex(doc, win = typeof window !== "undefined"
       if (fam) matchedFamilies.add(fam);
     }
 
-    if (matchedFamilies.size === 0) return;
-    // Strip pseudo-elements/pseudo-classes that cannot match static DOM elements cleanly
-    const cleanSelectors = selText
-      .split(",")
-      .map((s) => s.trim())
-      .filter((s) => s && !/:(?:hover|active|focus|focus-visible|focus-within|before|after|placeholder|selection)/i.test(s));
-    if (!cleanSelectors.length) return;
-    const joined = cleanSelectors.join(", ");
-    for (const fam of matchedFamilies) {
-      let arr = byProp.get(fam);
-      if (!arr) {
-        arr = [];
-        byProp.set(fam, arr);
-      }
-      arr.push(joined);
-    }
-  });
+    if (matchedFamilies.size === 0) continue;
+    const cleanSelectors = splitTopLevel(selText, ",").filter((s) => s && !DYNAMIC_PSEUDO_RE.test(s));
+    if (!cleanSelectors.length) continue;
 
-  // Deduplicate & merge selector lists per property family for fast single el.matches() lookup
-  const merged = new Map();
-  for (const [fam, list] of byProp.entries()) {
-    merged.set(fam, Array.from(new Set(list)));
+    for (const fam of matchedFamilies) {
+      let buckets = byProp.get(fam);
+      let seen = seenPerProp.get(fam);
+      if (!buckets) {
+        buckets = createSelectorBuckets();
+        seen = new Set();
+        byProp.set(fam, buckets);
+        seenPerProp.set(fam, seen);
+      }
+      for (let j = 0; j < cleanSelectors.length; j += 1) {
+        const sel = cleanSelectors[j];
+        if (seen.has(sel)) continue;
+        seen.add(sel);
+        addSelectorToBuckets(buckets, sel);
+      }
+    }
   }
-  return merged;
+
+  return byProp;
 }
 
-function isElementPropTokenized(el, propFamily, tokenizedPropIndex) {
+function cacheGet(weakMap, el, key) {
+  const m = weakMap ? weakMap.get(el) : null;
+  return m && m.has(key) ? m.get(key) : undefined;
+}
+
+function cacheSet(weakMap, el, key, value) {
+  if (!weakMap || !el) return;
+  let m = weakMap.get(el);
+  if (!m) {
+    m = new Map();
+    weakMap.set(el, m);
+  }
+  m.set(key, value);
+}
+
+function isElementPropTokenized(el, propFamily, tokenizedPropIndex, directCache = null) {
   if (!el || !propFamily) return false;
-  // Check inline style first
+  const cached = cacheGet(directCache, el, propFamily);
+  if (cached !== undefined) return cached;
+
+  let hit = false;
   if (el.style && typeof el.style.getPropertyValue === "function") {
     const inlineVal = el.style.getPropertyValue(propFamily);
     if (inlineVal && inlineVal.includes("var(--") && !inlineVal.includes("--rl-")) {
-      return true;
+      hit = true;
     }
   }
-  if (!tokenizedPropIndex || typeof el.matches !== "function") return false;
-  const selectors = tokenizedPropIndex.get(propFamily);
-  if (!selectors || !selectors.length) return false;
-  for (let i = 0; i < selectors.length; i += 1) {
-    try {
-      if (el.matches(selectors[i])) return true;
-    } catch {
-      // Skip invalid or unsupported selector
+  if (!hit && tokenizedPropIndex && typeof el.matches === "function") {
+    const entry = tokenizedPropIndex.get(propFamily);
+    if (entry) {
+      if (entry.byId) {
+        hit = matchSelectorBuckets(el, entry);
+      } else if (Array.isArray(entry)) {
+        for (let i = 0; i < entry.length; i += 1) {
+          try { if (el.matches(entry[i])) { hit = true; break; } } catch {}
+        }
+      }
     }
   }
-  return false;
+  cacheSet(directCache, el, propFamily, hit);
+  return hit;
 }
 
-function isInheritedPropTokenized(el, propFamily, styleKey, computedVal, tokenizedPropIndex, getStyle) {
-  if (isElementPropTokenized(el, propFamily, tokenizedPropIndex)) return true;
-  if (!getStyle || !el) return false;
+function isInheritedPropTokenized(el, propFamily, styleKey, computedVal, tokenizedPropIndex, getStyle, directCache = null, inheritedCache = null) {
+  if (!el) return false;
+  const cachedSelf = cacheGet(inheritedCache, el, propFamily);
+  if (cachedSelf !== undefined) return cachedSelf;
+
+  if (isElementPropTokenized(el, propFamily, tokenizedPropIndex, directCache)) {
+    cacheSet(inheritedCache, el, propFamily, true);
+    return true;
+  }
+  if (!getStyle) {
+    cacheSet(inheritedCache, el, propFamily, false);
+    return false;
+  }
+
+  const chain = [el];
   let cur = el.parentElement;
+  let result = false;
+  let hitDepthCap = false;
+
   for (let depth = 0; depth < 18 && cur; depth += 1) {
     const pcs = getStyle(cur);
     if (!pcs || pcs[styleKey] !== computedVal) break;
-    if (isElementPropTokenized(cur, propFamily, tokenizedPropIndex)) return true;
+
+    const cachedAnc = cacheGet(inheritedCache, cur, propFamily);
+    if (cachedAnc !== undefined) {
+      result = cachedAnc;
+      break;
+    }
+    if (isElementPropTokenized(cur, propFamily, tokenizedPropIndex, directCache)) {
+      cacheSet(inheritedCache, cur, propFamily, true);
+      result = true;
+      break;
+    }
+    chain.push(cur);
     cur = cur.parentElement;
+    if (depth === 17 && cur) hitDepthCap = true;
   }
-  return false;
+
+  if (result || !hitDepthCap) {
+    for (let i = 0; i < chain.length; i += 1) {
+      cacheSet(inheritedCache, chain[i], propFamily, result);
+    }
+  } else {
+    cacheSet(inheritedCache, el, propFamily, false);
+  }
+  return result;
 }
 
 function hasDirectVisibleText(node) {
@@ -534,7 +624,20 @@ function createBucket(category, key, meta) {
  * using already-computed CSSStyleDeclaration (`cs`) and DOMRect (`rect`) with zero extra layout reads.
  */
 export function createTokenDriftCollector(rootTokens, tokenizedPropIndex = null, options = {}) {
-  const getSelector = options.cssPath || ((el) => el?.tagName?.toLowerCase() || "");
+  const rawGetSelector = options.cssPath || ((el) => el?.tagName?.toLowerCase() || "");
+  const selectorCache = typeof WeakMap === "function" ? new WeakMap() : null;
+  const getSelector = (el) => {
+    if (!selectorCache || !el || typeof el !== "object") return rawGetSelector(el);
+    let cached = selectorCache.get(el);
+    if (cached === undefined) {
+      cached = rawGetSelector(el) || "";
+      selectorCache.set(el, cached);
+    }
+    return cached;
+  };
+  const normalizedTokIndex = normalizeTokenizedPropIndex(tokenizedPropIndex);
+  const directTokCache = typeof WeakMap === "function" ? new WeakMap() : null;
+  const inheritedTokCache = typeof WeakMap === "function" ? new WeakMap() : null;
   const buckets = {
     color: new Map(),
     radius: new Map(),
@@ -576,10 +679,12 @@ export function createTokenDriftCollector(rootTokens, tokenizedPropIndex = null,
           if (bucket.hardcodedElements.length < 48) {
             bucket.hardcodedElements.push(el);
           }
-          const sel = getSelector(el);
-          if (sel && !bucket.selectorSet.has(sel) && bucket.selectors.length < 10) {
-            bucket.selectorSet.add(sel);
-            bucket.selectors.push(sel);
+          if (bucket.selectors.length < 10) {
+            const sel = getSelector(el);
+            if (sel && !bucket.selectorSet.has(sel)) {
+              bucket.selectorSet.add(sel);
+              bucket.selectors.push(sel);
+            }
           }
         }
         let propSet = bucket.hardcodedPropsByEl.get(el);
@@ -611,8 +716,8 @@ export function createTokenDriftCollector(rootTokens, tokenizedPropIndex = null,
       const fg = parseAnyColor(cs.color);
       if (fg && (fg.a ?? 1) > 0.05) {
         const key = formatColorKey(fg);
-        // Check tokenized directly or inherited along equal-value ancestor chain (up to body/html)
-        const tokenized = isInheritedPropTokenized(el, "color", "color", cs.color, tokenizedPropIndex, getStyle);
+        // Check tokenized directly or inherited along equal-value ancestor chain (memoized per element)
+        const tokenized = isInheritedPropTokenized(el, "color", "color", cs.color, normalizedTokIndex, getStyle, directTokCache, inheritedTokCache);
         record(
           "color",
           key,
@@ -625,7 +730,7 @@ export function createTokenDriftCollector(rootTokens, tokenizedPropIndex = null,
     const bg = parseAnyColor(cs.backgroundColor);
     if (bg && (bg.a ?? 1) > 0.04) {
       const key = formatColorKey(bg);
-      const tokenized = isElementPropTokenized(el, "background-color", tokenizedPropIndex);
+      const tokenized = isElementPropTokenized(el, "background-color", normalizedTokIndex, directTokCache);
       record(
         "color",
         key,
@@ -639,7 +744,7 @@ export function createTokenDriftCollector(rootTokens, tokenizedPropIndex = null,
       const bc = parseAnyColor(cs.borderTopColor);
       if (bc && (bc.a ?? 1) > 0.04) {
         const key = formatColorKey(bc);
-        const tokenized = isElementPropTokenized(el, "border-color", tokenizedPropIndex);
+        const tokenized = isElementPropTokenized(el, "border-color", normalizedTokIndex, directTokCache);
         record(
           "color",
           key,
@@ -659,7 +764,7 @@ export function createTokenDriftCollector(rootTokens, tokenizedPropIndex = null,
       if (!isCircle && !isPill) {
         const px = Math.round(rawRadius * 2) / 2;
         const key = formatPx(px);
-        const tokenized = isElementPropTokenized(el, "border-radius", tokenizedPropIndex);
+        const tokenized = isElementPropTokenized(el, "border-radius", normalizedTokIndex, directTokCache);
         record(
           "radius",
           key,
@@ -682,7 +787,7 @@ export function createTokenDriftCollector(rootTokens, tokenizedPropIndex = null,
       if (gapPx >= 2 && gapPx <= 96) {
         const px = Math.round(gapPx * 2) / 2;
         const key = formatPx(px);
-        const tokenized = isElementPropTokenized(el, "gap", tokenizedPropIndex);
+        const tokenized = isElementPropTokenized(el, "gap", normalizedTokIndex, directTokCache);
         record(
           "spacing",
           key,
@@ -701,7 +806,7 @@ export function createTokenDriftCollector(rootTokens, tokenizedPropIndex = null,
       if (v >= 2 && v <= 96) padCandidates.add(Math.round(v * 2) / 2);
     }
     if (padCandidates.size > 0) {
-      const tokenized = isElementPropTokenized(el, "padding", tokenizedPropIndex);
+      const tokenized = isElementPropTokenized(el, "padding", normalizedTokIndex, directTokCache);
       for (const px of padCandidates) {
         const key = formatPx(px);
         record(
@@ -717,7 +822,7 @@ export function createTokenDriftCollector(rootTokens, tokenizedPropIndex = null,
     if (directText) {
       const fInfo = normalizeFontFamily(cs.fontFamily);
       if (fInfo.primary) {
-        const tokenized = isInheritedPropTokenized(el, "font-family", "fontFamily", cs.fontFamily, tokenizedPropIndex, getStyle);
+        const tokenized = isInheritedPropTokenized(el, "font-family", "fontFamily", cs.fontFamily, normalizedTokIndex, getStyle, directTokCache, inheritedTokCache);
         record(
           "fontFamily",
           fInfo.normalized,
@@ -730,7 +835,7 @@ export function createTokenDriftCollector(rootTokens, tokenizedPropIndex = null,
       if (Number.isFinite(fsPx) && fsPx >= 8 && fsPx <= 96) {
         const px = Math.round(fsPx * 2) / 2;
         const key = formatPx(px);
-        const tokenized = isInheritedPropTokenized(el, "font-size", "fontSize", cs.fontSize, tokenizedPropIndex, getStyle);
+        const tokenized = isInheritedPropTokenized(el, "font-size", "fontSize", cs.fontSize, normalizedTokIndex, getStyle, directTokCache, inheritedTokCache);
         record(
           "fontSize",
           key,
@@ -757,36 +862,114 @@ export function createTokenDriftCollector(rootTokens, tokenizedPropIndex = null,
 }
 
 /**
- * Agglomerative complete-linkage clustering for arbitrary items with a symmetric distance function.
+ * Agglomerative complete-linkage clustering using a precomputed symmetric distance matrix
+ * and Lance-Williams max-distance updates with nearest-neighbor caching (O(K^2) typical vs O(K^4)).
  */
 function clusterCompleteLinkage(items, distanceFn, threshold) {
-  if (!items.length) return [];
-  const clusters = items.map((item) => [item]);
-  while (clusters.length > 1) {
-    let bestI = -1;
-    let bestJ = -1;
-    let bestDist = Infinity;
-    for (let i = 0; i < clusters.length; i += 1) {
-      for (let j = i + 1; j < clusters.length; j += 1) {
-        let maxPair = 0;
-        for (let a = 0; a < clusters[i].length; a += 1) {
-          for (let b = 0; b < clusters[j].length; b += 1) {
-            const d = distanceFn(clusters[i][a], clusters[j][b]);
-            if (d > maxPair) maxPair = d;
-          }
-        }
-        if (maxPair <= threshold && maxPair < bestDist) {
-          bestDist = maxPair;
-          bestI = i;
-          bestJ = j;
-        }
+  const k = items.length;
+  if (k === 0) return [];
+  if (k === 1) return [[items[0]]];
+
+  const dist = new Float64Array(k * k);
+  const clusters = new Array(k);
+  const alive = new Uint8Array(k);
+  const nnIdx = new Int32Array(k);
+  const nnDist = new Float64Array(k);
+
+  for (let i = 0; i < k; i += 1) {
+    clusters[i] = [items[i]];
+    alive[i] = 1;
+    nnIdx[i] = -1;
+    nnDist[i] = Infinity;
+  }
+
+  for (let i = 0; i < k; i += 1) {
+    const rowI = i * k;
+    for (let j = i + 1; j < k; j += 1) {
+      const d = distanceFn(items[i], items[j]);
+      dist[rowI + j] = d;
+      dist[j * k + i] = d;
+      if (d < nnDist[i]) {
+        nnDist[i] = d;
+        nnIdx[i] = j;
+      }
+      if (d < nnDist[j]) {
+        nnDist[j] = d;
+        nnIdx[j] = i;
       }
     }
-    if (bestI < 0) break;
-    clusters[bestI] = [...clusters[bestI], ...clusters[bestJ]];
-    clusters.splice(bestJ, 1);
   }
-  return clusters;
+
+  const refreshNearest = (idx) => {
+    let bestJ = -1;
+    let bestD = Infinity;
+    const row = idx * k;
+    for (let j = 0; j < k; j += 1) {
+      if (j === idx || !alive[j]) continue;
+      const d = dist[row + j];
+      if (d < bestD) {
+        bestD = d;
+        bestJ = j;
+      }
+    }
+    nnIdx[idx] = bestJ;
+    nnDist[idx] = bestD;
+  };
+
+  for (let merges = 0; merges < k - 1; merges += 1) {
+    let bestA = -1;
+    let bestB = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < k; i += 1) {
+      if (!alive[i]) continue;
+      const d = nnDist[i];
+      if (d <= threshold && d < bestD) {
+        bestD = d;
+        const j = nnIdx[i];
+        bestA = i < j ? i : j;
+        bestB = i < j ? j : i;
+      }
+    }
+    if (bestA < 0) break;
+
+    const merged = clusters[bestA];
+    const donor = clusters[bestB];
+    for (let m = 0; m < donor.length; m += 1) merged.push(donor[m]);
+    clusters[bestB] = null;
+    alive[bestB] = 0;
+
+    const rowA = bestA * k;
+    const rowB = bestB * k;
+    let bestANeighbor = -1;
+    let bestADist = Infinity;
+
+    for (let c = 0; c < k; c += 1) {
+      if (!alive[c] || c === bestA) continue;
+      const dA = dist[rowA + c];
+      const dB = dist[rowB + c];
+      const nextD = dA >= dB ? dA : dB;
+      dist[rowA + c] = nextD;
+      dist[c * k + bestA] = nextD;
+      if (nextD < bestADist) {
+        bestADist = nextD;
+        bestANeighbor = c;
+      }
+      if (nnIdx[c] === bestA || nnIdx[c] === bestB) {
+        refreshNearest(c);
+      } else if (nextD < nnDist[c]) {
+        nnDist[c] = nextD;
+        nnIdx[c] = bestA;
+      }
+    }
+    nnIdx[bestA] = bestANeighbor;
+    nnDist[bestA] = bestADist;
+  }
+
+  const out = [];
+  for (let i = 0; i < k; i += 1) {
+    if (clusters[i]) out.push(clusters[i]);
+  }
+  return out;
 }
 
 function dominantPropFromMap(propsObj) {

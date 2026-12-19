@@ -7,11 +7,13 @@ import {
   parseCssLengthPx,
   normalizeFontFamily,
   classifyRootToken,
+  buildTokenizedPropIndex,
   createTokenDriftCollector,
   analyzeTokenDrift,
   applyTokenDriftClusterLive,
   buildTokenDriftRefactorPlan,
 } from "./token-drift.js";
+import { getCssomIndex, disposeCssomIndex } from "./cssom-index.js";
 
 function makeFakeElement(tag, id, classes = [], text = "", styleMap = {}) {
   const inline = new Map(Object.entries(styleMap));
@@ -255,4 +257,153 @@ test("analyzeTokenDrift groups #6b7280, #6d7280, #717684 into one cluster aligne
   assert.equal(plan.changes.length, 2);
   assert.ok(plan.comment.includes("Design System Token Drift Refactoring Plan"));
   assert.equal(plan.tokenDriftPlan.clusters[0].targetToken, "--ink-muted");
+});
+
+test("token-drift reuses cssom-index buckets, memoizes inherited ancestors, and skips cssPath after 10 selectors", () => {
+  const mkDecl = (props) => {
+    const entries = Object.entries(props);
+    const st = {
+      length: entries.length,
+      cssText: entries.map(([k, v]) => `${k}: ${v};`).join(" "),
+      getPropertyValue: (p) => (p in props ? String(props[p]) : ""),
+    };
+    entries.forEach(([k], i) => { st[i] = k; });
+    return st;
+  };
+  const rules = [];
+  for (let i = 0; i < 400; i += 1) {
+    rules.push({ type: 1, selectorText: `.unrelated-${i}`, style: mkDecl({ color: "var(--unused)" }) });
+  }
+  rules.push({ type: 1, selectorText: ".tok-root", style: mkDecl({ color: "var(--ink-primary)", "font-family": "var(--font-sans)" }) });
+
+  const doc = {
+    head: { nodeType: 1, tagName: "HEAD" },
+    styleSheets: [{ cssRules: rules }],
+  };
+
+  // Warm cssom-index once, then buildTokenizedPropIndex must reuse the same build without re-walking
+  const idx = getCssomIndex(doc);
+  assert.equal(idx.stats.buildCount, 1);
+  const tokIndex = buildTokenizedPropIndex(doc, null);
+  assert.equal(getCssomIndex(doc).stats.buildCount, 1);
+
+  const rootTokens = {
+    color: [classifyRootToken("--ink-primary", "#14161b")],
+    radius: [],
+    spacing: [],
+    fontFamily: [classifyRootToken("--font-sans", '"DM Sans", sans-serif')],
+    fontSize: [],
+    total: 2,
+  };
+
+  let cssPathCalls = 0;
+  let parentMatchCalls = 0;
+  const parent = makeFakeElement("section", "tok-parent", ["tok-root"]);
+  const origParentMatches = parent.matches.bind(parent);
+  parent.matches = (sel) => { parentMatchCalls += 1; return origParentMatches(sel); };
+
+  const mid = makeFakeElement("div", "mid-wrap", ["plain-wrap"]);
+  mid.parentElement = parent;
+
+  const baseCs = {
+    display: "block",
+    visibility: "visible",
+    opacity: "1",
+    color: "rgb(20, 22, 27)",
+    backgroundColor: "rgb(180, 30, 60)", // untokenized hardcoded bg
+    borderTopWidth: "0px",
+    borderTopStyle: "none",
+    borderTopColor: "rgba(0,0,0,0)",
+    borderTopLeftRadius: "0px",
+    rowGap: "normal",
+    columnGap: "normal",
+    paddingTop: "0px",
+    paddingRight: "0px",
+    paddingBottom: "0px",
+    paddingLeft: "0px",
+    fontFamily: '"DM Sans", sans-serif',
+    fontSize: "14px",
+  };
+
+  const getStyle = () => baseCs;
+  const collector = createTokenDriftCollector(rootTokens, tokIndex, {
+    cssPath: (el) => { cssPathCalls += 1; return `#${el.id}`; },
+  });
+
+  let childMatchCalls = 0;
+  for (let i = 0; i < 40; i += 1) {
+    const child = makeFakeElement("span", `leaf-${i}`, ["leaf"], `Item ${i}`);
+    child.parentElement = mid;
+    const origChildMatches = child.matches.bind(child);
+    child.matches = (sel) => { childMatchCalls += 1; return origChildMatches(sel); };
+    collector.sampleElement(child, baseCs, { width: 80, height: 20 }, getStyle);
+  }
+
+  // Subject bucketing skips all 400 `.unrelated-*` rules completely
+  assert.equal(childMatchCalls, 0, `expected 0 matches() calls for non-matching class, got ${childMatchCalls}`);
+  // WeakMap ancestor memoization evaluates parent only once per inherited prop (color + font-family), NOT 40x!
+  assert.ok(parentMatchCalls >= 2 && parentMatchCalls <= 4, `expected 2..4 parent matches() calls with WeakMap memoization, got ${parentMatchCalls}`);
+  // Lazy getSelector() + per-element WeakMap cache calls cssPath at most 10 times across 40 elements
+  assert.equal(cssPathCalls, 10, `expected exactly 10 cssPath() calls for capped buckets, got ${cssPathCalls}`);
+
+  const snap = collector.snapshot();
+  // All 40 children inherited tokenized color & font-family from .tok-root
+  assert.equal(snap.buckets.color.get("#14161b").tokenizedCount, 40);
+  assert.equal(snap.buckets.color.get("#b41e3c").selectors.length, 10);
+  assert.equal(snap.buckets.color.get("#b41e3c").count, 40);
+
+  disposeCssomIndex(doc);
+});
+
+test("clusterCompleteLinkage handles 75 distinct colors via distance matrix quickly and respects complete-linkage diameter", () => {
+  const rootTokens = { color: [], radius: [], spacing: [], fontFamily: [], fontSize: [], total: 0 };
+  const collector = createTokenDriftCollector(rootTokens, null, { cssPath: (el) => `#${el.id}` });
+  const baseCs = {
+    display: "block",
+    visibility: "visible",
+    opacity: "1",
+    color: "rgb(20, 22, 27)",
+    borderTopWidth: "0px",
+    borderTopStyle: "none",
+    borderTopColor: "rgba(0,0,0,0)",
+    borderTopLeftRadius: "0px",
+    rowGap: "normal",
+    columnGap: "normal",
+    paddingTop: "0px",
+    paddingRight: "0px",
+    paddingBottom: "0px",
+    paddingLeft: "0px",
+    fontFamily: "sans-serif",
+    fontSize: "14px",
+  };
+  // Create 25 well-separated hue groups x 3 tight variants = 75 distinct off-palette colors
+  let idx = 0;
+  for (let g = 0; g < 25; g += 1) {
+    const r = (g * 53) % 220 + 16;
+    const gr = (g * 97 + 40) % 220 + 16;
+    const b = (g * 131 + 80) % 220 + 16;
+    for (let v = 0; v < 3; v += 1) {
+      const el = makeFakeElement("div", `c-${idx++}`, [], "x");
+      collector.sampleElement(el, { ...baseCs, backgroundColor: `rgb(${r + v}, ${gr + v}, ${b})` }, { width: 40, height: 20 });
+    }
+  }
+
+  const t0 = performance.now();
+  const report = analyzeTokenDrift(collector, rootTokens);
+  const elapsedMs = performance.now() - t0;
+
+  assert.ok(elapsedMs < 200, `expected matrix clustering for 75 colors < 200ms, took ${elapsedMs.toFixed(1)}ms`);
+  const colorClusters = report.clusters.filter((c) => c.category === "color");
+  assert.ok(colorClusters.length >= 10, `expected multiple separated color clusters, got ${colorClusters.length}`);
+  // Every cluster must satisfy complete-linkage threshold (max pairwise OKLab distance <= 0.055)
+  for (const cl of colorClusters) {
+    for (let i = 0; i < cl.variants.length; i += 1) {
+      for (let j = i + 1; j < cl.variants.length; j += 1) {
+        assert.ok(
+          oklabDistance(cl.variants[i].value, cl.variants[j].value) <= 0.055 + 1e-9,
+          `complete-linkage violated between ${cl.variants[i].value} and ${cl.variants[j].value}`
+        );
+      }
+    }
+  }
 });
