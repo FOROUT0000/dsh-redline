@@ -36,7 +36,16 @@ export function createReticle(root) {
     el("span", { class: "rl-bracket sw" }),
     el("span", { class: "rl-bracket se" }),
   ]);
-  const loupe = el("div", { class: "rl-loupe", style: { display: "none" } });
+  const loupeLabelEl = el("span");
+  const loupeCompEl = el("span", { class: "rl-loupe-comp", style: { display: "none" } });
+  const loupeSrcEl = el("span", { class: "rl-loupe-src", style: { display: "none" } });
+  const loupeRscEl = el("span", { class: "rl-loupe-rsc", text: "RSC", style: { display: "none" } });
+  const loupeDimsEl = el("span");
+  const loupeFontEl = el("span", { style: { display: "none" } });
+  const loupe = el("div", { class: "rl-loupe", style: { display: "none" } }, [
+    el("div", { class: "rl-loupe-row1" }, [loupeLabelEl, loupeCompEl]),
+    el("div", { class: "rl-loupe-row2" }, [loupeSrcEl, loupeRscEl, loupeDimsEl, loupeFontEl]),
+  ]);
 
   layer.appendChild(layoutBox);
   layer.appendChild(bandsBox);
@@ -47,14 +56,31 @@ export function createReticle(root) {
   root.appendChild(layer);
 
   const reticleState = { x: NaN, y: NaN, w: NaN, h: NaN, visible: false, isGroup: false };
-  const loupeState = { x: NaN, y: NaN, visible: false };
+  const loupeState = { x: NaN, y: NaN, visible: false, label: "", comp: "", shortLoc: "", rsc: false, dims: "", fontSize: "" };
 
   let activeHoverTarget = null;
   let activeHoverOpts = {};
+  let lastMetaTarget = null;
+  let lastMeta = null;
   let activeLayoutTarget = null;
   let activeGroupElements = [];
   let viewportListenersBound = false;
   let instantTimer = 0;
+
+  const boxStyle = (x, y, w, h) => ({ transform: toTranslate3d(x, y), width: `${Math.round(w)}px`, height: `${Math.round(h)}px` });
+  const setVis = (st, node, show, val = "block") => {
+    if (st.visible === show) return;
+    node.style.display = show ? val : "none";
+    st.visible = show;
+  };
+  const syncSpan = (node, val, prev, fmt) => {
+    if (val === prev) return prev;
+    if (val) {
+      node.textContent = fmt ? fmt(val) : val;
+      if (!prev) node.style.display = "";
+    } else node.style.display = "none";
+    return val;
+  };
 
   const batcher = createReadWriteBatcher();
 
@@ -167,25 +193,10 @@ export function createReticle(root) {
     const isFlex = disp === "flex" || disp === "inline-flex";
     if (!isGrid && !isFlex) return null;
 
-    const styles = {
-      gridTemplateColumns: cs.gridTemplateColumns,
-      gridTemplateRows: cs.gridTemplateRows,
-      flexDirection: cs.flexDirection,
-      flexWrap: cs.flexWrap,
-      justifyContent: cs.justifyContent,
-      alignItems: cs.alignItems,
-      gap: cs.gap,
-      columnGap: cs.columnGap,
-      rowGap: cs.rowGap,
-      paddingTop: cs.paddingTop,
-      paddingRight: cs.paddingRight,
-      paddingBottom: cs.paddingBottom,
-      paddingLeft: cs.paddingLeft,
-      borderTopWidth: cs.borderTopWidth,
-      borderRightWidth: cs.borderRightWidth,
-      borderBottomWidth: cs.borderBottomWidth,
-      borderLeftWidth: cs.borderLeftWidth,
-    };
+    const styles = {};
+    for (const k of "gridTemplateColumns gridTemplateRows flexDirection flexWrap justifyContent alignItems gap columnGap rowGap paddingTop paddingRight paddingBottom paddingLeft borderTopWidth borderRightWidth borderBottomWidth borderLeftWidth".split(" ")) {
+      styles[k] = cs[k];
+    }
 
     const summaryTop = rect.top > 28 ? Math.round(rect.top - 24) : Math.round(rect.top + 4);
     const summaryLeft = Math.max(8, Math.min(measured.viewport.width - 260, Math.round(rect.left)));
@@ -220,156 +231,34 @@ export function createReticle(root) {
     const { rect, data, summaryLeft, summaryTop } = frame;
 
     if (frame.kind === "grid") {
-      frag.appendChild(
-        el("div", {
-          class: "rl-lo-frame is-grid",
-          style: {
-            transform: toTranslate3d(rect.left, rect.top),
-            width: `${Math.round(rect.width)}px`,
-            height: `${Math.round(rect.height)}px`,
-          },
-        })
-      );
-
-      for (const col of data.columns) {
-        if (col.width < 2 || col.height < 2) continue;
-        const badgeText = col.width >= 68 ? `${col.index} · ${col.sizePx}px` : String(col.index);
-        frag.appendChild(
-          el(
-            "div",
-            {
-              class: "rl-lo-track is-col",
-              style: {
-                transform: toTranslate3d(col.left, col.top),
-                width: `${col.width}px`,
-                height: `${col.height}px`,
-              },
-            },
-            [col.width >= 26 ? el("span", { class: "rl-lo-track-badge is-col", text: badgeText }) : null]
-          )
-        );
+      frag.appendChild(el("div", { class: "rl-lo-frame is-grid", style: boxStyle(rect.left, rect.top, rect.width, rect.height) }));
+      for (const c of data.columns) {
+        if (c.width < 2 || c.height < 2) continue;
+        frag.appendChild(el("div", { class: "rl-lo-track is-col", style: boxStyle(c.left, c.top, c.width, c.height) }, [c.width >= 26 ? el("span", { class: "rl-lo-track-badge is-col", text: c.width >= 68 ? `${c.index} · ${c.sizePx}px` : String(c.index) }) : null]));
       }
-
       if (data.rows.length > 1) {
-        for (const row of data.rows) {
-          if (row.height < 2 || row.width < 2) continue;
-          frag.appendChild(
-            el(
-              "div",
-              {
-                class: "rl-lo-track is-row",
-                style: {
-                  transform: toTranslate3d(row.left, row.top),
-                  width: `${row.width}px`,
-                  height: `${row.height}px`,
-                },
-              },
-              [row.height >= 26 ? el("span", { class: "rl-lo-track-badge is-row", text: `R${row.index} · ${row.sizePx}px` }) : null]
-            )
-          );
+        for (const r of data.rows) {
+          if (r.height < 2 || r.width < 2) continue;
+          frag.appendChild(el("div", { class: "rl-lo-track is-row", style: boxStyle(r.left, r.top, r.width, r.height) }, [r.height >= 26 ? el("span", { class: "rl-lo-track-badge is-row", text: `R${r.index} · ${r.sizePx}px` }) : null]));
         }
       }
-
-      for (const g of data.colGaps) {
-        frag.appendChild(
-          el("div", {
-            class: "rl-lo-gap is-grid",
-            text: g.width >= 16 && g.height >= 16 ? `${g.gapPx}` : "",
-            style: {
-              transform: toTranslate3d(g.left, g.top),
-              width: `${g.width}px`,
-              height: `${g.height}px`,
-            },
-          })
-        );
-      }
-
-      for (const g of data.rowGaps) {
-        frag.appendChild(
-          el("div", {
-            class: "rl-lo-gap is-grid",
-            text: g.height >= 14 && g.width >= 24 ? `${g.gapPx}` : "",
-            style: {
-              transform: toTranslate3d(g.left, g.top),
-              width: `${g.width}px`,
-              height: `${g.height}px`,
-            },
-          })
-        );
-      }
-
-      frag.appendChild(
-        el("div", {
-          class: "rl-lo-summary is-grid",
-          text: data.summary,
-          style: { transform: toTranslate3d(summaryLeft, summaryTop) },
-        })
-      );
+      for (const g of data.colGaps) frag.appendChild(el("div", { class: "rl-lo-gap is-grid", text: g.width >= 16 && g.height >= 16 ? `${g.gapPx}` : "", style: boxStyle(g.left, g.top, g.width, g.height) }));
+      for (const g of data.rowGaps) frag.appendChild(el("div", { class: "rl-lo-gap is-grid", text: g.height >= 14 && g.width >= 24 ? `${g.gapPx}` : "", style: boxStyle(g.left, g.top, g.width, g.height) }));
+      frag.appendChild(el("div", { class: "rl-lo-summary is-grid", text: data.summary, style: { transform: toTranslate3d(summaryLeft, summaryTop) } }));
       layoutBox.appendChild(frag);
       return true;
     }
 
     // Flex container overlay
-    frag.appendChild(
-      el("div", {
-        class: "rl-lo-frame is-flex",
-        style: {
-          transform: toTranslate3d(rect.left, rect.top),
-          width: `${Math.round(rect.width)}px`,
-          height: `${Math.round(rect.height)}px`,
-        },
-      })
-    );
-
-    if (data.crossLine) {
-      frag.appendChild(
-        el("div", {
-          class: `rl-lo-axis-line is-${data.crossLine.orientation}`,
-          style: {
-            transform: toTranslate3d(data.crossLine.left, data.crossLine.top),
-            width: `${Math.max(1, data.crossLine.width)}px`,
-            height: `${Math.max(1, data.crossLine.height)}px`,
-          },
-        })
-      );
-    }
-
-    for (const item of data.items) {
-      frag.appendChild(
-        el("div", {
-          class: "rl-lo-flex-item",
-          style: {
-            transform: toTranslate3d(item.left, item.top),
-            width: `${item.width}px`,
-            height: `${item.height}px`,
-          },
-        })
-      );
-    }
-
+    frag.appendChild(el("div", { class: "rl-lo-frame is-flex", style: boxStyle(rect.left, rect.top, rect.width, rect.height) }));
+    if (data.crossLine) frag.appendChild(el("div", { class: `rl-lo-axis-line is-${data.crossLine.orientation}`, style: boxStyle(data.crossLine.left, data.crossLine.top, Math.max(1, data.crossLine.width), Math.max(1, data.crossLine.height)) }));
+    for (const item of data.items) frag.appendChild(el("div", { class: "rl-lo-flex-item", style: boxStyle(item.left, item.top, item.width, item.height) }));
     for (const g of data.gaps) {
       const showLbl = (g.width >= 14 && g.height >= 12) || (g.height >= 14 && g.width >= 12);
-      frag.appendChild(
-        el("div", {
-          class: "rl-lo-gap is-flex",
-          text: showLbl ? `${g.gapPx}` : "",
-          style: {
-            transform: toTranslate3d(g.left, g.top),
-            width: `${g.width}px`,
-            height: `${g.height}px`,
-          },
-        })
-      );
+      frag.appendChild(el("div", { class: "rl-lo-gap is-flex", text: showLbl ? `${g.gapPx}` : "", style: boxStyle(g.left, g.top, g.width, g.height) }));
     }
-
     const alignTag = data.alignItems && data.alignItems !== "normal" ? ` · ${data.alignItems}` : "";
-    frag.appendChild(
-      el("div", {
-        class: "rl-lo-summary is-flex",
-        text: `${data.summary}${alignTag}`,
-        style: { transform: toTranslate3d(summaryLeft, summaryTop) },
-      })
-    );
+    frag.appendChild(el("div", { class: "rl-lo-summary is-flex", text: `${data.summary}${alignTag}`, style: { transform: toTranslate3d(summaryLeft, summaryTop) } }));
     layoutBox.appendChild(frag);
     return true;
   }
@@ -405,21 +294,17 @@ export function createReticle(root) {
   function hide() {
     activeHoverTarget = null;
     activeHoverOpts = {};
+    lastMetaTarget = null;
+    lastMeta = null;
     batcher.cancel("hover");
-    if (reticleState.visible) {
-      reticle.style.display = "none";
-      reticleState.visible = false;
-    }
-    if (loupeState.visible) {
-      loupe.style.display = "none";
-      loupeState.visible = false;
-    }
+    setVis(reticleState, reticle, false);
+    setVis(loupeState, loupe, false);
     clear(bandsBox);
     clear(guidesBox);
     syncObservedTargets();
   }
 
-  function readHoverFrame(target, opts = {}, forceAll = true) {
+  function readHoverFrame(target, opts = {}, forceAll = false) {
     if (!target || !target.isConnected || typeof target.getBoundingClientRect !== "function") {
       return null;
     }
@@ -439,22 +324,25 @@ export function createReticle(root) {
     const r = targetHit.rect;
     if (r.width === 0 && r.height === 0) return null;
 
-    const label = quickLabel(target);
-    const source = inspectElementSource(target);
-    const comp = source?.component || "";
-    const shortLoc = source?.shortLocation || "";
-    const elWin = getElementWindow(target, window);
-    const cs = elWin && typeof elWin.getComputedStyle === "function" ? elWin.getComputedStyle(target) : null;
-    const fontSize = cs ? cs.fontSize : "";
+    if (target !== lastMetaTarget || !lastMeta || forceAll) {
+      const source = inspectElementSource(target);
+      const elWin = getElementWindow(target, window);
+      const cs = elWin && typeof elWin.getComputedStyle === "function" ? elWin.getComputedStyle(target) : null;
+      lastMetaTarget = target;
+      lastMeta = {
+        label: quickLabel(target),
+        comp: source?.component || "",
+        shortLoc: source?.shortLocation || "",
+        rsc: Boolean(source?.rsc),
+        fontSize: cs ? cs.fontSize : "",
+      };
+    }
+    const { label, comp, shortLoc, rsc, fontSize } = lastMeta;
     const dims = `${roundPx(r.width)} × ${roundPx(r.height)} px`;
 
     const loupeH = 46;
     const row1Chars = label.length + (comp ? comp.length + 5 : 0);
-    const row2Chars =
-      dims.length +
-      (fontSize ? fontSize.length + 3 : 0) +
-      (shortLoc ? shortLoc.length + 4 : 0) +
-      (source?.rsc ? 5 : 0);
+    const row2Chars = dims.length + (fontSize ? fontSize.length + 3 : 0) + (shortLoc ? shortLoc.length + 4 : 0) + (rsc ? 5 : 0);
     const loupeW = Math.min(390, Math.max(160, Math.max(row1Chars, row2Chars) * 6.9 + 28));
     let lx = r.left;
     let ly = r.top - loupeH - 8;
@@ -466,65 +354,28 @@ export function createReticle(root) {
     let bands = null;
     if (opts.rulerOn || opts.mode === "adjust") {
       const bm = boxModelOf(target);
-      if (bm) {
-        bands = {
-          margin: marginBandsFor(r, bm),
-          padding: paddingBandsFor(r, bm),
-          gap: gapBandsFor(target, bm),
-        };
-      }
+      if (bm) bands = { margin: marginBandsFor(r, bm), padding: paddingBandsFor(r, bm), gap: gapBandsFor(target, bm) };
     }
 
     let guides = null;
     if (hasMeasureRef) {
       const refHit = rects.get(opts.measureRef);
-      if (refHit && refHit.rect) {
-        guides = measureBetween(r, refHit.rect);
-      }
+      if (refHit?.rect) guides = measureBetween(r, refHit.rect);
     }
 
-    return {
-      r,
-      mode: opts.mode || "",
-      label,
-      comp,
-      shortLoc,
-      rsc: Boolean(source?.rsc),
-      dims,
-      fontSize,
-      lx,
-      ly,
-      bands,
-      guides,
-    };
+    return { r, mode: opts.mode || "", label, comp, shortLoc, rsc, dims, fontSize, lx, ly, bands, guides };
   }
 
   function createBandEl(band, cls) {
     if (band.width < 1 || band.height < 1) return null;
-    const showVal =
-      band.value >= 4 &&
-      ((band.width >= 18 && band.height >= 12) || (band.height >= 18 && band.width >= 12));
-    return el("div", {
-      class: `rl-band ${cls}`,
-      text: showVal ? String(band.value) : "",
-      style: {
-        transform: toTranslate3d(band.left, band.top),
-        width: `${Math.round(band.width)}px`,
-        height: `${Math.round(band.height)}px`,
-      },
-    });
+    const showVal = band.value >= 4 && ((band.width >= 18 && band.height >= 12) || (band.height >= 18 && band.width >= 12));
+    return el("div", { class: `rl-band ${cls}`, text: showVal ? String(band.value) : "", style: boxStyle(band.left, band.top, band.width, band.height) });
   }
 
   function writeHoverFrame(frame) {
     if (!frame) {
-      if (reticleState.visible) {
-        reticle.style.display = "none";
-        reticleState.visible = false;
-      }
-      if (loupeState.visible) {
-        loupe.style.display = "none";
-        loupeState.visible = false;
-      }
+      setVis(reticleState, reticle, false);
+      setVis(loupeState, loupe, false);
       clear(bandsBox);
       clear(guidesBox);
       return;
@@ -538,50 +389,27 @@ export function createReticle(root) {
       reticleState.isGroup = isGroup;
     }
     applyTransformBox(reticle, r.left, r.top, r.width, r.height, reticleState);
-    if (!reticleState.visible) {
-      reticle.style.display = "block";
-      reticleState.visible = true;
-    }
+    setVis(reticleState, reticle, true);
 
-    // Dual-row optical Loupe HUD
-    clear(loupe);
-    const loupeFrag = document.createDocumentFragment();
-    loupeFrag.appendChild(
-      el("div", { class: "rl-loupe-row1" }, [
-        el("span", { text: label }),
-        comp ? el("span", { class: "rl-loupe-comp", text: `· <${comp}>` }) : null,
-      ])
-    );
-    loupeFrag.appendChild(
-      el("div", { class: "rl-loupe-row2" }, [
-        shortLoc ? el("span", { class: "rl-loupe-src", text: shortLoc }) : null,
-        rsc ? el("span", { class: "rl-loupe-rsc", text: "RSC" }) : null,
-        el("span", { text: dims }),
-        fontSize ? el("span", { text: `· ${fontSize}` }) : null,
-      ])
-    );
-    loupe.appendChild(loupeFrag);
+    // Dual-row optical Loupe HUD — persistent DOM nodes, textContent-only delta writes
+    if (loupeState.label !== label) { loupeLabelEl.textContent = label; loupeState.label = label; }
+    loupeState.comp = syncSpan(loupeCompEl, comp, loupeState.comp, (v) => `· <${v}>`);
+    loupeState.shortLoc = syncSpan(loupeSrcEl, shortLoc, loupeState.shortLoc);
+    if (loupeState.rsc !== rsc) { loupeRscEl.style.display = rsc ? "" : "none"; loupeState.rsc = rsc; }
+    if (loupeState.dims !== dims) { loupeDimsEl.textContent = dims; loupeState.dims = dims; }
+    loupeState.fontSize = syncSpan(loupeFontEl, fontSize, loupeState.fontSize, (v) => `· ${v}`);
     applyTransformPos(loupe, lx, ly, loupeState);
-    if (!loupeState.visible) {
-      loupe.style.display = "flex";
-      loupeState.visible = true;
-    }
+    setVis(loupeState, loupe, true, "flex");
 
     // Box-Model overlay bands (single fragment commit)
     clear(bandsBox);
     if (bands) {
       const bandFrag = document.createDocumentFragment();
-      for (const b of bands.margin) {
-        const node = createBandEl(b, "rl-band-margin");
-        if (node) bandFrag.appendChild(node);
-      }
-      for (const b of bands.padding) {
-        const node = createBandEl(b, "rl-band-padding");
-        if (node) bandFrag.appendChild(node);
-      }
-      for (const b of bands.gap) {
-        const node = createBandEl(b, "rl-band-gap");
-        if (node) bandFrag.appendChild(node);
+      for (const [list, cls] of [[bands.margin, "rl-band-margin"], [bands.padding, "rl-band-padding"], [bands.gap, "rl-band-gap"]]) {
+        for (const b of list) {
+          const node = createBandEl(b, cls);
+          if (node) bandFrag.appendChild(node);
+        }
       }
       bandsBox.appendChild(bandFrag);
     }
@@ -591,49 +419,24 @@ export function createReticle(root) {
     if (guides && guides.length > 0) {
       const guideFrag = document.createDocumentFragment();
       for (const seg of guides) {
-        if (seg.axis === "h") {
-          const w = Math.max(1, seg.end - seg.start);
-          guideFrag.appendChild(
-            el("div", {
-              class: "rl-guide",
-              style: {
-                transform: toTranslate3d(seg.start, seg.y),
-                width: `${Math.round(w)}px`,
-                height: "1.5px",
-              },
-            })
-          );
-          guideFrag.appendChild(
-            el("div", {
-              class: "rl-guide-label",
-              text: `${seg.distance}px`,
-              style: {
-                transform: `${toTranslate3d((seg.start + seg.end) / 2, seg.y)} translate(-50%, -50%)`,
-              },
-            })
-          );
-        } else {
-          const h = Math.max(1, seg.end - seg.start);
-          guideFrag.appendChild(
-            el("div", {
-              class: "rl-guide",
-              style: {
-                transform: toTranslate3d(seg.x, seg.start),
-                width: "1.5px",
-                height: `${Math.round(h)}px`,
-              },
-            })
-          );
-          guideFrag.appendChild(
-            el("div", {
-              class: "rl-guide-label",
-              text: `${seg.distance}px`,
-              style: {
-                transform: `${toTranslate3d(seg.x, (seg.start + seg.end) / 2)} translate(-50%, -50%)`,
-              },
-            })
-          );
-        }
+        const isH = seg.axis === "h";
+        const span = Math.max(1, seg.end - seg.start);
+        const mid = (seg.start + seg.end) / 2;
+        guideFrag.appendChild(
+          el("div", {
+            class: "rl-guide",
+            style: isH
+              ? { transform: toTranslate3d(seg.start, seg.y), width: `${Math.round(span)}px`, height: "1.5px" }
+              : { transform: toTranslate3d(seg.x, seg.start), width: "1.5px", height: `${Math.round(span)}px` },
+          })
+        );
+        guideFrag.appendChild(
+          el("div", {
+            class: "rl-guide-label",
+            text: `${seg.distance}px`,
+            style: { transform: `${toTranslate3d(isH ? mid : seg.x, isH ? seg.y : mid)} translate(-50%, -50%)` },
+          })
+        );
       }
       guidesBox.appendChild(guideFrag);
     }
@@ -644,12 +447,16 @@ export function createReticle(root) {
       hide();
       return;
     }
+    const nextOpts = opts || {};
+    const changed = target !== activeHoverTarget || (nextOpts.measureRef || null) !== (activeHoverOpts?.measureRef || null);
     activeHoverTarget = target;
-    activeHoverOpts = opts || {};
-    syncObservedTargets();
-    batcher.cancel("hover");
-    const frame = readHoverFrame(target, activeHoverOpts, true);
-    writeHoverFrame(frame);
+    activeHoverOpts = nextOpts;
+    if (changed || !viewportListenersBound) syncObservedTargets();
+    batcher.schedule(
+      "hover",
+      () => readHoverFrame(activeHoverTarget, activeHoverOpts, false),
+      (frame) => writeHoverFrame(frame)
+    );
   }
 
   // ─── GROUP SELECTION OUTLINES (READ-THEN-WRITE + TRANSLATE3D) ───
@@ -672,22 +479,8 @@ export function createReticle(root) {
     clear(groupBox);
     if (!items || items.length === 0) return;
     const frag = document.createDocumentFragment();
-    for (let i = 0; i < items.length; i += 1) {
-      const { rect, index } = items[i];
-      frag.appendChild(
-        el(
-          "div",
-          {
-            class: "rl-group-outline",
-            style: {
-              transform: toTranslate3d(rect.left, rect.top),
-              width: `${Math.round(rect.width)}px`,
-              height: `${Math.round(rect.height)}px`,
-            },
-          },
-          [el("span", { class: "rl-group-index", text: String(index) })]
-        )
-      );
+    for (const { rect, index } of items) {
+      frag.appendChild(el("div", { class: "rl-group-outline", style: boxStyle(rect.left, rect.top, rect.width, rect.height) }, [el("span", { class: "rl-group-index", text: String(index) })]));
     }
     groupBox.appendChild(frag);
   }
@@ -696,8 +489,7 @@ export function createReticle(root) {
     activeGroupElements = Array.isArray(elements) ? elements.slice() : [];
     syncObservedTargets();
     batcher.cancel("group");
-    const items = readGroupSelection(activeGroupElements, true);
-    writeGroupSelection(items);
+    writeGroupSelection(readGroupSelection(activeGroupElements, true));
   }
 
   function pulseElement(target, variant = "") {
@@ -706,11 +498,7 @@ export function createReticle(root) {
     if (!r) return;
     const ring = el("div", {
       class: variant === "fix" ? "rl-radar-ring is-fix" : "rl-radar-ring",
-      style: {
-        transform: toTranslate3d(r.left - 4, r.top - 4),
-        width: `${Math.round(r.width + 8)}px`,
-        height: `${Math.round(r.height + 8)}px`,
-      },
+      style: boxStyle(r.left - 4, r.top - 4, r.width + 8, r.height + 8),
     });
     layer.appendChild(ring);
     setTimeout(() => ring.remove(), 880);
@@ -732,6 +520,8 @@ export function createReticle(root) {
       }
       activeHoverTarget = null;
       activeHoverOpts = {};
+      lastMetaTarget = null;
+      lastMeta = null;
       activeLayoutTarget = null;
       activeGroupElements = [];
       batcher.cancel();

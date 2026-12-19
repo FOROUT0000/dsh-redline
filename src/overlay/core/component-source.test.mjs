@@ -551,3 +551,80 @@ test("dom + capture: Shadow DOM (>>>) and same-origin iframe piercing for cssPat
   assert.strictEqual(pickPointAt(10, 10, topDoc), xOriginIframe);
 });
 
+test("component-source: caches active frameworks per document to skip absent extractors while auto-promoting lazy islands", () => {
+  let docQsCalls = 0;
+  let attrChecks = 0;
+  let siblingChecks = 0;
+
+  const plainWin = {};
+  const plainDoc = {
+    nodeType: 9,
+    defaultView: plainWin,
+    documentElement: { nodeType: 1, tagName: "HTML" },
+    body: { nodeType: 1, tagName: "BODY", firstElementChild: null },
+    getElementById: () => null,
+    querySelector() {
+      docQsCalls += 1;
+      return null;
+    },
+  };
+
+  function makePlainChain(depth) {
+    let parent = plainDoc.body;
+    for (let i = 0; i < depth; i += 1) {
+      const node = {
+        nodeType: 1,
+        tagName: "DIV",
+        ownerDocument: plainDoc,
+        parentElement: parent,
+        getAttribute() {
+          attrChecks += 1;
+          return null;
+        },
+        get previousSibling() {
+          siblingChecks += 1;
+          return null;
+        },
+      };
+      parent = node;
+    }
+    return parent;
+  }
+
+  const leafA = makePlainChain(5);
+  const leafB = makePlainChain(5);
+
+  // 1st hover probes document once
+  assert.equal(inspectElementSource(leafA), null);
+  assert.ok(docQsCalls > 0, "initial document probe runs once");
+  const firstProbeQs = docQsCalls;
+  const firstAttrChecks = attrChecks;
+
+  // 2nd hover on a brand-new element in the same plain HTML document:
+  // ZERO extra document querySelector probes, ZERO previousSibling Qwik scans, and minimal attribute checks (only testId + q:id/q:container self-check)
+  attrChecks = 0;
+  siblingChecks = 0;
+  assert.equal(inspectElementSource(leafB), null);
+  assert.equal(docQsCalls, firstProbeQs, "document framework detection must be cached across hovers");
+  assert.equal(siblingChecks, 0, "Qwik previousSibling scan must NOT run on non-Qwik documents");
+  assert.ok(attrChecks <= 6, `expected <= 6 attribute checks on plain HTML hover (got ${attrChecks}, vs ~144 uncached)`);
+  assert.ok(firstAttrChecks <= 6, "even first hover skips absent framework attribute crawlers");
+
+  // Lazy React island mounted later on the same plain document must auto-promote and extract cleanly
+  const lazyReactLeaf = {
+    nodeType: 1,
+    tagName: "BUTTON",
+    ownerDocument: plainDoc,
+    parentElement: plainDoc.body,
+    getAttribute: () => null,
+    __reactFiber$island: {
+      type: "button",
+      return: { type: function LazyWidgetButton() {}, return: null },
+    },
+  };
+  const islandSrc = inspectElementSource(lazyReactLeaf);
+  assert.equal(islandSrc.framework, "react");
+  assert.equal(islandSrc.component, "LazyWidgetButton");
+});
+
+
