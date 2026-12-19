@@ -666,6 +666,8 @@ export function createStyleInspector(
           changes,
           edits,
           captureBefore,
+          revert: afterSnap ? () => patchRef.revert() : null,
+          reapply: afterSnap ? () => patchRef.applySnapshot(afterSnap) : null,
           relX: 0.92,
           relY: 0.14,
           pageX: Math.round(rect.right + (window.scrollX || 0)),

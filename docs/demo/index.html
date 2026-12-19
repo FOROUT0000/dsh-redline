@@ -1962,6 +1962,13 @@
         if (handoffConfirmEl) {
           handoffConfirmEl.textContent = "Handoff Copied · Patch Applied ✓";
         }
+        if (!window.__LR_PROMO_SANDBOX__) {
+          const activeIds = (window.__LR_OVERLAY__?.store?.getState?.().pins || []).map((p) => p.id).filter(Boolean);
+          if (activeIds.length > 0) {
+            window.postMessage({ source: "dsh-redline", type: "pins.cleared", ids: activeIds, reason: "delivered" }, "*");
+            void window.__LR_BRIDGE__?.send?.("annotations.submit", { pageUrl: window.location.href, cleared: true, annotations: [] });
+          }
+        }
       });
     }
 

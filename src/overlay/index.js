@@ -25,6 +25,8 @@ import {
   hasOriginalStateMutations,
   withOriginalElementState,
   resolveBaselineDataUrl,
+  createPinEffectTracker,
+  selectBaselinesForRemovedPins,
 } from "./core/baseline-diff-meta.js";
 import { createChunkLoader } from "./core/chunk-loader.js";
 import {
@@ -197,8 +199,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   const syncedPinIds = new Set();
   const mediaSync = createMediaSyncState();
   let persistSeq = 0;
-  let reproRecorderInst = null;
-  let reproRecorderPromise = null;
+  let syncEpoch = 0;
   let reproCancelledWhileLoading = false;
   let reproDurationPref = DEFAULT_REPRO_MS;
 
@@ -217,70 +218,37 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   });
   instantReplay.start();
 
-  function mountReproRecorder(mod) {
-    if (!mod || destroyed) return null;
-    if (!reproRecorderInst) {
-      reproRecorderInst = mod.createReproRecorder();
-      reproRecorderInst.setDuration(reproDurationPref);
-    }
-    return reproRecorderInst;
-  }
-
-  function ensureReproRecorderSync() {
-    if (reproRecorderInst) return reproRecorderInst;
-    if (chunkLoader.hasModule("core/repro-recorder.js")) {
-      return mountReproRecorder(chunkLoader.requireModule("core/repro-recorder.js"));
-    }
-    return null;
-  }
-
-  async function ensureReproRecorder() {
-    const ready = ensureReproRecorderSync();
-    if (ready) return ready;
-    if (reproRecorderPromise) return reproRecorderPromise;
-    reproRecorderPromise = chunkLoader
-      .loadModule("repro", "core/repro-recorder.js")
-      .then((mod) => mountReproRecorder(mod))
-      .finally(() => {
-        reproRecorderPromise = null;
-      });
-    return reproRecorderPromise;
-  }
+  const reproMod = lazyMod("repro", "core/repro-recorder.js", (m) => {
+    const inst = m.createReproRecorder();
+    inst.setDuration(reproDurationPref);
+    return inst;
+  });
 
   const reproRecorder = {
-    isRecording: () => Boolean(reproRecorderInst && reproRecorderInst.isRecording()),
+    isRecording: () => Boolean(reproMod.get()?.isRecording()),
     setDuration(ms) {
       reproDurationPref = clampReproDuration(ms);
-      if (reproRecorderInst) return reproRecorderInst.setDuration(reproDurationPref);
-      return reproDurationPref;
+      return reproMod.get() ? reproMod.get().setDuration(reproDurationPref) : reproDurationPref;
     },
     async start(opts) {
       reproCancelledWhileLoading = false;
-      const inst = await ensureReproRecorder();
+      const inst = await reproMod.load();
       if (!inst || reproCancelledWhileLoading || destroyed) {
-        if (opts && typeof opts.onStop === "function") opts.onStop(null, { cancelled: true });
+        opts?.onStop?.(null, { cancelled: true });
         return false;
       }
       return await inst.start(opts);
     },
-    async stop() {
-      if (!reproRecorderInst) return null;
-      return await reproRecorderInst.stop();
-    },
+    stop: async () => (reproMod.get() ? reproMod.get().stop() : null),
     async cancel() {
       reproCancelledWhileLoading = true;
-      if (reproRecorderInst) await reproRecorderInst.cancel();
+      if (reproMod.get()) await reproMod.get().cancel();
     },
-    async enableTabClip() {
-      if (!reproRecorderInst) return false;
-      return await reproRecorderInst.enableTabClip();
-    },
+    enableTabClip: async () => (reproMod.get() ? reproMod.get().enableTabClip() : false),
     destroy() {
       reproCancelledWhileLoading = true;
-      if (reproRecorderInst) {
-        reproRecorderInst.destroy();
-        reproRecorderInst = null;
-      }
+      reproMod.get()?.destroy();
+      reproMod.clear();
     },
   };
 
@@ -309,44 +277,14 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   }
 
   // Lazy Page Environment Simulator ("style" chunk — hydrates on first active env change or reflow scan)
-  let pageEnvInst = null;
-  let pageEnvPromise = null;
   let desiredEnv = { ...DEFAULT_ENV_SIM };
   let lastSchemeRulesMatched = 0;
-
-  function mountPageEnv(mod) {
-    if (!mod || destroyed) return null;
-    if (!pageEnvInst) {
-      pageEnvInst = mod.createPageEnvController(document);
-    }
-    return pageEnvInst;
-  }
-
-  function ensurePageEnvSync() {
-    if (pageEnvInst) return pageEnvInst;
-    if (chunkLoader.hasModule("core/state-simulator.js")) {
-      return mountPageEnv(chunkLoader.requireModule("core/state-simulator.js"));
-    }
-    return null;
-  }
-
-  function ensurePageEnv() {
-    const ready = ensurePageEnvSync();
-    if (ready) return Promise.resolve(ready);
-    if (pageEnvPromise) return pageEnvPromise;
-    pageEnvPromise = chunkLoader
-      .loadModule("style", "core/state-simulator.js")
-      .then((mod) => mountPageEnv(mod))
-      .finally(() => {
-        pageEnvPromise = null;
-      });
-    return pageEnvPromise;
-  }
+  const pageEnvMod = lazyMod("style", "core/state-simulator.js", (m) => m.createPageEnvController(document));
 
   const pageEnv = {
     apply(nextEnv) {
       desiredEnv = normalizeEnvSim(nextEnv);
-      const ready = ensurePageEnvSync();
+      const ready = pageEnvMod.sync();
       if (ready) {
         const res = ready.apply(desiredEnv);
         lastSchemeRulesMatched = res.schemeRulesMatched;
@@ -356,29 +294,22 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
         lastSchemeRulesMatched = 0;
         return { env: { ...desiredEnv }, schemeRulesMatched: 0 };
       }
-      void ensurePageEnv().then((inst) => {
+      void pageEnvMod.load().then((inst) => {
         if (!inst || destroyed) return;
         const res = inst.apply(desiredEnv);
         lastSchemeRulesMatched = res.schemeRulesMatched;
-        store.setState({
-          envSim: res.env,
-          envSchemeRules: res.schemeRulesMatched,
-        });
+        store.setState({ envSim: res.env, envSchemeRules: res.schemeRulesMatched });
         scheduleReflowScan();
       });
       return { env: { ...desiredEnv }, schemeRulesMatched: lastSchemeRulesMatched };
     },
-    getState() {
-      return pageEnvInst ? pageEnvInst.getState() : { ...desiredEnv };
-    },
-    getSchemeRulesMatched() {
-      return pageEnvInst ? pageEnvInst.getSchemeRulesMatched() : lastSchemeRulesMatched;
-    },
+    getState: () => (pageEnvMod.get() ? pageEnvMod.get().getState() : { ...desiredEnv }),
+    getSchemeRulesMatched: () => (pageEnvMod.get() ? pageEnvMod.get().getSchemeRulesMatched() : lastSchemeRulesMatched),
     scanReflow() {
-      const ready = ensurePageEnvSync();
+      const ready = pageEnvMod.sync();
       if (ready) return ready.scanReflow();
       if (isEnvSimActive(desiredEnv) || store.getState().viewportWidth) {
-        void ensurePageEnv().then((inst) => {
+        void pageEnvMod.load().then((inst) => {
           if (!inst || destroyed) return;
           const st = store.getState();
           if (isEnvSimActive(st.envSim) || st.viewportWidth) {
@@ -394,10 +325,8 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     destroy() {
       desiredEnv = { ...DEFAULT_ENV_SIM };
       lastSchemeRulesMatched = 0;
-      if (pageEnvInst) {
-        pageEnvInst.destroy();
-        pageEnvInst = null;
-      }
+      pageEnvMod.get()?.destroy();
+      pageEnvMod.clear();
     },
   };
   const errorMonitor = createPassiveErrorMonitor({ windowMs: DEFAULT_ERROR_WINDOW_MS });
@@ -466,6 +395,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
 
   async function persistAnnotations(pinsOverride, { cleared = false, viewportShot = null, deferShotEnrich = false, _isDeltaRetry = false } = {}) {
     const seq = ++persistSeq;
+    syncEpoch += 1;
     const pins = pinsOverride || store.getState().pins;
     const shotsEnabled = store.getState().settings.screenshot !== false;
     const activeViewportShot = resolveViewportShotForPins(pins, {
@@ -556,15 +486,12 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       }
       const skippedDelivered = new Set(Array.isArray(res.skippedDeliveredIds) ? res.skippedDeliveredIds : []);
       if (skippedDelivered.size > 0) {
-        for (const deliveredId of skippedDelivered) {
-          store.removePin(deliveredId);
-          syncedPinIds.delete(deliveredId);
-        }
-        if (store.getState().pins.length === 0) stopDeliveredPoll();
+        removePinsAndCleanup(skippedDelivered);
       }
       for (const id of sentIds) {
         if (!skippedDelivered.has(id)) syncedPinIds.add(id);
       }
+      syncEpoch += 1;
     }
     return res;
   }
@@ -778,6 +705,9 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       if (draft.target && draft.target.nodeType === 1) {
         pinsLayer.registerTarget(id, resolvedSelector, draft.target);
       }
+      if (typeof draft.revert === "function") {
+        pinEffects.register(id, { target: draft.target, targets: draft.targets, revert: draft.revert, reapply: draft.reapply });
+      }
       store.upsertPin(pin);
       ensureDeliveredPoll();
       if (!draft.silentToast) {
@@ -826,7 +756,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
 
       const existingBaseline = findBaselineForPin(store.getState().baselines, pin);
       const baselineShot = draft.baselineShot || (draft.changes?.length ? null : capturedShot);
-      if (baselineShot && draft.target && (!existingBaseline || draft.replaceBaseline === true)) {
+      if (stillPresent && baselineShot && draft.target && (!existingBaseline || draft.replaceBaseline === true)) {
         await saveBaselineSnapshot(draft.target, pin, baselineShot).catch(() => null);
       }
 
@@ -878,9 +808,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       document.documentElement.style.boxShadow = "";
     }
     scheduleReflowScan();
-    if (styleInspectorInst && typeof styleInspectorInst.refreshContext === "function") {
-      styleInspectorInst.refreshContext();
-    }
+    styleMod.get()?.refreshContext?.();
   }
 
   const composer = createComposer(root, {
@@ -925,103 +853,67 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     },
   });
 
-  let styleInspectorInst = null;
-  let styleInspectorPromise = null;
   let styleInspectorPendingTarget = null;
-
-  function mountStyleInspector(mod) {
-    if (!mod || destroyed) return null;
-    if (!styleInspectorInst) {
-      styleInspectorInst = mod.createStyleInspector(root, {
-        t,
-        onToast: (msg) => toasts.show(msg),
-        getEnvSim: () => store.getState().envSim,
-        getViewportWidth: () => store.getState().viewportWidth,
-        onUpdateEnvSim: (patch) => applyEnvSim(patch),
-        onLayoutOverlay: (target, enabled) => {
-          if (enabled && target) {
-            return reticle.showLayoutOverlay(target);
+  const styleMod = lazyMod("style", "ui/style-inspector.js", (m) =>
+    m.createStyleInspector(root, {
+      t,
+      onToast: (msg) => toasts.show(msg),
+      getEnvSim: () => store.getState().envSim,
+      getViewportWidth: () => store.getState().viewportWidth,
+      onUpdateEnvSim: (patch) => applyEnvSim(patch),
+      onLayoutOverlay: (target, enabled) => {
+        if (enabled && target) return reticle.showLayoutOverlay(target);
+        reticle.clearLayoutOverlay();
+        return false;
+      },
+      onFirstEdit: () => {
+        if (styleBase) styleBase.d = true;
+      },
+      onConfirm: async (payload) => {
+        store.setState({ mode: "idle" });
+        reticle.clearLayoutOverlay();
+        reticle.hide();
+        const sb = styleBase?.t === payload.target ? styleBase : null;
+        styleBase = null;
+        const existingBaseline = findExistingBaselineForTarget(payload.target, payload.selector);
+        const hasEdits = Boolean(payload.changes?.length > 0);
+        let baselineShot = null;
+        const preserveBaseline = Boolean(existingBaseline);
+        if (hasEdits) {
+          if (existingBaseline) baselineShot = await baselineRecordToShot(existingBaseline);
+          if (!baselineShot && payload.captureBefore && store.getState().settings.screenshot !== false) {
+            baselineShot = await payload
+              .captureBefore(() => captureElementCrop(payload.target, getCaptureOptions({ flushPaint: true })).catch(() => null))
+              .catch(() => null);
           }
-          reticle.clearLayoutOverlay();
-          return false;
-        },
-        onFirstEdit: () => {
-          if (styleBase) styleBase.d = true;
-        },
-        onConfirm: async (payload) => {
-          store.setState({ mode: "idle" });
-          reticle.clearLayoutOverlay();
-          reticle.hide();
-          const sb = styleBase?.t === payload.target ? styleBase : null;
-          styleBase = null;
-          const existingBaseline = findExistingBaselineForTarget(payload.target, payload.selector);
-          const hasEdits = Boolean(payload.changes?.length > 0);
-          let baselineShot = null;
-          let preserveBaseline = Boolean(existingBaseline);
-          if (hasEdits) {
-            if (existingBaseline) {
-              baselineShot = await baselineRecordToShot(existingBaseline);
-            }
-            if (!baselineShot && payload.captureBefore && store.getState().settings.screenshot !== false) {
-              baselineShot = await payload
-                .captureBefore(() => captureElementCrop(payload.target, getCaptureOptions({ flushPaint: true })).catch(() => null))
-                .catch(() => null);
-            }
-            if (!baselineShot && sb?.s) {
-              baselineShot = sb.s;
-            }
-            if (!baselineShot && sb?.p && !sb.d) {
-              const r = await Promise.race([sb.p, new Promise((ok) => setTimeout(() => ok(null), 350))]);
-              if (!sb.d) baselineShot = r;
-            }
+          if (!baselineShot && sb?.s) baselineShot = sb.s;
+          if (!baselineShot && sb?.p && !sb.d) {
+            const r = await Promise.race([sb.p, new Promise((ok) => setTimeout(() => ok(null), 350))]);
+            if (!sb.d) baselineShot = r;
           }
-          await addPinFromDraft({ ...payload, baselineShot, preserveBaseline });
-        },
-        onCancel: () => {
-          pendingClickErrors = null;
-          styleBase = null;
-          reticle.clearLayoutOverlay();
-          reticle.hide();
-        },
-      });
-    }
-    return styleInspectorInst;
-  }
-
-  function ensureStyleInspectorSync() {
-    if (styleInspectorInst) return styleInspectorInst;
-    if (chunkLoader.hasModule("ui/style-inspector.js")) {
-      return mountStyleInspector(chunkLoader.requireModule("ui/style-inspector.js"));
-    }
-    return null;
-  }
-
-  function ensureStyleInspector() {
-    const ready = ensureStyleInspectorSync();
-    if (ready) return Promise.resolve(ready);
-    if (styleInspectorPromise) return styleInspectorPromise;
-    styleInspectorPromise = chunkLoader
-      .loadModule("style", "ui/style-inspector.js")
-      .then((mod) => mountStyleInspector(mod))
-      .finally(() => {
-        styleInspectorPromise = null;
-      });
-    return styleInspectorPromise;
-  }
+        }
+        await addPinFromDraft({ ...payload, baselineShot, preserveBaseline });
+      },
+      onCancel: () => {
+        pendingClickErrors = null;
+        styleBase = null;
+        reticle.clearLayoutOverlay();
+        reticle.hide();
+      },
+    })
+  );
 
   const styleInspector = {
-    preload() {
-      void ensureStyleInspector();
-    },
+    preload: () => { void styleMod.load(); },
     open(target) {
       if (!target) return;
-      const ready = ensureStyleInspectorSync();
+      const ready = styleMod.sync();
       if (ready) {
         ready.open(target);
         return;
       }
       styleInspectorPendingTarget = target;
-      void ensureStyleInspector().then((inst) => {
+      void styleMod.load().then((inst) => {
         const pending = styleInspectorPendingTarget;
         styleInspectorPendingTarget = null;
         if (!inst || destroyed) return;
@@ -1032,12 +924,54 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     },
     close(revert) {
       styleInspectorPendingTarget = null;
-      if (styleInspectorInst) styleInspectorInst.close(revert);
+      styleMod.get()?.close(revert);
     },
-    isOpen: () => Boolean(styleInspectorInst && styleInspectorInst.isOpen()),
+    isOpen: () => Boolean(styleMod.get()?.isOpen()),
   };
 
-  const liveFixReverts = new Map();
+  const pinEffects = createPinEffectTracker();
+
+  function cleanupRemovedPins(removedPins, { silentAudit = false } = {}) {
+    if (!Array.isArray(removedPins) || !removedPins.length) return { removedEffects: [], removedBaselines: [] };
+    const ids = removedPins.map((p) => p?.id).filter(Boolean);
+    const eff = pinEffects.remove(ids);
+    const { toRemove, toRebind } = selectBaselinesForRemovedPins(
+      store.getState().baselines,
+      removedPins,
+      store.getState().pins
+    );
+    for (const b of toRemove) {
+      if (store.getState().activeDiffId === b.id) visualDiff.close();
+      store.removeBaseline(b.id);
+      void baselineStore.remove(b.id);
+    }
+    for (const rb of toRebind) {
+      store.upsertBaseline({ ...rb.baseline, pinId: rb.pinId, pinIndex: rb.pinIndex });
+    }
+    if (eff.revertedCount > 0 && !silentAudit && store.getState().mode === "audit") {
+      auditDrawer.runScan({ quiet: true });
+    }
+    return { removedEffects: eff.removed, removedBaselines: toRemove };
+  }
+
+  function removePinsAndCleanup(ids, { all = false } = {}) {
+    const pins = store.getState().pins;
+    if (!pins.length) return [];
+    const idSet = all ? null : new Set(Array.isArray(ids) ? ids : ids instanceof Set ? [...ids] : []);
+    const targets = all ? [...pins] : pins.filter((p) => idSet.has(p.id));
+    if (!targets.length) return [];
+    const removedPins = [];
+    for (const p of targets) {
+      const r = store.removePin(p.id);
+      if (r) {
+        syncedPinIds.delete(p.id);
+        removedPins.push(r.pin);
+      }
+    }
+    if (removedPins.length) cleanupRemovedPins(removedPins);
+    if (store.getState().pins.length === 0) stopDeliveredPoll();
+    return removedPins;
+  }
 
   function runApplyAuditFixLive(target, fix) {
     if (!chunkLoader.hasModule("core/color-a11y.js")) return null;
@@ -1052,15 +986,12 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
 
   function registerLiveFixUndo(pin, entry, toastMsg) {
     if (!pin || !pin.id) return;
-    liveFixReverts.set(pin.id, entry);
+    pinEffects.register(pin.id, entry);
     toasts.show(toastMsg, {
       actionLabel: t("undo", "Undo"),
       action: () => {
-        entry.revert();
-        liveFixReverts.delete(pin.id);
-        store.removePin(pin.id);
+        removePinsAndCleanup([pin.id]);
         persistAnnotations(undefined, { cleared: true });
-        if (store.getState().mode === "audit") auditDrawer.runScan({ quiet: true });
       },
     });
   }
@@ -1133,7 +1064,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     const pin = await addPinFromDraft(prepared.draft);
     registerLiveFixUndo(
       pin,
-      { revert: prepared.revert, reapply: prepared.reapply },
+      { targets: prepared.targets, revert: prepared.revert, reapply: prepared.reapply },
       t("auditBatchFixAppliedToast", "Applied {n} safe fixes ({summary}) · Pin #{p}", {
         n: prepared.count,
         summary: prepared.summaryLabel || `${prepared.count} fixes`,
@@ -1157,7 +1088,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     if (typeof prepared.revert === "function") {
       registerLiveFixUndo(
         pin,
-        { revert: prepared.revert, reapply: prepared.reapply },
+        { targets: prepared.targets, revert: prepared.revert, reapply: prepared.reapply },
         toastMsg
       );
     } else {
@@ -1242,7 +1173,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       if (mode === "audit") {
         auditMod.sync();
       } else if (mode === "draw") {
-        ensureDrawStudioSync();
+        drawMod.sync();
       }
       store.setState({
         mode,
@@ -1533,24 +1464,24 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     deletePin(id) {
       const removed = store.removePin(id);
       if (!removed) return;
-      const liveEntry = liveFixReverts.get(id);
-      if (liveEntry) {
-        liveEntry.revert();
-        liveFixReverts.delete(id);
-        if (store.getState().mode === "audit") auditDrawer.runScan({ quiet: true });
-      }
+      syncedPinIds.delete(id);
+      const { removedEffects, removedBaselines } = cleanupRemovedPins([removed.pin]);
+      const liveEntry = removedEffects[0] || null;
       persistAnnotations(undefined, { cleared: true });
       toasts.show(t("deletedPinToast", "Deleted Pin #{n}", { n: removed.pin.index || "" }), {
         actionLabel: t("undo", "Undo"),
         action: () => {
           if (liveEntry?.reapply) {
-            liveEntry.reapply();
-            liveFixReverts.set(id, liveEntry);
+            pinEffects.restore(liveEntry);
           } else if (liveEntry && liveEntry.target && liveEntry.fix) {
             const reapplied = runApplyAuditFixLive(liveEntry.target, liveEntry.fix);
             if (reapplied) {
-              liveFixReverts.set(id, { target: liveEntry.target, fix: liveEntry.fix, revert: reapplied.revert });
+              pinEffects.register(id, { target: liveEntry.target, fix: liveEntry.fix, revert: reapplied.revert });
             }
+          }
+          for (const b of removedBaselines) {
+            store.upsertBaseline(b);
+            void baselineStore.save(b).catch(() => null);
           }
           store.restorePin(removed.pin, removed.index);
           persistAnnotations();
@@ -1903,195 +1834,105 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   };
 
   // Lazy Visual Diff ("diff" chunk)
-  let visualDiffInst = null;
-  let visualDiffPromise = null;
   let pendingDiffOpen = null;
-  function mountVisualDiff(mod) {
-    if (!mod || destroyed) return null;
-    if (!visualDiffInst) {
-      visualDiffInst = mod.createVisualDiff(root, { store, t, actions, apiBase: cfg.apiBase || "" });
-    }
-    return visualDiffInst;
-  }
-
-  function ensureVisualDiffSync() {
-    if (visualDiffInst) return visualDiffInst;
-    if (chunkLoader.hasModule("ui/visual-diff.js")) {
-      return mountVisualDiff(chunkLoader.requireModule("ui/visual-diff.js"));
-    }
-    return null;
-  }
-
-  function ensureVisualDiff() {
-    const ready = ensureVisualDiffSync();
-    if (ready) return Promise.resolve(ready);
-    if (visualDiffPromise) return visualDiffPromise;
-    visualDiffPromise = chunkLoader
-      .loadModule("diff", "ui/visual-diff.js")
-      .then((mod) => mountVisualDiff(mod))
-      .finally(() => {
-        visualDiffPromise = null;
-      });
-    return visualDiffPromise;
-  }
+  const visualDiffMod = lazyMod("diff", "ui/visual-diff.js", (m) =>
+    m.createVisualDiff(root, { store, t, actions, apiBase: cfg.apiBase || "" })
+  );
 
   const visualDiff = {
     open(baseline, options) {
-      const ready = ensureVisualDiffSync();
+      const ready = visualDiffMod.sync();
       if (ready) return ready.open(baseline, options);
       pendingDiffOpen = { baseline, options };
-      void ensureVisualDiff().then((inst) => {
+      void visualDiffMod.load().then((inst) => {
         const req = pendingDiffOpen;
         pendingDiffOpen = null;
         if (destroyed || !req) return;
-        if (!inst) {
-          store.setState({ activeDiffId: null });
-          return;
-        }
-        const opened = inst.open(req.baseline, req.options);
-        if (!opened) store.setState({ activeDiffId: null });
+        if (!inst || !inst.open(req.baseline, req.options)) store.setState({ activeDiffId: null });
       });
       return true;
     },
     close() {
       pendingDiffOpen = null;
-      if (visualDiffInst) visualDiffInst.close();
+      visualDiffMod.get()?.close();
     },
-    refresh() {
-      if (visualDiffInst) visualDiffInst.refresh();
-    },
-    isOpen: () => Boolean((visualDiffInst && visualDiffInst.isOpen()) || pendingDiffOpen !== null),
+    refresh: () => visualDiffMod.get()?.refresh(),
+    isOpen: () => Boolean(visualDiffMod.get()?.isOpen() || pendingDiffOpen !== null),
     destroy() {
       pendingDiffOpen = null;
-      if (visualDiffInst) {
-        visualDiffInst.destroy();
-        visualDiffInst = null;
-      }
+      visualDiffMod.get()?.destroy();
+      visualDiffMod.clear();
     },
   };
 
   // Lazy Reference Overlay ("reference" chunk — only loads if saved mockup exists or user opens it)
-  let referenceOverlayInst = null;
-  let referenceOverlayPromise = null;
+  const refMod = lazyMod("reference", "ui/reference-overlay.js", (m) =>
+    m.createReferenceOverlay(root, {
+      store,
+      t,
+      actions,
+      toasts,
+      apiBase: cfg.apiBase || "",
+      pageUrl: () => cfg.pageUrl || window.location.href,
+    })
+  );
 
-  function mountReferenceOverlay(mod) {
-    if (!mod || destroyed) return null;
-    if (!referenceOverlayInst) {
-      referenceOverlayInst = mod.createReferenceOverlay(root, {
-        store,
-        t,
-        actions,
-        toasts,
-        apiBase: cfg.apiBase || "",
-        pageUrl: () => cfg.pageUrl || window.location.href,
-      });
-    }
-    return referenceOverlayInst;
-  }
-
-  function ensureReferenceOverlaySync() {
-    if (referenceOverlayInst) return referenceOverlayInst;
-    if (chunkLoader.hasModule("ui/reference-overlay.js")) {
-      return mountReferenceOverlay(chunkLoader.requireModule("ui/reference-overlay.js"));
-    }
-    return null;
-  }
-
-  function ensureReferenceOverlay() {
-    const ready = ensureReferenceOverlaySync();
-    if (ready) return Promise.resolve(ready);
-    if (referenceOverlayPromise) return referenceOverlayPromise;
-    referenceOverlayPromise = chunkLoader
-      .loadModule("reference", "ui/reference-overlay.js")
-      .then((mod) => mountReferenceOverlay(mod))
-      .finally(() => {
-        referenceOverlayPromise = null;
-      });
-    return referenceOverlayPromise;
-  }
+  const openRefAsync = () => {
+    void refMod.load().then((inst) => {
+      if (destroyed) return;
+      if (!inst) {
+        if (store.getState().referenceOpen) store.setState({ referenceOpen: false });
+      } else if (store.getState().referenceOpen) {
+        inst.open();
+      }
+    });
+  };
 
   const referenceOverlay = {
     async hydrate() {
       try {
         const hasSaved = await hasSavedReferenceForPage(cfg.pageUrl || window.location.href);
         if (!hasSaved || destroyed) return;
-        const inst = await ensureReferenceOverlay();
+        const inst = await refMod.load();
         if (inst && !destroyed) await inst.hydrate();
       } catch {
       }
     },
     open() {
-      const ready = ensureReferenceOverlaySync();
-      if (ready) {
-        ready.open();
-        return;
-      }
+      const ready = refMod.sync();
+      if (ready) return ready.open();
       store.setState({ referenceOpen: true });
-      void ensureReferenceOverlay().then((inst) => {
-        if (destroyed) return;
-        if (!inst) {
-          if (store.getState().referenceOpen) store.setState({ referenceOpen: false });
-          return;
-        }
-        if (store.getState().referenceOpen) inst.open();
-      });
+      openRefAsync();
     },
     close() {
       store.setState({ referenceOpen: false });
-      if (referenceOverlayInst) referenceOverlayInst.close();
+      refMod.get()?.close();
     },
     toggle() {
-      const ready = ensureReferenceOverlaySync();
-      if (ready) {
-        ready.toggle();
-        return;
-      }
+      const ready = refMod.sync();
+      if (ready) return ready.toggle();
       const next = !store.getState().referenceOpen;
       store.setState({ referenceOpen: next });
-      if (next) {
-        void ensureReferenceOverlay().then((inst) => {
-          if (destroyed) return;
-          if (!inst) {
-            if (store.getState().referenceOpen) store.setState({ referenceOpen: false });
-            return;
-          }
-          if (store.getState().referenceOpen) inst.open();
-        });
-      }
+      if (next) openRefAsync();
     },
-    isOpen: () => Boolean(referenceOverlayInst && referenceOverlayInst.isOpen()),
-    hasReference: () => Boolean(referenceOverlayInst && referenceOverlayInst.hasReference()),
-    getReference: () => (referenceOverlayInst ? referenceOverlayInst.getReference() : null),
-    getAnnotationMetaForElement: (targetEl) =>
-      referenceOverlayInst ? referenceOverlayInst.getAnnotationMetaForElement(targetEl) : null,
-    async loadFromFile(file) {
-      const inst = await ensureReferenceOverlay();
-      return inst ? inst.loadFromFile(file) : null;
-    },
-    async loadFromDataUrl(dataUrl, options) {
-      const inst = await ensureReferenceOverlay();
-      return inst ? inst.loadFromDataUrl(dataUrl, options) : null;
-    },
+    isOpen: () => Boolean(refMod.get()?.isOpen()),
+    hasReference: () => Boolean(refMod.get()?.hasReference()),
+    getReference: () => refMod.get()?.getReference() || null,
+    getAnnotationMetaForElement: (targetEl) => refMod.get()?.getAnnotationMetaForElement(targetEl) || null,
+    loadFromFile: async (file) => (await refMod.load())?.loadFromFile(file) ?? null,
+    loadFromDataUrl: async (dataUrl, options) => (await refMod.load())?.loadFromDataUrl(dataUrl, options) ?? null,
     alignToElement(target, selector, mode) {
-      if (referenceOverlayInst) {
-        referenceOverlayInst.alignToElement(target, selector, mode);
-        return;
-      }
-      void ensureReferenceOverlay().then((inst) => {
+      const cur = refMod.get();
+      if (cur) return cur.alignToElement(target, selector, mode);
+      void refMod.load().then((inst) => {
         if (inst && !destroyed) inst.alignToElement(target, selector, mode);
       });
     },
-    setLocked(locked) {
-      if (referenceOverlayInst) referenceOverlayInst.setLocked(locked);
-    },
-    refresh() {
-      if (referenceOverlayInst) referenceOverlayInst.refresh();
-    },
+    setLocked: (locked) => refMod.get()?.setLocked(locked),
+    refresh: () => refMod.get()?.refresh(),
     destroy() {
-      if (referenceOverlayInst) {
-        referenceOverlayInst.destroy();
-        referenceOverlayInst = null;
-      }
+      refMod.get()?.destroy();
+      refMod.clear();
     },
   };
 
@@ -2223,221 +2064,129 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
   }
 
   // Lazy Draw Studio ("draw" chunk)
-  let drawStudioInst = null;
-  let drawStudioPromise = null;
-  function mountDrawStudio(mod) {
-    if (!mod || destroyed) return null;
-    if (!drawStudioInst) {
-      drawStudioInst = mod.createDrawStudio(root, {
-        store,
-        t,
-        actions,
-        apiBase: cfg.apiBase || "",
-        onSend: async (sketch) => {
-          try {
-            const itemsCopy = Array.isArray(sketch.items) ? sketch.items.slice() : [];
-            const stepNotesCopy = Array.isArray(sketch.stepNotes) ? sketch.stepNotes.slice() : [];
-            const redactionCount = Number.isFinite(sketch.redactionCount) ? sketch.redactionCount : 0;
-            drawStudioInst.getDocument().clear();
-            actions.exitMode();
-            await submitSketchAsAnnotation(sketch);
-            toasts.show(t("sketchSent", "Sketch sent to agent"));
-            void bridge
-              .send("drawings.save", {
-                pageUrl: cfg.pageUrl || window.location.href,
-                viewport: captureViewport(),
-                items: itemsCopy,
-                stepNotes: stepNotesCopy,
-                redactionCount,
-                image: sketch.fallbackDataUrl || sketch.dataUrl,
-              })
-              .catch(() => {});
-          } catch (error) {
-            toasts.show(`${t("saveFailed", "Failed to save: ")}${String(error?.message ?? error).slice(0, 80)}`);
-          }
-        },
-        onClose: () => actions.exitMode(),
-      });
-    }
-    return drawStudioInst;
-  }
+  const drawMod = lazyMod("draw", "ui/draw-studio.js", (m) =>
+    m.createDrawStudio(root, {
+      store,
+      t,
+      actions,
+      apiBase: cfg.apiBase || "",
+      onSend: async (sketch) => {
+        try {
+          const itemsCopy = Array.isArray(sketch.items) ? sketch.items.slice() : [];
+          const stepNotesCopy = Array.isArray(sketch.stepNotes) ? sketch.stepNotes.slice() : [];
+          const redactionCount = Number.isFinite(sketch.redactionCount) ? sketch.redactionCount : 0;
+          drawMod.get()?.getDocument().clear();
+          actions.exitMode();
+          await submitSketchAsAnnotation(sketch);
+          toasts.show(t("sketchSent", "Sketch sent to agent"));
+          void bridge
+            .send("drawings.save", {
+              pageUrl: cfg.pageUrl || window.location.href,
+              viewport: captureViewport(),
+              items: itemsCopy,
+              stepNotes: stepNotesCopy,
+              redactionCount,
+              image: sketch.fallbackDataUrl || sketch.dataUrl,
+            })
+            .catch(() => {});
+        } catch (error) {
+          toasts.show(`${t("saveFailed", "Failed to save: ")}${String(error?.message ?? error).slice(0, 80)}`);
+        }
+      },
+      onClose: () => actions.exitMode(),
+    })
+  );
 
-  function ensureDrawStudioSync() {
-    if (drawStudioInst) return drawStudioInst;
-    if (chunkLoader.hasModule("ui/draw-studio.js")) {
-      return mountDrawStudio(chunkLoader.requireModule("ui/draw-studio.js"));
-    }
-    return null;
-  }
-
-  function ensureDrawStudio() {
-    const ready = ensureDrawStudioSync();
-    if (ready) return Promise.resolve(ready);
-    if (drawStudioPromise) return drawStudioPromise;
-    drawStudioPromise = chunkLoader
-      .loadModule("draw", "ui/draw-studio.js")
-      .then((mod) => mountDrawStudio(mod))
-      .finally(() => {
-        drawStudioPromise = null;
-      });
-    return drawStudioPromise;
-  }
+  const openDrawAsync = () => {
+    void drawMod.load().then((inst) => {
+      if (destroyed) return;
+      if (!inst) {
+        if (store.getState().mode === "draw") store.setState({ mode: "idle" });
+      } else if (store.getState().mode === "draw" && !store.getState().minimized) {
+        inst.open();
+      }
+    });
+  };
 
   const unsubDrawLazy = store.subscribe((st, changed) => {
-    if (drawStudioInst) return;
+    if (drawMod.get()) return;
     if ((changed.includes("mode") || changed.includes("minimized")) && st.mode === "draw" && !st.minimized) {
-      void ensureDrawStudio().then((inst) => {
-        if (destroyed) return;
-        if (!inst) {
-          if (store.getState().mode === "draw") store.setState({ mode: "idle" });
-          return;
-        }
-        const cur = store.getState();
-        if (cur.mode === "draw" && !cur.minimized) {
-          inst.open();
-        }
-      });
+      openDrawAsync();
     }
   });
 
   const drawStudio = {
     open() {
-      if (drawStudioInst) {
-        drawStudioInst.open();
-        return;
-      }
-      void ensureDrawStudio().then((inst) => {
-        if (destroyed) return;
-        if (!inst) {
-          if (store.getState().mode === "draw") store.setState({ mode: "idle" });
-          return;
-        }
-        if (store.getState().mode === "draw" && !store.getState().minimized) {
-          inst.open();
-        }
-      });
+      const cur = drawMod.get();
+      if (cur) return cur.open();
+      openDrawAsync();
     },
-    close() {
-      if (drawStudioInst) drawStudioInst.close();
-    },
-    isTyping: () => Boolean(drawStudioInst && drawStudioInst.isTyping()),
-    getDocument: () => (drawStudioInst ? drawStudioInst.getDocument() : null),
-    getRenderStats: () => (drawStudioInst && typeof drawStudioInst.getRenderStats === "function" ? drawStudioInst.getRenderStats() : null),
-    animateDrawDockTo: (target) => (drawStudioInst ? drawStudioInst.animateDrawDockTo(target) : undefined),
-    setTool: (tool) => {
-      if (drawStudioInst) {
-        drawStudioInst.setTool(tool);
-        return;
-      }
-      void ensureDrawStudio().then((inst) => {
+    close: () => drawMod.get()?.close(),
+    isTyping: () => Boolean(drawMod.get()?.isTyping()),
+    getDocument: () => drawMod.get()?.getDocument() || null,
+    getRenderStats: () => drawMod.get()?.getRenderStats?.() || null,
+    animateDrawDockTo: (target) => drawMod.get()?.animateDrawDockTo(target),
+    setTool(tool) {
+      const cur = drawMod.get();
+      if (cur) return cur.setTool(tool);
+      void drawMod.load().then((inst) => {
         if (inst && !destroyed) inst.setTool(tool);
       });
     },
     destroy() {
       unsubDrawLazy();
-      if (drawStudioInst) {
-        drawStudioInst.destroy();
-        drawStudioInst = null;
-      }
+      drawMod.get()?.destroy();
+      drawMod.clear();
     },
   };
 
   // Lazy Interactive Tour ("tour" chunk)
-  let tourInst = null;
-  let tourPromise = null;
   let tourPendingOp = null;
+  const tourMod = lazyMod("tour", "ui/tour.js", (m) =>
+    m.createTour(root, {
+      t,
+      actions,
+      onFinish: () => {
+        store.setState({ tourOpen: false });
+        persistSettings({ tourSeen: true });
+      },
+    })
+  );
 
-  function mountTour(mod) {
-    if (!mod || destroyed) return null;
-    if (!tourInst) {
-      tourInst = mod.createTour(root, {
-        t,
-        actions,
-        onFinish: () => {
-          store.setState({ tourOpen: false });
-          persistSettings({ tourSeen: true });
-        },
-      });
+  const runTourOp = (op) => {
+    const ready = tourMod.sync();
+    if (ready) {
+      if (op.type === "seek") ready.seek(op.idx, op.frame);
+      else ready.open(op.idx);
+      return;
     }
-    return tourInst;
-  }
-
-  function ensureTourSync() {
-    if (tourInst) return tourInst;
-    if (chunkLoader.hasModule("ui/tour.js")) {
-      return mountTour(chunkLoader.requireModule("ui/tour.js"));
-    }
-    return null;
-  }
-
-  function ensureTour() {
-    const ready = ensureTourSync();
-    if (ready) return Promise.resolve(ready);
-    if (tourPromise) return tourPromise;
-    tourPromise = chunkLoader
-      .loadModule("tour", "ui/tour.js")
-      .then((mod) => mountTour(mod))
-      .finally(() => {
-        tourPromise = null;
-      });
-    return tourPromise;
-  }
+    tourPendingOp = op;
+    void tourMod.load().then((inst) => {
+      const cur = tourPendingOp;
+      tourPendingOp = null;
+      if (destroyed || !cur) return;
+      if (!inst) {
+        store.setState({ tourOpen: false });
+      } else if (cur.type === "seek") {
+        inst.seek(cur.idx, cur.frame);
+      } else {
+        inst.open(cur.idx);
+      }
+    });
+  };
 
   const tour = {
-    open(startIdx = 0) {
-      const ready = ensureTourSync();
-      if (ready) {
-        ready.open(startIdx);
-        return;
-      }
-      tourPendingOp = { type: "open", idx: startIdx };
-      void ensureTour().then((inst) => {
-        const op = tourPendingOp;
-        tourPendingOp = null;
-        if (destroyed || !op) return;
-        if (!inst) {
-          store.setState({ tourOpen: false });
-          return;
-        }
-        if (op.type === "seek") inst.seek(op.idx, op.frame);
-        else inst.open(op.idx);
-      });
-    },
+    open: (startIdx = 0) => runTourOp({ type: "open", idx: startIdx }),
     close() {
       const hadPending = tourPendingOp !== null;
       tourPendingOp = null;
-      if (tourInst) {
-        tourInst.close();
-      } else if (hadPending) {
-        store.setState({ tourOpen: false });
-      }
+      if (tourMod.get()) tourMod.get().close();
+      else if (hadPending) store.setState({ tourOpen: false });
     },
-    seek(idx, frame) {
-      const ready = ensureTourSync();
-      if (ready) {
-        ready.seek(idx, frame);
-        return;
-      }
-      tourPendingOp = { type: "seek", idx, frame };
-      void ensureTour().then((inst) => {
-        const op = tourPendingOp;
-        tourPendingOp = null;
-        if (destroyed || !op) return;
-        if (!inst) {
-          store.setState({ tourOpen: false });
-          return;
-        }
-        if (op.type === "seek") inst.seek(op.idx, op.frame);
-        else inst.open(op.idx);
-      });
-    },
-    refresh() {
-      if (tourInst) tourInst.refresh();
-    },
-    setChapter(idx, opts) {
-      if (tourInst) tourInst.setChapter(idx, opts);
-    },
-    isOpen: () => Boolean((tourInst && tourInst.isOpen()) || tourPendingOp !== null),
+    seek: (idx, frame) => runTourOp({ type: "seek", idx, frame }),
+    refresh: () => tourMod.get()?.refresh(),
+    setChapter: (idx, opts) => tourMod.get()?.setChapter(idx, opts),
+    isOpen: () => Boolean(tourMod.get()?.isOpen() || tourPendingOp !== null),
   };
 
   function shouldTrackHover(state) {
@@ -2767,6 +2516,13 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       }
     } else if (data.type === "settings.sync" && data.settings && typeof data.settings === "object") {
       applyExternalSettings(data.settings);
+    } else if (data.type === "pins.cleared") {
+      const cleared = removePinsAndCleanup(Array.isArray(data.ids) ? data.ids : [], { all: data.all === true });
+      if (cleared.length > 0 && data.reason === "delivered") {
+        toasts.show(t("deliveredToast", "Annotations delivered to the agent with your message"));
+      }
+    } else if (data.type === "pins.sync") {
+      void pollDelivered();
     }
   }
 
@@ -2859,28 +2615,29 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       stopDeliveredPoll();
       return;
     }
+    const startEpoch = syncEpoch;
     const res = await bridge.send("state.get", { pageUrl: cfg.pageUrl || window.location.href });
     if (!res || typeof res !== "object") return;
     const delivered = new Set(Array.isArray(res.deliveredIds) ? res.deliveredIds : []);
     const pending = new Set(Array.isArray(res.pendingIds) ? res.pendingIds : []);
-    let removed = 0;
-    for (const pin of pins) {
+    const canTrustPending = startEpoch === syncEpoch;
+    const goneIds = [];
+    let deliveredCount = 0;
+    for (const pin of store.getState().pins) {
       if (pin.resolved === true) continue;
-      const isDelivered = delivered.has(pin.id);
-      if (!isDelivered) {
-        if (inFlightPinIds.has(pin.id)) continue;
-        if (!syncedPinIds.has(pin.id)) continue;
-        if (pending.has(pin.id)) continue;
-        if (Date.now() - (pin.createdAt ? Date.parse(pin.createdAt) : 0) < 12000) continue;
+      if (delivered.has(pin.id)) {
+        goneIds.push(pin.id);
+        deliveredCount += 1;
+        continue;
       }
-      if (store.removePin(pin.id)) {
-        syncedPinIds.delete(pin.id);
-        removed += 1;
-      }
+      if (!canTrustPending || inFlightPinIds.has(pin.id) || !syncedPinIds.has(pin.id) || pending.has(pin.id)) continue;
+      goneIds.push(pin.id);
     }
-    if (removed === 0) return;
-    toasts.show(t("deliveredToast", "Annotations delivered to the agent with your message"));
-    if (store.getState().pins.length === 0) stopDeliveredPoll();
+    if (!goneIds.length) return;
+    const removed = removePinsAndCleanup(goneIds);
+    if (removed.length > 0 && deliveredCount > 0) {
+      toasts.show(t("deliveredToast", "Annotations delivered to the agent with your message"));
+    }
   }
 
   async function hydrateBaselinesOnBoot() {
@@ -3020,6 +2777,7 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       composer.close();
       pinInspector.close();
       styleInspector.close(true);
+      pinEffects.clear();
       host.remove();
       window.__LR_LOADED__ = false;
     },

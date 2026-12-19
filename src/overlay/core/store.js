@@ -347,7 +347,7 @@ export function createStore(initial = {}) {
       if (!id) return false;
       const next = state.baselines.filter((b) => b.id !== id && b.pinId !== id);
       if (next.length === state.baselines.length) return false;
-      const nextActive = state.activeDiffId === id ? null : state.activeDiffId;
+      const nextActive = state.activeDiffId && next.some((b) => b.id === state.activeDiffId) ? state.activeDiffId : null;
       state = { ...state, baselines: next, activeDiffId: nextActive };
       emit(["baselines", "activeDiffId"]);
       return true;

@@ -3789,8 +3789,8 @@
         const shell = typeof input?.shell === "function" ? input.shell(targetId) : undefined;
         let draft = readDraftText(shell);
         const schedulePendingRefresh = () => {
-          setTimeout(notifyPendingChanged, 120);
-          setTimeout(notifyPendingChanged, 450);
+          setTimeout(() => { notifyPendingChanged(); notifyWebviewsPins("pins.sync"); }, 120);
+          setTimeout(() => { notifyPendingChanged(); notifyWebviewsPins("pins.sync"); }, 450);
         };
         if (draft !== null && draft.trim() !== "" && shell?.actions && typeof shell.actions.submit === "function") {
           shell.actions.submit();
@@ -4180,6 +4180,7 @@
           rememberViewedSession(sessionIdRef.current, { notify: true });
         }
       }, [shownSessionId]);
+      const prevPinIdsRef = React.useRef([]);
       React.useEffect(() => {
         let alive = true;
         let inFlight = false;
@@ -4222,6 +4223,11 @@
             const nextCount = data.count ?? 0;
             const nextSnapshotId = data.snapshotId ?? null;
             const nextPins = Array.isArray(data.pins) ? data.pins : [];
+            const nextIds = nextPins.map((p) => p.id).filter(Boolean);
+            const nextIdSet = new Set(nextIds);
+            const hadDropped = prevPinIdsRef.current.some((id) => !nextIdSet.has(id));
+            prevPinIdsRef.current = nextIds;
+            if (hadDropped) notifyWebviewsPins("pins.sync");
             const nextSig = nextPins.map((p) => `${p.id}:${p.status ?? "queued"}:${p.comment ?? ""}:${p.screenshotPath ?? ""}`).join("|");
             nextMs = nextCount > 0 ? PENDING_FALLBACK_ACTIVE_MS : PENDING_FALLBACK_IDLE_MS;
             if (alive) {
@@ -4357,13 +4363,18 @@
         previewImagesRef.current = {};
       }, []);
       const clear = async () => {
+        const fallbackIds = state.pins.map((p) => p.id).filter(Boolean);
         try {
-          await fetch(`${API_BASE}/.lr/pending/clear`, {
+          const response = await fetch(`${API_BASE}/.lr/pending/clear`, {
             method: "POST",
             headers: authHeaders({ "content-type": "application/json" }),
             body: JSON.stringify({ sessionId: sessionIdRef.current })
           });
+          const data = await response.json().catch(() => null);
+          const ids = Array.isArray(data?.removedIds) && data.removedIds.length > 0 ? data.removedIds : fallbackIds;
+          prevPinIdsRef.current = [];
           setState((prev) => ({ ...prev, count: 0, pins: [], open: false, hovered: false }));
+          notifyWebviewsPins("pins.cleared", { ids, all: ids.length === 0, reason: "cancelled" });
         } catch {}
       };
       const removePin = async (pinId) => {
@@ -4373,6 +4384,8 @@
             headers: authHeaders({ "content-type": "application/json" }),
             body: JSON.stringify({ sessionId: sessionIdRef.current, pinId })
           });
+          prevPinIdsRef.current = prevPinIdsRef.current.filter((id) => id !== pinId);
+          notifyWebviewsPins("pins.cleared", { ids: [pinId], reason: "cancelled" });
           const response = await fetch(`${API_BASE}/.lr/pending?sessionId=${encodeURIComponent(sessionIdRef.current)}`, { cache: "no-store", headers: authHeaders() });
           const data = await response.json();
           setState((prev) => ({ ...prev, count: data.count ?? 0, pins: data.pins ?? [], open: (data.count ?? 0) > 0 && prev.open }));
@@ -4425,6 +4438,11 @@
           if (!response.ok) throw new Error(`http ${response.status}`);
           const data = await response.json();
           const applied = Array.isArray(data?.ids) ? data.ids : [];
+          if (action === "delete" && applied.length > 0) {
+            const delSet = new Set(applied);
+            prevPinIdsRef.current = prevPinIdsRef.current.filter((id) => !delSet.has(id));
+            notifyWebviewsPins("pins.cleared", { ids: applied, reason: "cancelled" });
+          }
           showNotice("ok", t(action === "resolve" ? "dockBulkResolveOk" : "dockBulkDeleteOk").replace("{n}", String(applied.length)));
         } catch {
           showNotice("error", t("dockNoticeBulkError"));
@@ -4695,6 +4713,16 @@
             void flushTrace();
           });
         return;
+      }
+    }
+
+    function notifyWebviewsPins(type, payload = {}) {
+      if (typeof document === "undefined" || !document?.querySelectorAll) return;
+      const msg = JSON.stringify({ source: "dsh-redline", type, ...payload }).replace(/</g, "\\u003c");
+      for (const webview of [...document.querySelectorAll("webview")]) {
+        if (!injected.has(webview)) continue;
+        if (guestHasNoPage(guestUrl(webview))) continue;
+        webview.executeJavaScript(`window.postMessage(${msg}, "*")`, false).catch(() => {});
       }
     }
 

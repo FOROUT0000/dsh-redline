@@ -170,6 +170,114 @@ export async function withOriginalElementState(el, fn, opt = {}) {
   }
 }
 
+export function restoreOriginalElementState(el) {
+  const e = el && typeof el === "object" ? origStates.get(el) : null;
+  if (!e) return false;
+  origStates.delete(el);
+  if (el.isConnected === false) return false;
+  if (el.style) for (const [p, o] of e.styles) writeProp(el.style, p, o);
+  if (e.text?.node) e.text.node.nodeValue = e.text.value;
+  for (const [n, o] of e.attrs) writeAttr(el, n, o);
+  return true;
+}
+
+const normTargets = (entry) => {
+  const out = [];
+  const push = (t) => { if (t && typeof t === "object" && !out.includes(t)) out.push(t); };
+  if (entry?.target) push(entry.target);
+  if (Array.isArray(entry?.targets)) for (const t of entry.targets) push(t);
+  return out;
+};
+
+export function createPinEffectTracker() {
+  let entries = [];
+  const safeCall = (fn) => { if (typeof fn === "function") try { fn(); } catch {} };
+  return {
+    register(id, entry) {
+      if (!id || !entry || typeof entry.revert !== "function") return;
+      entries = entries.filter((e) => e.id !== id);
+      entries.push({ ...entry, id, targets: normTargets(entry) });
+    },
+    get: (id) => entries.find((e) => e.id === id) || null,
+    size: () => entries.length,
+    remove(ids) {
+      const list = Array.isArray(ids) ? ids : ids instanceof Set ? [...ids] : ids ? [ids] : [];
+      if (!list.length || !entries.length) return { removed: [], revertedCount: 0 };
+      const idSet = new Set(list);
+      const minIdx = entries.findIndex((e) => idSet.has(e.id));
+      if (minIdx === -1) return { removed: [], revertedCount: 0 };
+      for (let i = entries.length - 1; i >= minIdx; i -= 1) safeCall(entries[i].revert);
+      const tail = entries.slice(minIdx);
+      entries = entries.slice(0, minIdx);
+      const removed = [];
+      const kept = [];
+      for (const e of tail) {
+        if (idSet.has(e.id)) removed.push(e);
+        else kept.push(e);
+      }
+      for (const e of kept) {
+        entries.push(e);
+        safeCall(e.reapply);
+      }
+      const activeTargets = new Set();
+      for (const e of entries) for (const t of e.targets) activeTargets.add(t);
+      for (const e of removed) {
+        for (const t of e.targets) {
+          if (!activeTargets.has(t)) restoreOriginalElementState(t);
+        }
+      }
+      return { removed, revertedCount: removed.length };
+    },
+    restore(entry) {
+      if (!entry?.id || typeof entry.revert !== "function") return false;
+      const item = { ...entry, targets: normTargets(entry) };
+      entries = entries.filter((e) => e.id !== item.id);
+      entries.push(item);
+      safeCall(item.reapply);
+      return true;
+    },
+    clear() {
+      const all = entries;
+      entries = [];
+      for (let i = all.length - 1; i >= 0; i -= 1) safeCall(all[i].revert);
+      for (const e of all) for (const t of e.targets) restoreOriginalElementState(t);
+    },
+  };
+}
+
+export function selectBaselinesForRemovedPins(baselines, removedPins, remainingPins = []) {
+  if (!Array.isArray(baselines) || !baselines.length || !Array.isArray(removedPins) || !removedPins.length) {
+    return { toRemove: [], toRebind: [] };
+  }
+  const removedIds = new Set();
+  const removedSelectors = new Set();
+  for (const p of removedPins) {
+    if (p?.id) removedIds.add(p.id);
+    if (p?.selector) removedSelectors.add(p.selector);
+  }
+  const remainingBySel = new Map();
+  for (const p of Array.isArray(remainingPins) ? remainingPins : []) {
+    if (p?.selector && !removedIds.has(p.id) && !remainingBySel.has(p.selector)) {
+      remainingBySel.set(p.selector, p);
+    }
+  }
+  const toRemove = [];
+  const toRebind = [];
+  for (const b of baselines) {
+    if (!b?.id) continue;
+    const direct = Boolean(b.pinId && removedIds.has(b.pinId));
+    const selMatch = Boolean(b.selector && removedSelectors.has(b.selector));
+    if (!direct && !selMatch) continue;
+    const survivor = b.selector ? remainingBySel.get(b.selector) : null;
+    if (survivor) {
+      if (direct) toRebind.push({ baseline: b, pinId: survivor.id, pinIndex: survivor.index ?? null });
+    } else if (direct || !b.pinId) {
+      toRemove.push(b);
+    }
+  }
+  return { toRemove, toRebind };
+}
+
 export function serializeBaselineForIdb(rec) {
   if (!rec || typeof rec !== "object") return null;
   const { dataUrl, thumbUrl, imageBlob: curBlob, thumbBlob: curThumb, ...meta } = rec;
