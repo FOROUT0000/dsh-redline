@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import {
   FEATURE_CHUNKS,
+  SHARED_CHUNKS,
   LOCALE_CHUNKS,
   ALLOWED_CHUNK_NAMES,
   isAllowedChunkName,
@@ -264,14 +265,34 @@ test("built overlay bundle separates heavy modules, lazy CSS, and non-English lo
   const pinsChunkSrc = readFileSync(path.join(ROOT, "lib", "chunks", "pins.js"), "utf8");
   assert.ok(pinsChunkSrc.includes("core/component-props.js"), "lib/chunks/pins.js must include component-props.js");
 
-  // Every feature and locale chunk must exist, parse cleanly, and feature chunks must register CSS
-  for (const name of [...FEATURE_CHUNKS, ...LOCALE_CHUNKS]) {
+  // Every shared, feature, and locale chunk must exist and parse cleanly
+  for (const name of [...SHARED_CHUNKS, ...FEATURE_CHUNKS, ...LOCALE_CHUNKS]) {
     const chunkFile = path.join(ROOT, "lib", "chunks", `${name}.js`);
     assert.equal(existsSync(chunkFile), true, `Missing chunk file: lib/chunks/${name}.js`);
     const chunkSrc = readFileSync(chunkFile, "utf8");
     assert.ok(chunkSrc.length > 50, `Chunk ${name} should be non-empty`);
     assert.doesNotThrow(() => new vm.Script(chunkSrc, { filename: `lib/chunks/${name}.js` }));
   }
+
+  // Zero module duplication across shared chunks, feature chunks, and core
+  assert.equal(coreSrc.includes('__mods["core/color-a11y.js"]'), false, "core/color-a11y.js must live in shared-a11y chunk");
+  assert.equal(coreSrc.includes('__mods["core/css-patch.js"]'), false, "core/css-patch.js must live in shared-a11y chunk");
+  const modOwners = new Map();
+  for (const name of [...SHARED_CHUNKS, ...FEATURE_CHUNKS]) {
+    const chunkSrc = readFileSync(path.join(ROOT, "lib", "chunks", `${name}.js`), "utf8");
+    for (const match of chunkSrc.matchAll(/__mods\["([^"]+)"\]=/g)) {
+      const modId = match[1];
+      assert.equal(
+        modOwners.has(modId),
+        false,
+        `Module "${modId}" is duplicated in both "${modOwners.get(modId)}" and "${name}"`
+      );
+      modOwners.set(modId, name);
+    }
+  }
+  assert.equal(modOwners.get("core/color-a11y.js"), "shared-a11y");
+  assert.equal(modOwners.get("core/css-patch.js"), "shared-a11y");
+  assert.equal(modOwners.get("core/baseline-diff.js"), "shared-diff");
 
   // Verify feature chunks pass chunk-scoped CSS to __LR_RUNTIME__.register(name, mods, { css })
   const receivedStyles = new Map();
@@ -295,7 +316,7 @@ test("built overlay bundle separates heavy modules, lazy CSS, and non-English lo
     );
   }
 
-  assert.equal(ALLOWED_CHUNK_NAMES.length, FEATURE_CHUNKS.length + LOCALE_CHUNKS.length + 1);
+  assert.equal(ALLOWED_CHUNK_NAMES.length, FEATURE_CHUNKS.length + SHARED_CHUNKS.length + LOCALE_CHUNKS.length + 1);
 });
 
 test("chunk-loader: does not poison loaded cache when bridge returns ok without registering chunk, allowing subsequent retry", async () => {
@@ -462,5 +483,142 @@ test("chunk-loader: client mode loadMany falls back to individual { name } reque
     ["audit", "reference"]
   );
 });
+
+test("chunk-loader: client mode loadMany respects batchSize, batchDelayMs, idle yielding, urgent clicks, and abort signal", async () => {
+  const runtime = createFakeRuntime();
+  const sent = [];
+  const idleCallbacks = [];
+  const bridge = {
+    mode: "client",
+    async send(type, payload) {
+      sent.push({ type, payload });
+      const list = Array.isArray(payload.names) ? payload.names : [payload.name];
+      for (const n of list) {
+        runtime.register(n, { [`mod/${n}`]: { name: n } });
+      }
+      return Array.isArray(payload.names) ? { ok: true, names: list } : { ok: true, name: payload.name };
+    },
+  };
+
+  const env = {
+    window: {},
+    requestIdleCallback(cb, opts) {
+      idleCallbacks.push({ cb, opts });
+      return idleCallbacks.length;
+    },
+  };
+
+  const loader = createChunkLoader({ env, runtime, bridge });
+  const signal = { aborted: false };
+  const task = loader.loadMany(["pins", "audit", "reference", "style", "draw"], {
+    batchSize: 2,
+    idle: true,
+    idleTimeoutMs: 400,
+    signal,
+  });
+
+  // Batch 1 executes immediately with ONLY 2 chunks (never all 5 concatenated)
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].payload, { names: ["pins", "audit"] });
+  assert.equal(idleCallbacks.length, 1, "must yield via requestIdleCallback before next client batch");
+
+  // Simulate user urgently clicking "style" while loader is idle-yielding between batches
+  const urgentOk = await loader.load("style");
+  assert.equal(urgentOk, true);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1].payload, { name: "style" });
+
+  // Resume idle -> batch 2 should fetch ONLY "reference" (skipping already-loaded "style")
+  idleCallbacks.shift().cb();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent[2].payload, { name: "reference" });
+  assert.equal(idleCallbacks.length, 1, "must yield again before batch 3");
+
+  // Abort before batch 3 ("draw") -> "draw" must never be fetched
+  signal.aborted = true;
+  idleCallbacks.shift().cb();
+  const res = await task;
+
+  assert.equal(sent.length, 3, "aborted signal must stop remaining client batches");
+  assert.deepEqual(res, { pins: true, audit: true, reference: true, style: true, draw: false });
+  assert.equal(loader.isLoaded("draw"), false);
+});
+
+test("chunk-loader: automatically loads shared chunkDeps once and reuses them across feature chunks", async () => {
+  // 1. Electron client mode
+  const clientRt = createFakeRuntime();
+  clientRt.chunkDeps = {
+    pins: ["shared-a11y"],
+    audit: ["shared-a11y"],
+    style: ["shared-a11y"],
+    diff: ["shared-diff"],
+  };
+  const clientSent = [];
+  const bridge = {
+    mode: "client",
+    async send(type, payload) {
+      clientSent.push({ type, payload });
+      const list = Array.isArray(payload.names) ? payload.names : [payload.name];
+      for (const n of list) {
+        clientRt.register(n, { [`mod/${n}`]: { ok: n } });
+      }
+      return Array.isArray(payload.names) ? { ok: true, names: list } : { ok: true, name: payload.name };
+    },
+  };
+
+  const clientLoader = createChunkLoader({ env: { window: {} }, runtime: clientRt, bridge });
+  const styleMod = await clientLoader.loadModule("style", "mod/style");
+  assert.equal(styleMod.ok, "style");
+  assert.deepEqual(clientSent, [
+    { type: "chunk.load", payload: { names: ["shared-a11y", "style"] } },
+  ]);
+
+  // Second feature sharing shared-a11y must NOT re-fetch shared-a11y
+  const auditMod = await clientLoader.loadModule("audit", "mod/audit");
+  assert.equal(auditMod.ok, "audit");
+  assert.deepEqual(clientSent[1], { type: "chunk.load", payload: { name: "audit" } });
+
+  // 2. Direct mode (<script> tags)
+  const directRt = createFakeRuntime();
+  directRt.chunkDeps = { diff: ["shared-diff"] };
+  const fakeDom = createFakeDom((script) => {
+    const chunkName = script.getAttribute("data-lr-chunk");
+    setTimeout(() => {
+      directRt.register(chunkName, { [`mod/${chunkName}`]: { ok: chunkName } });
+      script.onload();
+    }, 2);
+  });
+  const directLoader = createChunkLoader({
+    env: { document: fakeDom.document, window: {} },
+    runtime: directRt,
+    apiBase: "http://127.0.0.1:3000",
+  });
+
+  const diffMod = await directLoader.loadModule("diff", "mod/diff");
+  assert.equal(diffMod.ok, "diff");
+  assert.deepEqual(
+    fakeDom.appended.map((s) => s.getAttribute("data-lr-chunk")),
+    ["shared-diff", "diff"]
+  );
+  assert.equal(directLoader.isLoaded("diff"), true);
+});
+
+test("overlay boot: removes unrestricted 8-chunk idle warmup and exposes chunkDeps in built core", () => {
+  const indexSrc = readFileSync(path.join(ROOT, "src", "overlay", "index.js"), "utf8");
+  const warmMatch = indexSrc.match(/const IDLE_WARM_CHUNKS\s*=\s*(\[[^\]]*\])/);
+  assert.ok(warmMatch, "src/overlay/index.js must declare IDLE_WARM_CHUNKS");
+  const warmList = JSON.parse(warmMatch[1]);
+  assert.ok(warmList.length <= 1, `Expected idle warmup of at most 1 chunk (pins), got: ${warmList.join(", ")}`);
+  if (warmList.length === 1) {
+    assert.equal(warmList[0], "pins");
+  }
+
+  const coreSrc = readFileSync(path.join(ROOT, "lib", "overlay.js"), "utf8");
+  assert.ok(coreSrc.includes('"shared-a11y"'), "lib/overlay.js must embed shared-a11y in runtime chunkDeps");
+  assert.ok(coreSrc.includes('"shared-diff"'), "lib/overlay.js must embed shared-diff in runtime chunkDeps");
+});
+
 
 

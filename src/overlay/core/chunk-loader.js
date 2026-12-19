@@ -14,6 +14,11 @@ export const FEATURE_CHUNKS = Object.freeze([
   "motion",
 ]);
 
+export const SHARED_CHUNKS = Object.freeze([
+  "shared-a11y",
+  "shared-diff",
+]);
+
 export const LOCALE_CHUNKS = Object.freeze([
   "locale-pt",
   "locale-es",
@@ -28,6 +33,7 @@ export const VENDOR_CHUNKS = Object.freeze(["html2canvas"]);
 
 export const ALLOWED_CHUNK_NAMES = Object.freeze([
   ...FEATURE_CHUNKS,
+  ...SHARED_CHUNKS,
   ...LOCALE_CHUNKS,
   ...VENDOR_CHUNKS,
 ]);
@@ -68,8 +74,10 @@ export function getOverlayRuntime(env = globalThis) {
  */
 export function createChunkLoader(options = {}) {
   const env = options.env || globalThis;
-  const explicitRuntime = options.runtime || null;
-  const initialRuntime = explicitRuntime || getOverlayRuntime(env);
+  const explicitRt = options.runtime || null;
+  const initRt = explicitRt || getOverlayRuntime(env);
+  const explicitDeps =
+    options.chunkDeps && typeof options.chunkDeps === "object" ? options.chunkDeps : null;
   const bridge = options.bridge || null;
   const apiBase = String(options.apiBase || "").replace(/\/+$/, "");
   const timeoutMs =
@@ -79,64 +87,66 @@ export function createChunkLoader(options = {}) {
   const inFlight = new Map();
   const loadedLocal = new Set();
 
-  function getRuntime() {
-    return explicitRuntime || getOverlayRuntime(env) || initialRuntime;
+  const getRt = () => explicitRt || getOverlayRuntime(env) || initRt;
+  const rts = () => {
+    const rt = getRt();
+    return initRt && initRt !== rt ? [rt, initRt] : rt ? [rt] : [];
+  };
+  const hasRegistry = () => rts().some((r) => typeof r?.hasChunk === "function");
+  const isClient = () => Boolean(bridge && bridge.mode === "client" && typeof bridge.send === "function");
+
+  function getChunkDeps(name) {
+    const map = explicitDeps || getRt()?.chunkDeps || initRt?.chunkDeps;
+    const raw = map && Array.isArray(map[name]) ? map[name] : null;
+    if (!raw?.length) return [];
+    const deps = [];
+    for (const d of raw) {
+      if (d !== name && isAllowedChunkName(d) && !deps.includes(d)) deps.push(d);
+    }
+    return deps;
   }
 
-  function hasRegistry() {
-    const rt = getRuntime();
-    return Boolean(
-      (rt && typeof rt.hasChunk === "function") ||
-      (initialRuntime && typeof initialRuntime.hasChunk === "function")
-    );
-  }
-
-  function isLoaded(name) {
+  function isReg(name) {
     if (!isAllowedChunkName(name)) return false;
     if (name === "html2canvas") {
       return typeof env?.window?.html2canvas === "function" || typeof env?.html2canvas === "function";
     }
-    const rt = getRuntime();
-    if (rt && typeof rt.hasChunk === "function") {
-      if (rt.hasChunk(name)) return true;
-      if (initialRuntime && initialRuntime !== rt && typeof initialRuntime.hasChunk === "function") {
-        return Boolean(initialRuntime.hasChunk(name));
+    const list = rts();
+    let sawReg = false;
+    for (const r of list) {
+      if (typeof r?.hasChunk === "function") {
+        sawReg = true;
+        if (r.hasChunk(name)) return true;
       }
-      return false;
     }
-    if (initialRuntime && typeof initialRuntime.hasChunk === "function") {
-      return Boolean(initialRuntime.hasChunk(name));
-    }
-    return loadedLocal.has(name);
+    return sawReg ? false : loadedLocal.has(name);
   }
 
-  function hasModule(moduleId) {
-    const rt = getRuntime();
-    if (rt && typeof rt.hasModule === "function" && rt.hasModule(moduleId)) return true;
-    if (initialRuntime && initialRuntime !== rt && typeof initialRuntime.hasModule === "function") {
-      return Boolean(initialRuntime.hasModule(moduleId));
-    }
-    return false;
+  function isLoaded(name) {
+    if (!isReg(name)) return false;
+    return getChunkDeps(name).every((d) => isReg(d));
   }
 
-  function requireModule(moduleId) {
-    const rt = getRuntime();
-    if (rt && typeof rt.hasModule === "function" && rt.hasModule(moduleId) && typeof rt.req === "function") {
-      return rt.req(moduleId);
+  function hasModule(id) {
+    return rts().some((r) => typeof r?.hasModule === "function" && r.hasModule(id));
+  }
+
+  function requireModule(id) {
+    for (const r of rts()) {
+      if (typeof r?.hasModule === "function" && r.hasModule(id) && typeof r.req === "function") {
+        return r.req(id);
+      }
     }
-    if (
-      initialRuntime &&
-      initialRuntime !== rt &&
-      typeof initialRuntime.hasModule === "function" &&
-      initialRuntime.hasModule(moduleId) &&
-      typeof initialRuntime.req === "function"
-    ) {
-      return initialRuntime.req(moduleId);
-    }
-    if (rt && typeof rt.req === "function") {
-      return rt.req(moduleId);
-    }
-    throw new Error(`Overlay runtime unavailable for module: ${moduleId}`);
+    const rt = getRt();
+    if (rt && typeof rt.req === "function") return rt.req(id);
+    throw new Error(`Overlay runtime unavailable for module: ${id}`);
+  }
+
+  function notifyLocale(name) {
+    if (!name.startsWith("locale-") || !onLocaleLoaded) return;
+    const lang = name.slice(7);
+    const dict = getRt()?.locales?.[lang] || initRt?.locales?.[lang];
+    if (dict) onLocaleLoaded(lang, dict);
   }
 
   function loadViaScriptTag(name) {
@@ -159,25 +169,20 @@ export function createChunkLoader(options = {}) {
           clearTimeout(timer);
           timer = null;
         }
-        script.onload = null;
-        script.onerror = null;
+        script.onload = script.onerror = null;
         if (script.parentNode) {
           try {
             script.parentNode.removeChild(script);
-          } catch {
-            // Ignore cleanup errors
-          }
+          } catch {}
         }
         resolve(Boolean(ok));
       };
 
-      timer = setTimeout(() => finish(isLoaded(name)), timeoutMs);
+      timer = setTimeout(() => finish(isReg(name)), timeoutMs);
       script.onload = () => {
-        const verified = name === "html2canvas" || hasRegistry() ? isLoaded(name) : true;
-        if (verified && !hasRegistry() && name !== "html2canvas") {
-          loadedLocal.add(name);
-        }
-        finish(verified);
+        const ok = name === "html2canvas" || hasRegistry() ? isReg(name) : true;
+        if (ok && !hasRegistry() && name !== "html2canvas") loadedLocal.add(name);
+        finish(ok);
       };
       script.onerror = () => finish(false);
 
@@ -190,78 +195,66 @@ export function createChunkLoader(options = {}) {
     });
   }
 
+  async function sendBridge(payload, names) {
+    if (typeof bridge?.send !== "function" || !names.length) return false;
+    try {
+      const res = await bridge.send("chunk.load", payload);
+      if (!res || res.ok === false) return false;
+      for (const n of names) {
+        if (n !== "html2canvas" && !hasRegistry()) loadedLocal.add(n);
+        if (isReg(n)) notifyLocale(n);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async function loadViaClientBridge(name) {
-    if (!bridge || typeof bridge.send !== "function") return false;
-    try {
-      const res = await bridge.send("chunk.load", { name });
-      if (res && res.ok !== false) {
-        if (name === "html2canvas" || hasRegistry()) {
-          return isLoaded(name);
-        }
-        loadedLocal.add(name);
-        return true;
+    const ok = await sendBridge({ name }, [name]);
+    return ok ? (name === "html2canvas" || hasRegistry() ? isReg(name) : true) : isReg(name);
+  }
+
+  function runClientBatch(names) {
+    const batchPromise = (async () => {
+      await sendBridge({ names }, names);
+      const missing = names.filter((n) => !isReg(n));
+      if (missing.length) {
+        await Promise.all(
+          missing.map(async (n) => {
+            let ok = await loadViaClientBridge(n);
+            if (!ok && env?.document) ok = await loadViaScriptTag(n);
+            if (ok) notifyLocale(n);
+          })
+        );
       }
-      return isLoaded(name);
-    } catch {
-      return false;
+      return true;
+    })();
+
+    const tasks = new Map();
+    for (const n of names) {
+      const t = batchPromise
+        .then(() => isReg(n))
+        .catch(() => isReg(n))
+        .finally(() => {
+          if (inFlight.get(n) === t) inFlight.delete(n);
+        });
+      inFlight.set(n, t);
+      tasks.set(n, t);
     }
+    return tasks;
   }
 
-  function notifyLocaleChunkIfLoaded(name) {
-    if (!name.startsWith("locale-") || !onLocaleLoaded) return;
-    const lang = name.slice("locale-".length);
-    const rt = getRuntime();
-    const dict = rt?.locales?.[lang] || initialRuntime?.locales?.[lang];
-    if (dict) onLocaleLoaded(lang, dict);
-  }
-
-  async function loadViaClientBridgeBatch(names) {
-    if (!bridge || typeof bridge.send !== "function" || !names.length) return false;
-    try {
-      const res = await bridge.send("chunk.load", { names });
-      if (res && res.ok !== false) {
-        for (const name of names) {
-          if (name !== "html2canvas" && !hasRegistry()) {
-            loadedLocal.add(name);
-          }
-          if (isLoaded(name)) {
-            notifyLocaleChunkIfLoaded(name);
-          }
-        }
-        return true;
-      }
-      return false;
-    } catch {
-      return false;
-    }
-  }
-
-  async function load(name) {
+  async function loadSingle(name) {
     if (!isAllowedChunkName(name)) return false;
-    if (isLoaded(name)) return true;
-
+    if (isReg(name)) return true;
     const existing = inFlight.get(name);
     if (existing) return existing;
 
     const task = (async () => {
-      const preferClientBridge = Boolean(
-        bridge && bridge.mode === "client" && typeof bridge.send === "function"
-      );
-
-      let ok = false;
-      if (preferClientBridge) {
-        ok = await loadViaClientBridge(name);
-        // Fallback to script tag only if client bridge did not handle chunk.load
-        if (!ok && env?.document) {
-          ok = await loadViaScriptTag(name);
-        }
-      } else {
-        ok = await loadViaScriptTag(name);
-      }
-
-      if (ok) {
-        notifyLocaleChunkIfLoaded(name);
-      }
+      let ok = isClient() ? await loadViaClientBridge(name) : false;
+      if (!ok && (!isClient() || env?.document)) ok = await loadViaScriptTag(name);
+      if (ok) notifyLocale(name);
       return ok;
     })();
 
@@ -269,127 +262,100 @@ export function createChunkLoader(options = {}) {
     try {
       return await task;
     } finally {
-      inFlight.delete(name);
+      if (inFlight.get(name) === task) inFlight.delete(name);
     }
   }
 
+  function fetchSlice(slice) {
+    if (isClient() && slice.length >= 2) return runClientBatch(slice);
+    const tasks = new Map();
+    for (const n of slice) tasks.set(n, loadSingle(n));
+    return tasks;
+  }
+
+  async function load(name) {
+    if (!isAllowedChunkName(name)) return false;
+    if (isLoaded(name)) return true;
+    return getChunkDeps(name).length ? Boolean((await loadMany([name]))[name]) : loadSingle(name);
+  }
+
+  function waitForIdle(ms) {
+    const ric =
+      (typeof env?.requestIdleCallback === "function" && env.requestIdleCallback.bind(env)) ||
+      (typeof env?.window?.requestIdleCallback === "function" && env.window.requestIdleCallback.bind(env.window)) ||
+      (typeof requestIdleCallback === "function" ? requestIdleCallback : null);
+    return new Promise((r) => (ric ? ric(() => r(), { timeout: ms }) : setTimeout(r, 0)));
+  }
+
+  const posInt = (v, fb) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : fb);
+
   /**
-   * Loads multiple chunks together.
-   * In Electron client mode, bundles unloaded chunks into ONE single `chunk.load` `{ names }`
-   * bridge IPC round-trip (falling back to individual loads for older hosts).
-   * In Direct mode, loads chunks in parallel (or staggered batches when `batchSize` is set).
+   * Loads multiple chunks together while respecting `batchSize`, `batchDelayMs`,
+   * and `idle` (`requestIdleCallback`) in BOTH Electron client mode and Direct mode.
    */
   async function loadMany(names, loadOptions = {}) {
     const rawList = Array.isArray(names) ? names : typeof names === "string" ? [names] : [];
-    const unique = [];
+    const requested = [];
+    const ordered = [];
     for (const name of rawList) {
-      if (isAllowedChunkName(name) && !unique.includes(name)) {
-        unique.push(name);
+      if (!isAllowedChunkName(name) || requested.includes(name)) continue;
+      requested.push(name);
+      for (const d of getChunkDeps(name)) {
+        if (!ordered.includes(d)) ordered.push(d);
       }
+      if (!ordered.includes(name)) ordered.push(name);
     }
-    if (!unique.length) return {};
+    if (!requested.length) return {};
 
-    const results = {};
+    const chunkOk = Object.create(null);
     const toFetch = [];
-    const awaitingExisting = [];
+    const awaiting = [];
+    const collect = (n, target) => {
+      if (isReg(n)) chunkOk[n] = true;
+      else if (inFlight.has(n)) awaiting.push(inFlight.get(n).then((ok) => { chunkOk[n] = Boolean(ok); }));
+      else target.push(n);
+    };
 
-    for (const name of unique) {
-      if (isLoaded(name)) {
-        results[name] = true;
-      } else if (inFlight.has(name)) {
-        awaitingExisting.push(
-          inFlight.get(name).then((ok) => {
-            results[name] = Boolean(ok);
-          })
-        );
-      } else {
-        toFetch.push(name);
-      }
-    }
+    for (const n of ordered) collect(n, toFetch);
 
-    const preferClientBridge = Boolean(
-      bridge && bridge.mode === "client" && typeof bridge.send === "function"
-    );
-
-    if (preferClientBridge && toFetch.length >= 2) {
-      const batchPromise = (async () => {
-        await loadViaClientBridgeBatch(toFetch);
-        // Graceful fallback for older hosts that only support single `{ name }` payloads
-        const missing = toFetch.filter((name) => !isLoaded(name));
-        if (missing.length > 0) {
-          await Promise.all(
-            missing.map(async (name) => {
-              let ok = await loadViaClientBridge(name);
-              if (!ok && env?.document) {
-                ok = await loadViaScriptTag(name);
-              }
-              if (ok) notifyLocaleChunkIfLoaded(name);
-            })
-          );
-        }
-        return true;
-      })();
-
-      const perChunkTasks = [];
-      for (const name of toFetch) {
-        const chunkTask = batchPromise
-          .then(() => isLoaded(name))
-          .catch(() => isLoaded(name))
-          .finally(() => {
-            if (inFlight.get(name) === chunkTask) {
-              inFlight.delete(name);
-            }
-          });
-        inFlight.set(name, chunkTask);
-        perChunkTasks.push(
-          chunkTask.then((ok) => {
-            results[name] = Boolean(ok);
-          })
-        );
-      }
-      await Promise.all([...awaitingExisting, ...perChunkTasks]);
-      return results;
-    }
-
-    const batchSize =
-      Number.isFinite(loadOptions.batchSize) && loadOptions.batchSize > 0
-        ? Math.floor(loadOptions.batchSize)
-        : toFetch.length || 1;
-    const batchDelayMs =
-      Number.isFinite(loadOptions.batchDelayMs) && loadOptions.batchDelayMs > 0
-        ? Math.floor(loadOptions.batchDelayMs)
-        : 0;
+    const batchSize = posInt(loadOptions.batchSize, toFetch.length || 1);
+    const batchDelayMs = posInt(loadOptions.batchDelayMs, 0);
+    const useIdle = Boolean(loadOptions.idle);
+    const idleTimeoutMs = posInt(loadOptions.idleTimeoutMs, 800);
+    const signal = loadOptions.signal || null;
 
     for (let i = 0; i < toFetch.length; i += batchSize) {
-      if (i > 0 && batchDelayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, batchDelayMs));
+      if (signal?.aborted) break;
+      if (i > 0) {
+        if (batchDelayMs > 0) await new Promise((r) => setTimeout(r, batchDelayMs));
+        if (signal?.aborted) break;
+        if (useIdle) await waitForIdle(idleTimeoutMs);
+        if (signal?.aborted) break;
       }
-      const slice = toFetch.slice(i, i + batchSize);
-      await Promise.all(
-        slice.map(async (name) => {
-          results[name] = await load(name);
-        })
-      );
+
+      const slice = [];
+      for (let j = i; j < Math.min(i + batchSize, toFetch.length); j += 1) collect(toFetch[j], slice);
+      if (!slice.length) continue;
+
+      const tasks = fetchSlice(slice);
+      await Promise.all(slice.map((n) => tasks.get(n).then((ok) => { chunkOk[n] = Boolean(ok); })));
     }
 
-    if (awaitingExisting.length > 0) {
-      await Promise.all(awaitingExisting);
+    if (awaiting.length) await Promise.all(awaiting);
+
+    const results = {};
+    for (const name of requested) {
+      results[name] = Boolean(chunkOk[name] && getChunkDeps(name).every((d) => chunkOk[d] || isReg(d)));
     }
     return results;
   }
 
-  /**
-   * Fire-and-forget speculative pre-warm for one or more chunks.
-   * Deduplicated against active loads and never throws.
-   */
   function prefetch(names, prefetchOptions = {}) {
     return loadMany(names, prefetchOptions).catch(() => ({}));
   }
 
   async function loadModule(chunkName, moduleId) {
-    if (hasModule(moduleId)) {
-      return requireModule(moduleId);
-    }
+    if (hasModule(moduleId) && isLoaded(chunkName)) return requireModule(moduleId);
     const ok = await load(chunkName);
     if (!ok || !hasModule(moduleId)) return null;
     return requireModule(moduleId);
@@ -397,8 +363,7 @@ export function createChunkLoader(options = {}) {
 
   async function loadLocale(lang) {
     const chunkName = localeChunkNameFor(lang);
-    if (!chunkName) return true;
-    return load(chunkName);
+    return chunkName ? load(chunkName) : true;
   }
 
   return {
@@ -412,15 +377,13 @@ export function createChunkLoader(options = {}) {
     loadLocale,
     getLoadedChunks() {
       const names = new Set(loadedLocal);
-      const rt = getRuntime();
-      if (rt && rt.loadedChunks) {
-        for (const n of rt.loadedChunks) names.add(n);
+      for (const r of rts()) {
+        if (r?.loadedChunks) for (const n of r.loadedChunks) names.add(n);
       }
-      if (initialRuntime && initialRuntime !== rt && initialRuntime.loadedChunks) {
-        for (const n of initialRuntime.loadedChunks) names.add(n);
-      }
-      if (isLoaded("html2canvas")) names.add("html2canvas");
+      if (isReg("html2canvas")) names.add("html2canvas");
       return Array.from(names);
     },
   };
 }
+
+

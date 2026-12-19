@@ -951,6 +951,8 @@ export function createDock(root, { store, t, actions }) {
         title: `${t("toolLedger", "Pin Ledger")} (${formatHotkey(hk.ledger)})`,
         "aria-label": `${t("toolLedger", "Pin Ledger")} (${openCount})`,
         "aria-pressed": String(Boolean(ledgerOpen)),
+        onPointerenter: () => actions.prefetchChunk?.("pins"),
+        onFocus: () => actions.prefetchChunk?.("pins"),
         onClick: () => actions.toggleLedger(),
       },
       [svgIcon("ledger", 15), el("span", { class: "rl-count", text: String(openCount) })]

@@ -2897,11 +2897,16 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
     }
   }
 
-  const IDLE_WARM_CHUNKS = ["pins", "audit", "reference", "motion", "style", "repro", "draw", "diff"];
+  const IDLE_WARM_CHUNKS = ["pins"];
   let idleWarmTimer = null;
   let idleWarmHandle = null;
+  let idleWarmAbort = null;
 
   function cancelIdleChunkWarm() {
+    if (idleWarmAbort) {
+      idleWarmAbort.aborted = true;
+      idleWarmAbort = null;
+    }
     if (idleWarmTimer !== null) {
       clearTimeout(idleWarmTimer);
       idleWarmTimer = null;
@@ -2910,7 +2915,6 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
       try {
         cancelIdleCallback(idleWarmHandle);
       } catch {
-        // Ignore cancel errors
       }
       idleWarmHandle = null;
     }
@@ -2918,20 +2922,23 @@ export function bootRedlineOverlay({ cssText = "", locales = {} } = {}) {
 
   function scheduleIdleChunkWarm() {
     cancelIdleChunkWarm();
+    const signal = { aborted: false };
+    idleWarmAbort = signal;
+    const canWarm = () =>
+      !destroyed && !signal.aborted && !store.getState().minimized && (typeof document === "undefined" || !document.hidden);
     idleWarmTimer = setTimeout(() => {
       idleWarmTimer = null;
-      if (destroyed) return;
+      if (!canWarm()) return;
       const runWarm = () => {
         idleWarmHandle = null;
-        if (destroyed) return;
-        void chunkLoader.prefetch(IDLE_WARM_CHUNKS, { batchSize: 2, batchDelayMs: 40 });
+        if (canWarm()) void chunkLoader.prefetch(IDLE_WARM_CHUNKS, { batchSize: 1, idle: true, signal });
       };
       if (typeof requestIdleCallback === "function") {
-        idleWarmHandle = requestIdleCallback(runWarm, { timeout: 900 });
+        idleWarmHandle = requestIdleCallback(runWarm, { timeout: 1500 });
       } else {
         runWarm();
       }
-    }, 500);
+    }, 1200);
   }
 
   void hydrateBaselinesOnBoot();

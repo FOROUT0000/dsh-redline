@@ -20,7 +20,6 @@ const CORE_MODULES = [
   "core/telemetry-bus.js",
   "core/handoff-context.js",
   "core/geometry.js",
-  "core/css-patch.js",
   "core/state-simulator-meta.js",
   "core/native-capture.js",
   "core/capture.js",
@@ -45,10 +44,20 @@ const CORE_MODULES = [
   "index.js",
 ];
 
+// Shared lazy chunks deduplicated across multiple feature chunks (auto-loaded via __LR_RUNTIME__.chunkDeps)
+const SHARED_CHUNKS = {
+  "shared-a11y": [
+    "core/color-a11y.js",
+    "core/css-patch.js",
+  ],
+  "shared-diff": [
+    "core/baseline-diff.js",
+  ],
+};
+
 // Heavy feature modules & their chunk CSS loaded strictly on demand when activated
 const FEATURE_CHUNKS = {
   pins: [
-    "core/color-a11y.js",
     "core/component-props.js",
     "ui/pin-ledger.js",
     "ui/pin-inspector.js",
@@ -60,7 +69,6 @@ const FEATURE_CHUNKS = {
     "ui/draw-studio.js",
   ],
   audit: [
-    "core/color-a11y.js",
     "core/audit-engine.js",
     "core/token-drift.js",
     "core/time-slice.js",
@@ -71,7 +79,6 @@ const FEATURE_CHUNKS = {
     "ui/tour.js",
   ],
   style: [
-    "core/color-a11y.js",
     "core/css-engine.js",
     "core/state-simulator.js",
     "core/workbench-engine.js",
@@ -84,11 +91,9 @@ const FEATURE_CHUNKS = {
     "ui/repro-card.js",
   ],
   diff: [
-    "core/baseline-diff.js",
     "ui/visual-diff.js",
   ],
   reference: [
-    "core/baseline-diff.js",
     "core/reference-overlay.js",
     "ui/reference-overlay.js",
   ],
@@ -97,6 +102,7 @@ const FEATURE_CHUNKS = {
     "ui/animation-studio.js",
   ],
 };
+
 
 const LOCALE_MAP = [
   ["en", "locale/en.json"],
@@ -202,22 +208,27 @@ function loadLocaleDict(relPath) {
   return cleaned;
 }
 
-function buildModuleSet(moduleIds, allowedDepsSet, label) {
+function buildModuleSetWithDeps(moduleIds, allowedDepsSet, label) {
   const transformed = moduleIds.map((id) => {
     const fullPath = path.join(SRC_ROOT, ...id.split("/"));
     const src = readFileSync(fullPath, "utf8");
     return transformModule(id, src);
   });
 
+  const externalDeps = new Set();
   for (const mod of transformed) {
     for (const dep of mod.deps) {
       if (!allowedDepsSet.has(dep)) {
-        throw new Error(`Invalid dependency in ${label}: "${mod.id}" imports "${dep}" which is not in ${label} or core.`);
+        throw new Error(`Invalid dependency in ${label}: "${mod.id}" imports "${dep}" which is not in ${label}, shared chunks, or core.`);
       }
+      externalDeps.add(dep);
     }
   }
 
-  return transformed.map((m) => m.body).join("\n\n");
+  return {
+    body: transformed.map((m) => m.body).join("\n\n"),
+    deps: externalDeps,
+  };
 }
 
 function measureCompressed(text) {
@@ -232,6 +243,28 @@ function measureCompressed(text) {
   return { raw: buf.length, br: br.length, gz: gz.length };
 }
 
+// Enforce zero module duplication across core, shared chunks, and feature chunks
+const moduleOwner = new Map();
+function claimModules(owner, ids) {
+  for (const id of ids) {
+    if (moduleOwner.has(id)) {
+      throw new Error(`Duplicate module "${id}" claimed by both "${moduleOwner.get(id)}" and "${owner}".`);
+    }
+    moduleOwner.set(id, owner);
+  }
+}
+claimModules("core", CORE_MODULES);
+const sharedOwnerByModule = new Map();
+for (const [sharedName, moduleIds] of Object.entries(SHARED_CHUNKS)) {
+  claimModules(`shared:${sharedName}`, moduleIds);
+  for (const id of moduleIds) {
+    sharedOwnerByModule.set(id, sharedName);
+  }
+}
+for (const [chunkName, moduleIds] of Object.entries(FEATURE_CHUNKS)) {
+  claimModules(`chunk:${chunkName}`, moduleIds);
+}
+
 const rawStylesheet = readFileSync(path.join(SRC_ROOT, "styles", "redline.css"), "utf8");
 const splitCss = splitChunkedCss(rawStylesheet, Object.keys(FEATURE_CHUNKS));
 const coreCss = minifyCss(splitCss.coreCss);
@@ -242,7 +275,34 @@ for (const chunkName of Object.keys(FEATURE_CHUNKS)) {
 }
 
 const coreSet = new Set(CORE_MODULES);
-const bundledCoreModules = buildModuleSet(CORE_MODULES, coreSet, "core");
+const sharedModuleIds = Array.from(sharedOwnerByModule.keys());
+const bundledCoreModules = buildModuleSetWithDeps(CORE_MODULES, coreSet, "core").body;
+
+// Pre-build shared and feature chunks so CHUNK_DEPS is derived from actual imports and embedded in __LR_RUNTIME__
+const builtSharedChunks = [];
+for (const [sharedName, moduleIds] of Object.entries(SHARED_CHUNKS)) {
+  const allowedDeps = new Set([...CORE_MODULES, ...moduleIds]);
+  const { body } = buildModuleSetWithDeps(moduleIds, allowedDeps, `shared:${sharedName}`);
+  builtSharedChunks.push({ chunkName: sharedName, body });
+}
+
+const CHUNK_DEPS = Object.create(null);
+const builtFeatureChunks = [];
+for (const [chunkName, moduleIds] of Object.entries(FEATURE_CHUNKS)) {
+  const allowedDeps = new Set([...CORE_MODULES, ...sharedModuleIds, ...moduleIds]);
+  const { body, deps } = buildModuleSetWithDeps(moduleIds, allowedDeps, `chunk:${chunkName}`);
+  const neededShared = [];
+  for (const depId of deps) {
+    const sharedOwner = sharedOwnerByModule.get(depId);
+    if (sharedOwner && !neededShared.includes(sharedOwner)) {
+      neededShared.push(sharedOwner);
+    }
+  }
+  if (neededShared.length > 0) {
+    CHUNK_DEPS[chunkName] = neededShared;
+  }
+  builtFeatureChunks.push({ chunkName, body, chunkCss: chunkCssMap[chunkName] || "" });
+}
 
 const enEntry = LOCALE_MAP.find(([k]) => k === "en");
 const coreLocales = { en: loadLocaleDict(enEntry[1]) };
@@ -262,6 +322,7 @@ const rawCoreBody = `  if (
   const __locales = Object.create(null);
   const __styles = Object.create(null);
   const __styleListeners = new Set();
+  const __chunkDeps = ${JSON.stringify(CHUNK_DEPS)};
 
   function __req(id) {
     if (__cache[id]) return __cache[id];
@@ -308,6 +369,7 @@ const rawCoreBody = `  if (
     },
     req: __req,
     loadedChunks: __loadedChunks,
+    chunkDeps: __chunkDeps,
     locales: __locales,
     styles: __styles,
     onStyle(listener) {
@@ -354,10 +416,7 @@ writeFileSync(outPath, coreOutput, "utf8");
 
 const chunkSummary = [];
 
-for (const [chunkName, moduleIds] of Object.entries(FEATURE_CHUNKS)) {
-  const allowedDeps = new Set([...CORE_MODULES, ...moduleIds]);
-  const bundledChunk = buildModuleSet(moduleIds, allowedDeps, `chunk:${chunkName}`);
-  const chunkCss = chunkCssMap[chunkName] || "";
+function emitJsChunk(chunkName, bundledChunk, chunkCss = "") {
   const extraLiteral = chunkCss ? `, { css: ${JSON.stringify(chunkCss)} }` : "";
   const rawChunkOutput = `(function () {
   "use strict";
@@ -381,6 +440,14 @@ ${bundledChunk}
   chunkSummary.push(
     `${chunkName}=${(stats.raw / 1024).toFixed(1)}KB(br:${(stats.br / 1024).toFixed(1)}KB,css:${(chunkCss.length / 1024).toFixed(1)}KB)`
   );
+}
+
+for (const { chunkName, body } of builtSharedChunks) {
+  emitJsChunk(chunkName, body, "");
+}
+
+for (const { chunkName, body, chunkCss } of builtFeatureChunks) {
+  emitJsChunk(chunkName, body, chunkCss);
 }
 
 for (const [lang, relPath] of LOCALE_MAP) {
